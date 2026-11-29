@@ -102,12 +102,15 @@ func TestNewAPIAccountUsagePaginatesBusyAccountAndSeparatesKeys(t *testing.T) {
 		total := int64(20001)
 		created := day.Add(time.Hour).Unix()
 		from, _ := strconv.ParseInt(q.Get("start_timestamp"), 10, 64)
+		end, _ := strconv.ParseInt(q.Get("end_timestamp"), 10, 64)
 		require.GreaterOrEqual(t, from, day.Unix(), "New API must never fetch prior days")
-		if from > day.Unix() {
+		if from > created || end < created {
 			total = 0
-			require.Equal(t, strconv.FormatInt(now.Unix()-1, 10), q.Get("end_timestamp"), "catch up after completing the old fixed window")
-		} else {
-			require.Equal(t, strconv.FormatInt(firstUntil.Unix()-1, 10), q.Get("end_timestamp"), "resume must keep its original cutoff")
+		}
+		// A burst in one second cannot be split further; all its pages still
+		// belong to the frozen initial scan before today's later delta.
+		if total > 0 {
+			require.Less(t, end, firstUntil.Unix())
 		}
 		logs := []newAPIUsageLog{}
 		for i := (page - 1) * 100; i < min(page*100, int(total)); i++ {
@@ -120,13 +123,15 @@ func TestNewAPIAccountUsagePaginatesBusyAccountAndSeparatesKeys(t *testing.T) {
 	require.Equal(t, "newapi_usage_incomplete", code)
 	require.Nil(t, snapshot.DayUsed, "never publish partial charges while the initial scan is paused")
 	require.LessOrEqual(t, requests.Load(), int64(120), "reserve API limit headroom for wallet reads")
-	*now = now.Add(3 * time.Minute)
-	code = svc.fetchNewAPIAccountUsage(context.Background(), "https://example.com/prefix", "console-key", target, 13, snapshot, day)
+	for attempt := 0; attempt < 4 && code != ""; attempt++ {
+		*now = now.Add(3 * time.Minute)
+		code = svc.fetchNewAPIAccountUsage(context.Background(), "https://example.com/prefix", "console-key", target, 13, snapshot, day)
+	}
 	require.Empty(t, code)
 	require.Equal(t, 10001000.0, *snapshot.DayUsed)
 
 	require.True(t, snapshot.SyncedAt.Equal(*now), "finish the resumed range, then catch up to the new cutoff in the same round")
-	require.LessOrEqual(t, requests.Load(), int64(210), "continue checked pages instead of restarting all 20,001 records")
+	require.Less(t, requests.Load(), int64(260), "even a single-second burst should only read its deep pages once")
 	calls := requests.Load()
 	other := &UpstreamBalanceSnapshot{}
 	code = svc.fetchNewAPIAccountUsage(context.Background(), "https://example.com/prefix", "console-key", target, 14, other, day)
@@ -298,6 +303,9 @@ func TestNewAPIUsageFailureRetainsBaselineAndFullCalibrationRepairsOlderLogs(t *
 			log.CreatedAt, log.Quota = firstUntil.Add(time.Minute).Unix(), financeFloat(30)
 		}
 		if len(starts) == 4 {
+			return newAPICacheResponse(req, 200, newAPIUsagePageBody(1, 100, 0, []newAPIUsageLog{})), nil
+		}
+		if len(starts) == 5 {
 			log.Quota = financeFloat(999)
 		}
 		return newAPICacheResponse(req, 200, newAPIUsagePageBody(1, 100, 1, []newAPIUsageLog{log})), nil
@@ -317,7 +325,7 @@ func TestNewAPIUsageFailureRetainsBaselineAndFullCalibrationRepairsOlderLogs(t *
 	got, _, code = svc.newAPIAccountLogTotals(context.Background(), "https://example.com/prefix", "console-key", 42, day, *now)
 	require.Empty(t, code)
 	require.Equal(t, 999.0, got[13], "periodic full scan repairs late changes outside the overlap")
-	require.Equal(t, []int64{day.Unix(), firstUntil.Add(-30 * time.Second).Unix(), firstUntil.Add(-30 * time.Second).Unix(), day.Unix()}, starts)
+	require.Equal(t, []int64{day.Unix(), firstUntil.Add(-30 * time.Second).Unix(), firstUntil.Add(-30 * time.Second).Unix(), synced.Add(-30 * time.Second).Unix(), day.Unix()}, starts)
 }
 
 func TestNewAPILogBudgetIsSharedBySiteAndLeavesMetadataHeadroom(t *testing.T) {

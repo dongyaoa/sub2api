@@ -59,6 +59,10 @@ type newAPITokenUsage struct {
 	UnlimitedQuota *bool    `json:"unlimited_quota"`
 }
 
+// This is an internal signal to retry the account-log read with a smaller
+// time range, not a billing result or an error displayed to the user.
+const newAPIUsagePageTooLarge = "newapi_usage_page_too_large"
+
 // Endpoint URLs always derive from the target's validated origin/path prefix.
 // Query errors and upstream bodies must never be returned: token search is an
 // official GET API whose query includes the key and older versions echo it.
@@ -88,7 +92,13 @@ func (s *UpstreamFinanceService) newAPIGet(ctx context.Context, base, path, key 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Sprintf("newapi_upstream_http_%d", resp.StatusCode)
 	}
+	if path == "/api/log/self" && resp.ContentLength > upstreamBalanceMaxBody {
+		return nil, newAPIUsagePageTooLarge
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, upstreamBalanceMaxBody+1))
+	if len(raw) > upstreamBalanceMaxBody && path == "/api/log/self" {
+		return nil, newAPIUsagePageTooLarge
+	}
 	if err != nil || len(raw) > upstreamBalanceMaxBody {
 		return nil, "newapi_response_unsupported"
 	}

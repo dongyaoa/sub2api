@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -98,14 +99,15 @@ func (s *UpstreamFinanceService) fetchNewAPIRecentUsage(ctx context.Context, bas
 // In-flight sharing prevents three Keys on one account from scanning the same
 // account history three times. Failed scans get a short backoff as well.
 type newAPIUsageCacheEntry struct {
-	ready       chan struct{}
-	expiresAt   time.Time
-	retainUntil time.Time
-	used        map[int64]float64
-	syncedAt    time.Time
-	errorCode   string
-	baseline    *newAPIUsageBaseline
-	scan        *newAPIUsageScan
+	ready          chan struct{}
+	expiresAt      time.Time
+	retainUntil    time.Time
+	used           map[int64]float64
+	syncedAt       time.Time
+	errorCode      string
+	baseline       *newAPIUsageBaseline
+	scan           *newAPIUsageScan
+	reconciliation *newAPIUsageReconciliation
 }
 
 type newAPIUsageBaseline struct {
@@ -136,6 +138,10 @@ type newAPILogRequestBudget struct {
 // Official common/init.go defaults to 180 API reads / 180 seconds per IP.
 // Leave headroom for balances and other clients.
 func (s *UpstreamFinanceService) allowNewAPILogRead(base string) bool {
+	return s.allowNewAPILogReadUpTo(base, 120)
+}
+
+func (s *UpstreamFinanceService) allowNewAPILogReadUpTo(base string, limit int) bool {
 	identity := newAPIOriginIdentity(base)
 	if identity == "" {
 		return false
@@ -161,7 +167,7 @@ func (s *UpstreamFinanceService) allowNewAPILogRead(base string) bool {
 	if !now.Before(entry.until) {
 		entry = newAPILogRequestBudget{until: now.Add(3 * time.Minute)}
 	}
-	if entry.requests >= 120 {
+	if entry.requests >= limit {
 		return false
 	}
 	entry.requests++
@@ -227,16 +233,16 @@ func (s *UpstreamFinanceService) newAPIAccountLogTotals(ctx context.Context, bas
 	}
 	entry := &newAPIUsageCacheEntry{ready: make(chan struct{}), expiresAt: now.Add(time.Minute), retainUntil: now.Add(2 * time.Hour)}
 	if previous != nil {
-		entry.baseline, entry.scan = previous.baseline, previous.scan
+		entry.baseline, entry.scan, entry.reconciliation = previous.baseline, previous.scan, previous.reconciliation
 	}
 	cache.usage[identity] = entry
 	cache.mu.Unlock()
 	if entry.scan == nil {
 		scan := &newAPIUsageScan{from: from, until: until, nextPage: 1}
 		prior := entry.baseline
-		if prior != nil && prior.until.Before(until) && now.Sub(prior.fullScanAt) < 15*time.Minute {
+		if prior != nil && !until.Before(prior.until) {
 			// Replace the overlap; never add already counted records twice.
-			scan.from, scan.baseline = prior.until.Add(-30*time.Second), prior
+			scan.from, scan.baseline = prior.until.Add(-newAPIUsageOverlap), prior
 			if scan.from.Before(from) {
 				scan.from = from
 			}
@@ -246,35 +252,28 @@ func (s *UpstreamFinanceService) newAPIAccountLogTotals(ctx context.Context, bas
 	scan := entry.scan
 	totals, code := s.resumeNewAPIAccountLogs(ctx, base, key, userID, scan)
 	if code == "" && scan.baseline != nil {
-		combined := make(map[int64]float64, len(totals.used))
-		for tokenID, amount := range totals.used {
-			combined[tokenID] = amount
-		}
-		for tokenID, amount := range scan.baseline.used {
-			combined[tokenID] += amount - scan.baseline.tail[tokenID]
-			if !newAPIQuota(ptrNewAPIQuota(combined[tokenID]), false) {
-				code = "newapi_usage_incomplete"
-			}
-		}
-		if len(combined) > newAPIUsageMaxTokens {
-			code = "newapi_usage_incomplete"
-		}
-		if code == "" {
+		if combined, ok := replaceNewAPIUsage(scan.baseline.used, scan.baseline.tail, totals.used); ok {
 			totals.used = combined
 		} else {
+			code = "newapi_usage_incomplete"
 			entry.scan = nil
 		}
 	}
-	cache.mu.Lock()
 	if code == "" {
-		entry.used = totals.used
 		fullScanAt := s.now()
 		if scan.baseline != nil {
 			fullScanAt = scan.baseline.fullScanAt
+		} else {
+			entry.reconciliation = nil
 		}
 		entry.baseline = &newAPIUsageBaseline{used: totals.used, tail: totals.tail, until: scan.until, fullScanAt: fullScanAt}
 		entry.scan = nil
+		if !scan.until.Before(until) {
+			s.reconcileNewAPIUsage(ctx, base, key, userID, from, entry)
+		}
+		entry.used = entry.baseline.used
 	}
+	cache.mu.Lock()
 	entry.syncedAt, entry.errorCode = scan.until, code
 	ttl := newAPIUsageCacheTTL
 	if code != "" {
@@ -297,7 +296,7 @@ func (s *UpstreamFinanceService) scanNewAPIAccountLogs(ctx context.Context, base
 
 func (s *UpstreamFinanceService) resumeNewAPIAccountLogs(ctx context.Context, base, key string, userID int64, scan *newAPIUsageScan) (*newAPIUsageLogTotals, string) {
 	if scan.tailFrom.IsZero() {
-		scan.tailFrom = scan.until.Add(-30 * time.Second)
+		scan.tailFrom = scan.until.Add(-newAPIUsageOverlap)
 	}
 	if scan.parts == nil {
 		totals, code, split := s.resumeNewAPIAccountLogWindow(ctx, base, key, userID, scan)
@@ -348,31 +347,113 @@ func (s *UpstreamFinanceService) resumeNewAPIAccountLogs(ctx context.Context, ba
 	return &newAPIUsageLogTotals{used: scan.used, tail: scan.tail}, ""
 }
 
+// Some compatible servers report request constraints in a failed HTTP 200
+// envelope. Recognize only explicit time/offset constraints. Upstream messages
+// can echo credentials; they must never leave this classifier.
+func newAPILogRejectedRange(raw []byte, page int) bool {
+	var failure struct {
+		Success *bool  `json:"success"`
+		Message string `json:"message"`
+	}
+	if len(raw) > 4096 || !decodeNewAPI(raw, &failure) || failure.Success == nil || *failure.Success || len(failure.Message) > 512 {
+		return false
+	}
+	message := strings.ToLower(strings.Join(strings.Fields(failure.Message), " "))
+	for _, prefix := range []string{
+		"the time range cannot exceed ", "time range cannot exceed ", "the time range must not exceed ", "time range must not exceed ",
+		"查询时间范围不能超过", "时间范围不能超过", "时间跨度不能超过", "查询日期范围不能超过",
+	} {
+		if strings.HasPrefix(message, prefix) {
+			return true
+		}
+	}
+	if page > 1 {
+		for _, prefix := range []string{
+			"page cannot exceed ", "page number cannot exceed ", "the page number cannot exceed ", "maximum page number ",
+			"maximum page is ", "maximum page: ", "页码过大", "页码不能超过", "页码超过上限", "超出最大页码",
+		} {
+			if strings.HasPrefix(message, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *UpstreamFinanceService) resumeNewAPIAccountLogWindow(ctx context.Context, base, key string, userID int64, scan *newAPIUsageScan) (*newAPIUsageLogTotals, string, bool) {
 	from, until := scan.from, scan.until
 	if !until.After(from) {
 		return nil, "newapi_usage_incomplete", false
 	}
+	// A deep offset may be rejected even when the reported count is exact.
+	// Only subdivide on a range/page limitation, never on network or rate limits.
+	const splitRange = "split_newapi_usage_range"
+	readFailure := func(code string) (*newAPIUsageLogTotals, string, bool) {
+		if code == splitRange {
+			return nil, "newapi_usage_incomplete", true
+		}
+		return nil, code, false
+	}
 	load := func(requestCtx context.Context, page int) (*newAPIUsagePage, string) {
-		if !s.allowNewAPILogRead(base) {
+		if requestCtx.Err() != nil || !s.allowNewAPIUsagePage(requestCtx, base) {
 			return nil, "newapi_usage_incomplete"
 		}
 		query := url.Values{"type": {"2"}, "start_timestamp": {strconv.FormatInt(from.Unix(), 10)}, "end_timestamp": {strconv.FormatInt(until.Unix()-1, 10)}, "p": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(newAPIUsagePageSize)}}
 		raw, code := s.newAPIGet(requestCtx, base, "/api/log/self", key, userID, query)
+		if code == newAPIUsagePageTooLarge || (page > 1 && (code == "newapi_upstream_http_400" || code == "newapi_upstream_http_416" || code == "newapi_upstream_http_422")) {
+			return nil, splitRange
+		}
 		data, ok := newAPIData(raw)
+		if code == "" && !ok && newAPILogRejectedRange(raw, page) {
+			return nil, splitRange
+		}
 		var result newAPIUsagePage
-		if code != "" || !ok || !decodeNewAPI(data, &result) || result.Total == nil || *result.Total < 0 || result.Page != page || result.PageSize != newAPIUsagePageSize {
+		if code != "" || !ok || !decodeNewAPI(data, &result) || result.Total == nil || *result.Total < 0 || result.PageSize != newAPIUsagePageSize {
 			return nil, "newapi_usage_unavailable"
+		}
+		if result.Page != page {
+			if page > 1 && result.Page >= 1 && result.Page < page {
+				return nil, splitRange // Mirrors that clamp the requested page to a fixed maximum.
+			}
+			return nil, "newapi_usage_unavailable"
+		}
+		// Missing, null or redacted token IDs are not evidence of zero Key spend.
+		// New API can also emit an explicitly unkeyed, zero-quota informational
+		// consume row. Only in that case can it safely contribute nothing.
+		for _, log := range result.Items {
+			if log.TokenID != 0 {
+				continue
+			}
+			var ids struct {
+				Items []struct {
+					TokenID *int64 `json:"token_id"`
+				} `json:"items"`
+			}
+			if !decodeNewAPI(data, &ids) || len(ids.Items) != len(result.Items) {
+				return nil, "newapi_usage_incomplete"
+			}
+			for i, item := range ids.Items {
+				if item.TokenID == nil || (*item.TokenID == 0 && (result.Items[i].Quota == nil || *result.Items[i].Quota != 0)) {
+					return nil, "newapi_usage_incomplete"
+				}
+			}
+			break
 		}
 		return &result, ""
 	}
 	first, code := load(ctx, 1)
 	if code != "" {
-		return nil, code, false
+		return readFailure(code)
 	}
 	total := *first.Total
-	maxPages := newAPIUsageMaxPages
-	if total > int64(newAPIUsagePageSize*maxPages) {
+	// Avoid submitting large offset queries in the first place. Within a
+	// single timestamp second subdivision is impossible, so keep the larger
+	// hard guard and paginate that burst normally when the upstream allows it.
+	const preferredPages = 16
+	// A perfectly full last page needs one further read to prove it really
+	// is the last. Include that verification read in the preferred depth.
+	if (until.Unix()-from.Unix() > 1 && total >= preferredPages*newAPIUsagePageSize) ||
+		total > newAPIUsageMaxPages*newAPIUsagePageSize {
 		return nil, "newapi_usage_incomplete", true
 	}
 	pages := (int(total) + newAPIUsagePageSize - 1) / newAPIUsagePageSize
@@ -402,8 +483,11 @@ func (s *UpstreamFinanceService) resumeNewAPIAccountLogWindow(ctx context.Contex
 			return false
 		}
 		for _, log := range page.Items {
-			if log.UserID != userID || log.TokenID <= 0 || log.Type != 2 || log.CreatedAt < from.Unix() || log.CreatedAt >= until.Unix() || !newAPIQuota(log.Quota, false) {
+			if log.UserID != userID || log.TokenID < 0 || log.Type != 2 || log.CreatedAt < from.Unix() || log.CreatedAt >= until.Unix() || !newAPIQuota(log.Quota, false) {
 				return false
+			}
+			if log.TokenID == 0 {
+				continue // load verified the explicit zero ID and zero quota.
 			}
 			used[log.TokenID] += *log.Quota
 			if log.CreatedAt >= tailFrom {
@@ -443,12 +527,18 @@ func (s *UpstreamFinanceService) resumeNewAPIAccountLogWindow(ctx context.Contex
 				return nil
 			})
 		}
-		if group.Wait() != nil {
+		if err := group.Wait(); err != nil {
+			if err.Error() == splitRange {
+				return readFailure(splitRange)
+			}
 			return nil, "newapi_usage_incomplete", false
 		}
 		for _, page := range batch {
 			if beyondReportedCount(page) {
 				return nil, "newapi_usage_incomplete", true
+			}
+			if *page.Total == total && len(page.Items) < min(newAPIUsagePageSize, int(total)-(page.Page-1)*newAPIUsagePageSize) {
+				return readFailure(splitRange) // Successful HTTP response with an inaccessible deep offset.
 			}
 			if !merge(page) {
 				scan.nextPage = 1
@@ -461,11 +551,12 @@ func (s *UpstreamFinanceService) resumeNewAPIAccountLogWindow(ctx context.Contex
 	// proof of completion: explicitly check the next page before saving money.
 	if total > 0 && total%newAPIUsagePageSize == 0 {
 		tail, code := load(ctx, pages+1)
-		if code != "" || *tail.Total != total || len(tail.Items) != 0 {
-			if code == "" {
-				scan.nextPage = 1
-			}
-			return nil, "newapi_usage_incomplete", code == "" && *tail.Total == total && len(tail.Items) > 0
+		if code != "" {
+			return readFailure(code)
+		}
+		if *tail.Total != total || len(tail.Items) != 0 {
+			scan.nextPage = 1
+			return nil, "newapi_usage_incomplete", *tail.Total == total && len(tail.Items) > 0
 		}
 	}
 	if pages > 1 {
@@ -474,7 +565,7 @@ func (s *UpstreamFinanceService) resumeNewAPIAccountLogWindow(ctx context.Contex
 		// this last batch. A following attempt restarts only the affected range.
 		latest, code := load(ctx, 1)
 		if code != "" {
-			return nil, code, false
+			return readFailure(code)
 		}
 		latestJSON, _ := json.Marshal(latest.Items)
 		if *latest.Total != total || sha256.Sum256(latestJSON) != firstHash {
