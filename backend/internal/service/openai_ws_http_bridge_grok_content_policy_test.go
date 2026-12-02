@@ -44,7 +44,7 @@ func TestGrokWSHTTPBridgeContentPolicyHTTPRefusal(t *testing.T) {
 			payload := []byte(`{"type":"response.create","model":"grok-4.5","input":"hi","max_output_tokens":100}`)
 			var writes [][]byte
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "token", payload, len(payload),
-				"grok-4.5", "", "", "", "cache-id", 1, func(message []byte) error {
+				"grok-4.5", "", "", "", "cache-id", 1, nil, func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
 					return nil
 				})
@@ -107,7 +107,7 @@ func TestGrokWSHTTPBridgeContentPolicyStream(t *testing.T) {
 			payload := []byte(`{"type":"response.create","model":"grok-4.5","input":"hi"}`)
 			var writes [][]byte
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "token", payload, len(payload),
-				"grok-4.5", "", "", "", "cache-id", 1, func(message []byte) error {
+				"grok-4.5", "", "", "", "cache-id", 1, nil, func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
 					return nil
 				})
@@ -161,7 +161,7 @@ func TestGrokWSHTTPBridgeContentPolicyBillsSeparateTurns(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"I can't help with that request."}}`)),
 		}
 		result, err := svc.proxyOpenAIWSHTTPBridgeTurn(ctx, c, account, "token", payload, len(payload),
-			"grok-4.5", "", "", "", "cache-id", turn, func([]byte) error { return nil })
+			"grok-4.5", "", "", "", "cache-id", turn, nil, func([]byte) error { return nil })
 		require.Error(t, err)
 		require.NoError(t, svc.RecordUsage(ctx, &OpenAIRecordUsageInput{
 			Result: result, Account: account, APIKey: &APIKey{ID: 2}, User: &User{ID: 1},
