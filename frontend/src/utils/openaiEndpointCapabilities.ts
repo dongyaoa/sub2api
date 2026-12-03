@@ -1,7 +1,7 @@
 import type { OpenAIEndpointCapability } from '@/types'
 
 const defaults: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings']
-const available: OpenAIEndpointCapability[] = [...defaults, 'seedance', 'seedance_queue', 'yy2_official_video']
+const available: OpenAIEndpointCapability[] = [...defaults, 'seedance', 'seedance_queue', 'yy2_official_video', 'yy2_common_video']
 
 export function normalizeOpenAIEndpointCapabilities(values: readonly unknown[]): OpenAIEndpointCapability[] {
   const selected = available.filter(value => values.includes(value))

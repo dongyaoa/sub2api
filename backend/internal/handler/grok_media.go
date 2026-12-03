@@ -140,8 +140,14 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	requestModel := requestInfo.Model
 	videoBillingModel := ""
 	var queuePayload []byte
-	yyCreate := endpoint == service.GrokMediaEndpointVideosGenerations && apiKey.Group != nil && apiKey.Group.VideoProvider == service.GroupVideoProviderYY2Official
-	queueCreate := yyCreate || (endpoint == service.GrokMediaEndpointVideosGenerations && service.IsSeedanceQueueModel(requestModel))
+	videoCreate := endpoint == service.GrokMediaEndpointVideosGenerations
+	yyOfficial := videoCreate && apiKey.Group != nil && apiKey.Group.VideoProvider == service.GroupVideoProviderYY2Official
+	yyCommon := videoCreate && apiKey.Group != nil && apiKey.Group.VideoProvider == service.GroupVideoProviderYY2Common
+	yyCreate := yyOfficial || yyCommon
+	queueCreate := yyCreate || (videoCreate && service.IsSeedanceQueueModel(requestModel))
+	legacyMuse := videoCreate && !queueCreate && service.IsMuseVideoModel(requestModel)
+	omniCreate := videoCreate && !queueCreate && service.IsGeminiOmniVideoModel(requestModel)
+	var queuePricingTier string
 	if queueCreate {
 		if apiKey.Group == nil || (apiKey.Group.Platform != service.PlatformOpenAI && apiKey.Group.Platform != service.PlatformComposite) {
 			h.errorResponse(c, http.StatusForbidden, "permission_error", "This video provider requires an OpenAI or composite group")
@@ -152,14 +158,25 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			return
 		}
 		platform = service.PlatformOpenAI
-		if yyCreate {
+		switch {
+		case yyCommon:
+			if !service.IsYYCommonVideoModel(requestModel) {
+				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not available on the YY2IMG common video route")
+				return
+			}
+			requestInfo, queuePayload, err = service.ParseYYCommonVideoRequest(contentType, body)
+			if err == nil {
+				queuePricingTier = service.YYCommonVideoPricingTier(requestModel, queuePayload)
+			}
+			noAccountCode, noAccountMessage = "yy_common_video_no_eligible_account", "No eligible YY2IMG common video accounts"
+		case yyOfficial:
 			if !service.IsYYVideoModel(requestModel) {
 				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not available on the YY2IMG official video route")
 				return
 			}
 			requestInfo, queuePayload, err = service.ParseYYVideoRequest(contentType, body)
 			noAccountCode, noAccountMessage = "yy_video_no_eligible_account", "No eligible YY2IMG official video accounts"
-		} else {
+		default:
 			requestInfo, queuePayload, err = service.ParseSeedanceQueueRequest(contentType, body)
 			noAccountCode, noAccountMessage = "seedance_queue_no_eligible_account", "No eligible Seedance async video accounts"
 		}
@@ -168,7 +185,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			return
 		}
 	}
-	if endpoint == service.GrokMediaEndpointVideosGenerations && service.IsMuseVideoModel(requestModel) {
+	if legacyMuse {
 		requestInfo, err = service.ParseMuseVideoRequest(body)
 		if err != nil {
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -178,7 +195,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		platform = service.PlatformOpenAI
 		noAccountCode, noAccountMessage = "muse_video_no_eligible_account", "No eligible Muse video API-key accounts"
 	}
-	if endpoint == service.GrokMediaEndpointVideosGenerations && service.IsGeminiOmniVideoModel(requestModel) {
+	if omniCreate {
 		requestInfo, err = service.ParseGeminiOmniVideoRequest(body)
 		if err != nil {
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -203,7 +220,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		platform = videoLookupPlatform(apiKey.Group, lookupTask)
 	}
 	routingModel := service.NormalizeGrokMediaModelForEndpoint(endpoint, requestModel, requestInfo.HasInputImage())
-	studioModel := service.IsMuseVideoModel(requestModel) || service.IsGeminiOmniVideoModel(requestModel)
+	studioModel := legacyMuse || omniCreate
 	if endpoint == service.GrokMediaEndpointVideosGenerations && (studioModel || queueCreate) {
 		routingModel = h.gatewayService.ResolveVideoStudioRoutingModel(c.Request.Context(), apiKey.GroupID, requestModel)
 	}
@@ -241,9 +258,13 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 				return
 			}
 			videoBillingModel = quote.BillingModel
-			if yyCreate || service.IsGeminiOmniVideoModel(requestModel) {
-				if tier, ok := quote.Tiers[requestInfo.Resolution]; !ok || !tier.Configured {
-					h.errorResponse(c, http.StatusServiceUnavailable, "video_pricing_unavailable", "Configure model pricing for the selected video resolution before generating")
+			if yyCreate || omniCreate {
+				label := requestInfo.Resolution
+				if yyCommon {
+					label = queuePricingTier
+				}
+				if tier, ok := quote.Tiers[label]; !ok || !tier.Configured {
+					h.errorResponse(c, http.StatusServiceUnavailable, "video_pricing_unavailable", "Configure model pricing for the selected video tier before generating")
 					return
 				}
 			}
@@ -298,7 +319,9 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		// model to retain provider duration and resolution through aliases.
 		estimateModel = requestModel
 	}
-	inflightDone, inflightErr := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, grokMediaInflightEstimate(endpoint, estimateModel, requestInfo, body))
+	estimate := grokMediaInflightEstimate(endpoint, estimateModel, requestInfo, body)
+	estimate.VideoPricingTier = queuePricingTier
+	inflightDone, inflightErr := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, estimate)
 	if inflightErr != nil {
 		status, code, message, retryAfter := billingErrorDetails(inflightErr)
 		if retryAfter > 0 {
@@ -384,15 +407,16 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	}
 	routingStart := time.Now()
 	requiredCapability := grokMediaRequiredCapability(endpoint)
-	if yyCreate {
+	switch {
+	case yyCommon:
+		requiredCapability = service.OpenAIEndpointCapabilityYY2CommonVideo
+	case yyOfficial:
 		requiredCapability = service.OpenAIEndpointCapabilityYY2OfficialVideo
-	} else if queueCreate {
+	case queueCreate:
 		requiredCapability = service.OpenAIEndpointCapabilitySeedanceQueue
-	}
-	if endpoint == service.GrokMediaEndpointVideosGenerations && service.IsMuseVideoModel(requestModel) {
+	case legacyMuse:
 		requiredCapability = service.OpenAIEndpointCapabilityMuseVideo
-	}
-	if endpoint == service.GrokMediaEndpointVideosGenerations && service.IsGeminiOmniVideoModel(requestModel) {
+	case omniCreate:
 		requiredCapability = service.OpenAIEndpointCapabilityGeminiOmniVideo
 	}
 	var accountReleaseFunc func()

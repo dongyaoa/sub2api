@@ -27,8 +27,14 @@ func IsMuseVideoModel(model string) bool {
 }
 
 func SupportsMuseVideoAccount(account *Account) bool {
-	return account != nil && account.Platform == PlatformOpenAI && account.Type == AccountTypeAPIKey &&
-		strings.TrimSpace(account.GetCredential("base_url")) != ""
+	if account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey ||
+		strings.TrimSpace(account.GetCredential("base_url")) == "" {
+		return false
+	}
+	// Both providers advertise muse-video. A YY2IMG common token speaks
+	// video.v1 and cannot serve native Muse jobs even if bound to both groups.
+	configured, _ := account.openAIEndpointCapabilitySet()
+	return !configured[string(OpenAIEndpointCapabilityYY2CommonVideo)]
 }
 
 // ResolveVideoStudioRoutingModel supplies the same channel target to account

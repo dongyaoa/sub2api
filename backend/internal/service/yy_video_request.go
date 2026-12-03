@@ -286,14 +286,14 @@ type yyVideoMedia struct {
 	URL  string `json:"url"`
 }
 
-func yyVideoInputs(fields map[string]json.RawMessage, model string, spec yyVideoSpec, info *GrokMediaRequestInfo) (string, error) {
+func yyVideoMediaInputs(fields map[string]json.RawMessage) ([]yyVideoMedia, error) {
 	if raw, ok := fields["input_reference"]; ok {
 		if _, hasMedia := fields["media_inputs"]; hasMedia {
-			return "", errors.New("input_reference conflicts with media_inputs")
+			return nil, errors.New("input_reference conflicts with media_inputs")
 		}
 		ref, err := seedanceQueueString("input_reference", raw)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		fields["media_inputs"], _ = json.Marshal([]yyVideoMedia{{Kind: "image", Role: "reference", URL: ref}})
 		delete(fields, "input_reference")
@@ -301,8 +301,15 @@ func yyVideoInputs(fields map[string]json.RawMessage, model string, spec yyVideo
 	var media []yyVideoMedia
 	if raw, ok := fields["media_inputs"]; ok {
 		if !strings.HasPrefix(strings.TrimSpace(string(raw)), "[") || json.Unmarshal(raw, &media) != nil {
-			return "", errors.New("media_inputs must be an array of media objects")
+			return nil, errors.New("media_inputs must be an array of media objects")
 		}
+	}
+	return media, nil
+}
+
+func yyVideoInputs(media []yyVideoMedia, model string, spec yyVideoSpec, info *GrokMediaRequestInfo) (string, error) {
+	if IsYYCommonVideoModel(model) {
+		return yyCommonMediaOperation(media, model, spec, info)
 	}
 	audios, firstFrames := 0, 0
 	for _, m := range media {
@@ -347,15 +354,19 @@ func yyVideoInputs(fields map[string]json.RawMessage, model string, spec yyVideo
 }
 
 func ParseYYVideoRequest(contentType string, body []byte) (GrokMediaRequestInfo, []byte, error) {
+	return parseYYVideoRequest(contentType, body, yyVideoSpecs)
+}
+
+func parseYYVideoRequest(contentType string, body []byte, catalog map[string]yyVideoSpec) (GrokMediaRequestInfo, []byte, error) {
 	var info GrokMediaRequestInfo
 	fields, err := yyVideoFields(contentType, body)
 	if err != nil {
 		return info, nil, err
 	}
 	model, err := seedanceQueueString("model", fields["model"])
-	spec, ok := yyVideoSpecs[model]
+	spec, ok := catalog[model]
 	if err != nil || !ok {
-		return info, nil, errors.New("unsupported YY official-group video model")
+		return info, nil, errors.New("unsupported YY video model for this group")
 	}
 	prompt, err := seedanceQueueString("prompt", fields["prompt"])
 	if err != nil {
@@ -384,19 +395,38 @@ func ParseYYVideoRequest(contentType string, body []byte) (GrokMediaRequestInfo,
 	if err != nil {
 		return info, nil, err
 	}
-	op, err := yyVideoInputs(fields, model, spec, &info)
+	common := IsYYCommonVideoModel(model)
+	if common {
+		if err := yyCommonNormalizeMediaAliases(model, fields); err != nil {
+			return info, nil, err
+		}
+	}
+	media, err := yyVideoMediaInputs(fields)
+	if err != nil {
+		return info, nil, err
+	}
+	op, err := yyVideoInputs(media, model, spec, &info)
 	if err != nil {
 		return info, nil, err
 	}
 	if raw, explicit := fields["operation"]; explicit {
-		if _, err := seedanceQueueString("operation", raw); err != nil {
+		explicitOp, err := seedanceQueueString("operation", raw)
+		if err != nil {
 			return info, nil, err
+		}
+		if common && explicitOp != op {
+			return info, nil, fmt.Errorf("%s requires operation %s for these media_inputs", model, op)
 		}
 	} else {
 		fields["operation"], _ = json.Marshal(op)
 	}
 	if raw, ok := fields["options"]; ok && !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
 		return info, nil, errors.New("options must be a JSON object")
+	}
+	if common {
+		if err := validateYYCommonParameters(model, prompt, dur, ratio, fields["options"], len(info.InputVideoURLs)); err != nil {
+			return info, nil, err
+		}
 	}
 	if model == "kling-v4.0" && gjson.GetBytes(fields["options"], "generate_audio").Type == gjson.False {
 		return info, nil, errors.New("kling-v4.0 official videos always include audio")

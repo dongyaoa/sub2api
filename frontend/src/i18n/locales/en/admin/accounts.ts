@@ -732,6 +732,7 @@ export default {
         capabilityChatCompletionsAuto: 'Chat Completions (auto probe)',
         capabilityEmbeddings: 'Embeddings',
         capabilityYY2OfficialVideo: 'YY2IMG official video',
+        capabilityYY2CommonVideo: 'YY2IMG general video and image group (video)',
         capabilitySeedanceQueue: 'Seedance 2.5 video (OpenAI /v1/videos)',
         responsesStatusAutoSupported: 'Auto probe: Responses',
         responsesStatusAutoUnsupported: 'Auto probe: Chat Completions',

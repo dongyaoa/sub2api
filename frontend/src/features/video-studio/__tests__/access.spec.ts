@@ -68,4 +68,17 @@ describe('video studio access', () => {
     expect(await loadVideoModelCatalogs([{ id: 1, key: 'key-1' } as ApiKey], controller.signal)).toEqual(new Map())
     expect(listModels).not.toHaveBeenCalled()
   })
+
+  it('shows the native Muse form only for default routing in a mixed catalog', async () => {
+    const keys = ['', 'yy2_official', 'yy2_common'].map((provider, index) => ({
+      ...key('openai'), id: index + 1, key: 'key-' + index, group_id: index + 1,
+      group: { ...key('openai').group, video_provider: provider },
+    } as ApiKey))
+    listModels.mockResolvedValue({ data: [{ id: 'muse-video' }, { id: 'muse-video-60s' }, { id: 'magi-2' }] })
+    const catalogs = await loadVideoModelCatalogs(keys)
+    expect(catalogs.get(1)).toEqual([{ id: 'muse-video' }])
+    expect(catalogs.get(2)).toEqual([])
+    expect(catalogs.get(3)).toEqual([])
+    expect(listModels).toHaveBeenCalledTimes(1)
+  })
 })

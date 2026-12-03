@@ -854,6 +854,7 @@ export default {
         capabilityChatCompletionsAuto: 'Chat Completions（自动探测）',
         capabilityEmbeddings: 'Embeddings',
         capabilityYY2OfficialVideo: 'YY2IMG【视频】官网',
+        capabilityYY2CommonVideo: 'YY2IMG【视频+图片】通用（视频）',
         capabilitySeedanceQueue: 'Seedance 2.5 视频（OpenAI /v1/videos）',
         responsesStatusAutoSupported: '自动探测：Responses',
         responsesStatusAutoUnsupported: '自动探测：Chat Completions',

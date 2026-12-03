@@ -872,6 +872,7 @@
           <select v-model="createForm.video_provider" class="input" data-testid="createForm-video-provider">
             <option value="">{{ t('admin.groups.videoProviderDefault') }}</option>
             <option value="yy2_official">{{ t('admin.groups.videoProviderYY2Official') }}</option>
+            <option value="yy2_common">{{ t('admin.groups.videoProviderYY2Common') }}</option>
           </select>
         </label>
         <div
@@ -1453,7 +1454,7 @@
             <span><span class="block text-sm text-gray-700 dark:text-gray-300">{{ t("admin.groups.modelPricing.longContext") }}</span><span class="block text-xs text-gray-500">{{ t("admin.groups.modelPricing.longContextHint") }}</span></span>
           </label>
           <div class="mt-3 space-y-2">
-            <PricingEntryCard v-for="(entry, index) in createForm.model_pricing" :key="index" :entry="entry" :platform="createForm.platform" hide-token-intervals @update="createForm.model_pricing[index] = $event" @remove="createForm.model_pricing.splice(index, 1)" />
+            <PricingEntryCard v-for="(entry, index) in createForm.model_pricing" :key="index" :entry="entry" :platform="createForm.platform" :video-provider="createForm.video_provider" hide-token-intervals @update="createForm.model_pricing[index] = $event" @remove="createForm.model_pricing.splice(index, 1)" />
           </div>
         </div>
 
@@ -2475,6 +2476,7 @@
           <select v-model="editForm.video_provider" class="input" data-testid="editForm-video-provider">
             <option value="">{{ t('admin.groups.videoProviderDefault') }}</option>
             <option value="yy2_official">{{ t('admin.groups.videoProviderYY2Official') }}</option>
+            <option value="yy2_common">{{ t('admin.groups.videoProviderYY2Common') }}</option>
           </select>
         </label>
         <div
@@ -3066,7 +3068,7 @@
             <span><span class="block text-sm text-gray-700 dark:text-gray-300">{{ t("admin.groups.modelPricing.longContext") }}</span><span class="block text-xs text-gray-500">{{ t("admin.groups.modelPricing.longContextHint") }}</span></span>
           </label>
           <div class="mt-3 space-y-2">
-            <PricingEntryCard v-for="(entry, index) in editForm.model_pricing" :key="index" :entry="entry" :platform="editForm.platform" hide-token-intervals @update="editForm.model_pricing[index] = $event" @remove="editForm.model_pricing.splice(index, 1)" />
+            <PricingEntryCard v-for="(entry, index) in editForm.model_pricing" :key="index" :entry="entry" :platform="editForm.platform" :video-provider="editForm.video_provider" hide-token-intervals @update="editForm.model_pricing[index] = $event" @remove="editForm.model_pricing.splice(index, 1)" />
           </div>
         </div>
 
@@ -4207,6 +4209,7 @@ import type {
   CompositeRouteMatchType,
   GroupI18n,
   GroupPlatform,
+  GroupVideoProvider,
   SubscriptionType,
 } from "@/types";
 import {
@@ -4928,7 +4931,7 @@ const createForm = reactive({
   // OpenAI Messages 调度配置（仅 openai 平台使用）
   allow_messages_dispatch: false,
   allow_live: false,
-  video_provider: '' as '' | 'yy2_official',
+  video_provider: '' as GroupVideoProvider,
   opus_mapped_model: createMessagesDispatchDefaults.opus_mapped_model,
   sonnet_mapped_model: createMessagesDispatchDefaults.sonnet_mapped_model,
   haiku_mapped_model: createMessagesDispatchDefaults.haiku_mapped_model,
@@ -5297,7 +5300,7 @@ const editForm = reactive({
   // OpenAI Messages 调度配置（仅 openai 平台使用）
   allow_messages_dispatch: false,
   allow_live: false,
-  video_provider: '' as '' | 'yy2_official',
+  video_provider: '' as GroupVideoProvider,
   default_mapped_model: '',
   opus_mapped_model: editMessagesDispatchDefaults.opus_mapped_model,
   sonnet_mapped_model: editMessagesDispatchDefaults.sonnet_mapped_model,

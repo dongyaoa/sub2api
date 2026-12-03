@@ -850,6 +850,7 @@ export default {
       videoProvider: '视频上游',
       videoProviderDefault: '使用默认模型路由',
       videoProviderYY2Official: 'YY2IMG【视频】官网',
+      videoProviderYY2Common: 'YY2IMG【视频+图片】通用（视频）',
       title: '分组管理',
       description: '管理 API 密钥分组和费率配置',
       searchGroups: '搜索分组...',

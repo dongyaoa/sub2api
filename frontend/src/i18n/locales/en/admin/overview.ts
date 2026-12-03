@@ -853,6 +853,7 @@ export default {
       videoProvider: 'Video provider',
       videoProviderDefault: 'Use default model routing',
       videoProviderYY2Official: 'YY2IMG official video',
+      videoProviderYY2Common: 'YY2IMG general video and image group (video)',
       title: 'Group Management',
       description: 'Manage API key groups and rate multipliers',
       searchGroups: 'Search groups...',

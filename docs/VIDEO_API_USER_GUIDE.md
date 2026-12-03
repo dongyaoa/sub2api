@@ -26,6 +26,7 @@
 14. [参考来源](#14-参考来源)
 15. [Seedance 2.5 与 Pro](#15-seedance-25-与-pro)
 16. [按秒视频参数](#16-按秒视频参数)
+17. [Muse 与 Magi 按条视频](#17-muse-与-magi-按条视频)
 
 ## 1. 开始调用与鉴权
 
@@ -93,8 +94,9 @@ curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/videos" \
 | --- | --- | --- |
 | Seedance 队列 | `seedance-2.5`、`seedance-2.5-pro` | 第 15 节。使用 `images`、`videos`、`audios` 素材数组，固定 720p，成功任务按次结算 |
 | 按秒视频分组 | `kling-v4.0`、`minimax-h3`、`seedance-2.0`、`seedance-2.0-fast`、`seedance-2.5`、`seedance-2.5-flash` | 第 16 节。使用 `video.v1` 和 `media_inputs`，按模型及分辨率档的成片秒数结算 |
+| 【视频+图片】通用，按成功任务 | `muse-video`、`muse-video-60s`、`magi-2` | 第 17 节。使用 `video.v1`、`media_inputs` 和模型对应的按条价档 |
 
-同名的 `seedance-2.5` 使用哪套参数，由本站 Key 的分组决定。
+同名的 `seedance-2.5` 和 `muse-video` 使用哪套参数，由本站 Key 的分组决定。
 
 “已有适配”表示本平台明确处理该模型参数和任务生命周期；“依赖上游”表示网关可以保留相关 JSON 字段，但实际能力取决于所选上游。
 
@@ -1235,3 +1237,56 @@ print(task.id, task.status)
 客户端重试同一次创建时可复用本站的 `Idempotency-Key`。若返回 `submission_unknown`，请记录本站任务 ID，由管理员按原上游账号、模型和提交时间核查上游任务日志。由于该线路的上游未承诺创建幂等，网关不会自动重发这次上游创建请求。
 
 系统优先使用明确的输出秒数，缺失时读取 MP4 的成片时长。若仍不能确认，已完成视频可正常下载，账本标记为 `needs_review`。管理员可按任务 ID 从 `seedance_queue_tasks` 查看 `provider`、`upstream_id`、`output_seconds`、`duration_source` 和 `error_code`，对照上游任务记录核实。
+
+## 17. Muse 与 Magi 按条视频
+
+使用绑定到本站【视频+图片】通用线路的 API Key。本组以 `video.v1` 提交，按每个成功视频选档收费。默认线路中已有的原生 `muse-video` 仍可在视频工作台使用。通用线路的同名 `muse-video` 支持多图参考，通过 API 直接调用。
+
+| 模型 ID | 成片秒数 / 默认值 | 输出档位与画幅 | 参考素材上限 | 计费档位 |
+| --- | --- | --- | --- | --- |
+| `muse-video` | 5 或 10 / 默认 10 | 720p；16:9、9:16、1:1、4:3、3:4、3:2、2:3、21:9、5:2 | 4 张参考图 | `5s`、`10s` |
+| `muse-video-60s` | 5、10、15、20、30、40、50、60 / 默认 5 | 720p；16:9、9:16 | 8 张参考图、1 段参考视频、1 段参考音频。参考视频最长 120 秒 | `5s`、`10s`、`15s`、`20s`、`30s`、`40s`、`50s`、`60s` |
+| `magi-2` | 4–25 的整数 / 默认 5 | 1080p；16:9、9:16、1:1、4:3、3:4、21:9 | 10 张参考图、5 段视频、5 段音频，可混合 | `standard`、`premium` |
+
+默认画幅均为 16:9。Muse 根据**提交时请求的秒数**选价档，即使成片时长有差异也按该档收取一次。Magi 的 `standard` 适用于 4–12 秒的纯文生视频，或同样时长、所有素材均使用 HTTPS、参考视频与音频合计最多 3 段的任务。13–25 秒、任一素材使用 HTTP 或视频与音频合计超过 3 段时，使用 `premium`。混合素材按本站规则**合计视频和音频数量**，因此 2 段参考视频加 2 段参考音频也使用 `premium`。向 `GET /v1/videos/pricing?model=模型ID` 查询当前 Key 的售价，在 `tiers[档位].unit_price` 读取每条单价。失败任务不计费。
+
+### 请求字段与素材
+
+向本站 `POST /v1/videos` 发送 JSON，鉴权使用 `Authorization: Bearer <本站 Key>`。填入 `version: "video.v1"`、模型 ID、非空 `prompt`、`operation`、`duration_seconds`、`resolution` 和 `aspect_ratio`。Magi 提示词上限为 20,000 字符。原生素材格式是 `media_inputs` 数组，每项填 `kind`、`role` 和 `url`。
+
+- **普通 Muse** 纯文字用 `text_to_video`，参考图用 `image_to_video` 和 `image/reference`。可用公开图片链接或有效的 `data:image/…;base64,…` 图片。
+- **60 秒版 Muse** 参考图、视频、音频使用公开 HTTPS 链接。参考图用 `image/reference`，参考视频用 `video/reference`，参考音频用 `audio/audio_reference`。带参考视频时选择 `video_to_video`。可在 `options.referenceVideoDurations` 按顺序填写实际参考视频秒数。
+- **Magi** 纯文字用 `text_to_video`，带任意参考素材均用 `image_to_video`。图片、视频、音频可以使用公开 HTTP(S) 直链，角色统一可填 `reference`。不接受首尾帧、原始文件上传或 base64 素材。
+
+以下请求生成 20 秒视频。将参考图地址替换为自己的可公开访问地址。
+
+```json
+{
+  "version": "video.v1",
+  "model": "muse-video-60s",
+  "operation": "image_to_video",
+  "prompt": "以参考图中的灯塔为起点，镜头缓慢横移，露出右侧海湾。",
+  "duration_seconds": 20,
+  "resolution": "720p",
+  "aspect_ratio": "16:9",
+  "media_inputs": [
+    {"kind": "image", "role": "reference", "url": "https://assets.example.com/lighthouse.jpg"}
+  ]
+}
+```
+
+OpenAI SDK 可用 `seconds` 和像素尺寸 `size`，并将 `operation`、`media_inputs`、`options` 放在 `extra_body`。本站也接受图片、视频、音频 URL 数组 `image_urls`、`video_urls`、`audio_urls` 或 `images`、`videos`、`audios`。填写这些数组时，省略 `media_inputs`。创建成功后保存返回的 `id`，用同一把 Key 请求 `GET /v1/videos/{id}`。状态达到 `completed` 后通过 `GET /v1/videos/{id}/content` 下载成片。
+
+### 管理员配置
+
+在「账号管理」新建 OpenAI API Key 账号，填写 YY2IMG 自定义上游地址和【视频+图片】通用令牌，勾选「YY2IMG【视频+图片】通用（视频）」。将账号绑定到独立的 OpenAI 或聚合分组。在该组的「视频上游」选择同名通用选项，并启用媒体生成、配置所需模型白名单。原生 Muse 的分组和账号继续使用「使用默认模型路由」。
+
+依次进入「分组管理 → 编辑 → 分组逐模型定价 → 添加模型价格」。每个模型分别选「按次」，在「按次计费层级」点击「添加层级」。表单按模型提示档位名称，为每行填写一次成功任务的**本站售价**。下面是上游公开参考价；其站点额度 $1 对应充值 ¥1，本站需按自己的结算单位定价。
+
+| 模型 | 档位与上游每条参考价 |
+| --- | --- |
+| `muse-video` | `5s` 0.20，`10s` 0.40 |
+| `muse-video-60s` | `5s` 0.42，`10s` 0.56，`15s` 0.70，`20s` 0.98，`30s` 1.26，`40s` 1.68，`50s` 1.96，`60s` 2.24 |
+| `magi-2` | `standard` 1.90，`premium` 3.10 |
+
+上游公开描述未明确视频与音频混合时是否合计。本站按两类合计执行 `premium` 阈值，客户报价和建单使用同一规则。[公开价卡](https://api.yy2img.ai/api/pricing) · [普通 Muse](https://api.yy2img.ai/docs/video/muse-video/) · [60 秒 Muse](https://api.yy2img.ai/docs/video/muse-video-60s/) · [Magi](https://api.yy2img.ai/docs/video/magi-2/)

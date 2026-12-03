@@ -596,7 +596,7 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it.each(['seedance', 'seedance_queue', 'yy2_official_video'])('persists %s in a two-capability bulk update', async (capability) => {
+  it.each(['seedance', 'seedance_queue', 'yy2_official_video', 'yy2_common_video'])('persists %s in a two-capability bulk update', async (capability) => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
     await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-embeddings"]').setValue(false)

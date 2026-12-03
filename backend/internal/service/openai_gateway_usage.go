@@ -481,9 +481,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		videoModel := videoUsageModel(result, billingModel)
 		usageLog.VideoResolution = optionalTrimmedStringPtr(NormalizeVideoBillingResolutionForModelOrDefault(videoModel, result.VideoResolution))
 		videoDurationSeconds := NormalizeVideoBillingDurationForModelOrDefault(videoModel, result.VideoDurationSeconds)
-		if price := input.acceptedVideoPrice; price != nil && price.Mode == BillingModeVideo {
-			// YY2IMG includes provider-specific tiers like 768p and 2k. Its exact
-			// measured seconds are kept on the task; usage_logs stores whole seconds.
+		if input.acceptedVideoPrice != nil {
+			// The durable worker supplies provider-specific resolution and either
+			// measured duration (per second) or requested duration (fixed tier).
 			usageLog.VideoResolution = optionalTrimmedStringPtr(result.VideoResolution)
 			videoDurationSeconds = result.VideoDurationSeconds
 		}

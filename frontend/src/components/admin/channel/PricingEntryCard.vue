@@ -220,6 +220,9 @@
               + {{ t('admin.channels.form.addTier') }}
             </button>
           </div>
+          <p v-if="requestTierLabels.length" class="mt-1 text-xs text-gray-500">
+            {{ t('admin.channels.form.yyVideoRequestTiers', { tiers: requestTierLabels.join(' / ') }) }}
+          </p>
           <div v-if="entry.intervals && entry.intervals.length > 0" class="mt-2 space-y-2">
             <IntervalRow
               v-for="(iv, idx) in entry.intervals"
@@ -321,6 +324,7 @@ import type { PricingFormEntry, IntervalFormEntry } from './types'
 import { perTokenToMTok, getPlatformTagClass, isValidPositiveMultiplier, validateReasoningEffortMultipliers } from './types'
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from '@/constants/channel'
 import type { BillingMode } from '@/api/admin/channels'
+import type { GroupVideoProvider } from '@/types'
 import channelsAPI from '@/api/admin/channels'
 
 const { t } = useI18n()
@@ -328,6 +332,7 @@ const { t } = useI18n()
 const props = withDefaults(defineProps<{
   entry: PricingFormEntry
   platform?: string
+  videoProvider?: GroupVideoProvider
   hideTokenIntervals?: boolean
   enableTimePricing?: boolean
   enableTierMultipliers?: boolean
@@ -375,10 +380,22 @@ function emitField(field: keyof PricingFormEntry, value: string) {
   emit('update', { ...props.entry, [field]: value === '' ? null : value })
 }
 
+const yyVideoRequestTiers: Record<string, string[]> = {
+  'muse-video': ['5s', '10s'],
+  'muse-video-60s': ['5s', '10s', '15s', '20s', '30s', '40s', '50s', '60s'],
+  'magi-2': ['standard', 'premium'],
+}
+
+const requestTierLabels = computed(() => {
+  if (props.videoProvider !== 'yy2_common' || props.entry.billing_mode !== 'per_request') return []
+  return [...new Set(props.entry.models.flatMap(model => yyVideoRequestTiers[model] || []))]
+})
+
 function addInterval() {
   const intervals = [...(props.entry.intervals || [])]
+  const tier = requestTierLabels.value.find(label => !intervals.some(interval => interval.tier_label === label))
   intervals.push({
-    min_tokens: 0, max_tokens: null, tier_label: '',
+    min_tokens: 0, max_tokens: null, tier_label: tier || '',
     input_price: null, output_price: null, cache_write_price: null,
     cache_write_1h_price: null,
     cache_write_12h_price: null,

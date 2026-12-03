@@ -246,7 +246,7 @@ describe("GroupsView OpenAI forced service tier", () => {
     updateGroup.mockResolvedValue({});
   });
 
-  it.each(["", "yy2_official"] as const)("round-trips the stored video provider %s", async (provider) => {
+  it.each(["", "yy2_official", "yy2_common"] as const)("round-trips the stored video provider %s", async (provider) => {
     const wrapper = await openEditDialog({ ...sourceGroup, video_provider: provider });
     const selector = wrapper.get<HTMLSelectElement>('[data-testid="editForm-video-provider"]');
     expect(selector.element.value).toBe(provider);

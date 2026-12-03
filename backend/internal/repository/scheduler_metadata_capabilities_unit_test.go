@@ -43,6 +43,11 @@ func TestSchedulerMetadataKeepsOpenAICapabilities(t *testing.T) {
 	require.True(t, yy2.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityYY2OfficialVideo))
 	require.False(t, yy2.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilitySeedanceQueue))
 	require.False(t, projected.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityYY2OfficialVideo))
+	require.False(t, yy2.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityYY2CommonVideo))
+	account.Credentials["openai_capabilities"] = []any{"yy2_common_video"}
+	common := buildSchedulerMetadataAccount(account)
+	require.True(t, common.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityYY2CommonVideo))
+	require.False(t, common.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityYY2OfficialVideo))
 
 	for _, baseURL := range []string{"", "https://api.openai.com/v1"} {
 		projected.Credentials["base_url"] = baseURL

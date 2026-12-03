@@ -15,8 +15,12 @@ type OpenAIMessagesDispatchModelConfig = domain.OpenAIMessagesDispatchModelConfi
 type GroupCodexModelsManifestConfig = domain.GroupCodexModelsManifestConfig
 type ReasoningEffortMapping = domain.ReasoningEffortMapping
 
-const GroupVideoProviderYY2Official = "yy2_official"
-const OpenAIEndpointCapabilityYY2OfficialVideo OpenAIEndpointCapability = "yy2_official_video"
+const (
+	GroupVideoProviderYY2Official                                     = "yy2_official"
+	GroupVideoProviderYY2Common                                       = "yy2_common"
+	OpenAIEndpointCapabilityYY2OfficialVideo OpenAIEndpointCapability = "yy2_official_video"
+	OpenAIEndpointCapabilityYY2CommonVideo   OpenAIEndpointCapability = "yy2_common_video"
+)
 
 type Group struct {
 	ID             int64

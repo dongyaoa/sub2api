@@ -26,7 +26,14 @@ export async function listEligibleVideoKeys(): Promise<ApiKey[]> {
 // All eligible keys remain usable for history; generation requires a model.
 export async function loadVideoModelCatalogs(keys: ApiKey[], signal?: AbortSignal): Promise<Map<number, VideoModel[]>> {
   const groups = new Map<string, ApiKey[]>()
+  const catalogs = new Map<number, VideoModel[]>()
   for (const key of keys) {
+    // These groups require video.v1. The studio's native Muse form cannot
+    // submit that contract even when the shared model id is advertised.
+    if (key.group?.video_provider === 'yy2_common' || key.group?.video_provider === 'yy2_official') {
+      catalogs.set(key.id, [])
+      continue
+    }
     const groupID = key.group_id ?? key.group?.id
     const identity = groupID == null ? `key:${key.id}` : `group:${groupID}`
     const groupKeys = groups.get(identity) || []
@@ -34,7 +41,6 @@ export async function loadVideoModelCatalogs(keys: ApiKey[], signal?: AbortSigna
     groups.set(identity, groupKeys)
   }
   const pending = [...groups.values()]
-  const catalogs = new Map<number, VideoModel[]>()
   let cursor = 0
   await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
     while (cursor < pending.length && !signal?.aborted) {

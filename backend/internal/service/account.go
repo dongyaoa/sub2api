@@ -1962,7 +1962,8 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if capability == OpenAIEndpointCapabilityGeminiOmniVideo {
 		return SupportsGeminiOmniVideoAccount(a)
 	}
-	if capability == OpenAIEndpointCapabilitySeedance || capability == OpenAIEndpointCapabilitySeedanceQueue || capability == OpenAIEndpointCapabilityYY2OfficialVideo {
+	switch capability {
+	case OpenAIEndpointCapabilitySeedance, OpenAIEndpointCapabilitySeedanceQueue, OpenAIEndpointCapabilityYY2OfficialVideo, OpenAIEndpointCapabilityYY2CommonVideo:
 		configured, _ := a.openAIEndpointCapabilitySet()
 		baseURL := strings.TrimSpace(a.GetCredential("base_url"))
 		return configured[string(capability)] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&

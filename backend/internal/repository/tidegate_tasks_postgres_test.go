@@ -50,6 +50,12 @@ func TestSeedanceQueuePostgresLedger(t *testing.T) {
 		_, err = db.ExecContext(ctx, string(migration))
 		require.NoError(t, err)
 	}
+	migration, err = migrations.FS.ReadFile("285_video_task_pricing_tier.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.ExecContext(ctx, string(migration))
+		require.NoError(t, err)
+	}
 	_, err = db.ExecContext(ctx, `CREATE TABLE users(id bigint PRIMARY KEY, balance numeric, deleted_at timestamptz);
 		INSERT INTO users(id,balance) VALUES(31,1.00)`)
 	require.NoError(t, err)
@@ -64,6 +70,7 @@ func TestSeedanceQueuePostgresLedger(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "tidegate", legacy.Provider)
 	require.Equal(t, service.BillingModePerRequest, legacy.BillingMode)
+	require.Empty(t, legacy.PricingTier)
 	newTask := func(id, idem string) *service.SeedanceQueueTask {
 		return &service.SeedanceQueueTask{ID: id, UserID: 31, APIKeyID: 21, GroupID: 11, AccountID: 7,
 			Model: "seedance-2.5", BillingModel: "seedance-2.5", UpstreamModel: "seedance-2.5",
@@ -108,6 +115,18 @@ func TestSeedanceQueuePostgresLedger(t *testing.T) {
 	nothing, err := stores[1].ClaimDue(ctx, "other-lease", time.Minute)
 	require.NoError(t, err)
 	require.Nil(t, nothing)
+	common := newTask("yy-common", "common-idem")
+	common.Provider, common.BillingMode = "yy2img_common", service.BillingModePerRequest
+	common.Resolution, common.PricingTier, common.ReservedCost = "1080p", "premium", 0
+	common.GroupID = 30
+	_, err = stores[0].Create(ctx, common)
+	require.NoError(t, err)
+	persisted, err := stores[1].GetOwned(ctx, common.UserID, common.APIKeyID, common.GroupID, common.ID)
+	require.NoError(t, err)
+	require.Equal(t, "premium", persisted.PricingTier)
+	require.Equal(t, "1080p", persisted.Resolution)
+	_, err = db.ExecContext(ctx, `UPDATE seedance_queue_tasks SET billing_state='not_charged' WHERE id=$1`, common.ID)
+	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE seedance_queue_tasks SET lease_until=NOW()-interval '1 second' WHERE id=$1`, saved.ID)
 	require.NoError(t, err)
 	reclaimed, err := stores[1].ClaimDue(ctx, "restart-lease", time.Minute)

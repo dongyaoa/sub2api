@@ -134,7 +134,7 @@ func (s *OpenAIGatewayService) VideoStudioPricing(ctx context.Context, apiKey *A
 		return nil, errors.New("video pricing is unavailable")
 	}
 	model = strings.TrimSpace(model)
-	if apiKey.Group.VideoProvider == GroupVideoProviderYY2Official {
+	if yyTaskProvider(apiKey) != "" {
 		return s.YYVideoPricing(ctx, apiKey, model)
 	}
 	billingModel, videoModel, err := s.ResolveVideoStudioModels(ctx, apiKey, model)
@@ -200,10 +200,21 @@ func (s *OpenAIGatewayService) VideoStudioPricing(ctx context.Context, apiKey *A
 	return quote, nil
 }
 
-// YYVideoPricing returns only the explicitly configured per-second selling
-// tariff(s). A model can be sold at different rates by different groups.
+// YYVideoPricing quotes only explicitly configured selling prices. Official
+// video accounts use resolution tiers per second, common accounts use fixed
+// duration or material tiers per successful task.
 func (s *OpenAIGatewayService) YYVideoPricing(ctx context.Context, key *APIKey, model string) (*VideoStudioPricing, error) {
-	if s == nil || key == nil || key.Group == nil || key.Group.VideoProvider != GroupVideoProviderYY2Official || !IsYYVideoModel(model) {
+	provider := yyTaskProvider(key)
+	if s == nil || provider == "" {
+		return nil, ErrVideoStudioModelNotAllowed
+	}
+	mode, labels := BillingModeVideo, YYVideoResolutions(model)
+	if provider == yyCommonTaskProvider {
+		mode, labels = BillingModePerRequest, yyCommonPricingLabels(model)
+	} else if !IsYYVideoModel(model) {
+		return nil, ErrVideoStudioModelNotAllowed
+	}
+	if len(labels) == 0 {
 		return nil, ErrVideoStudioModelNotAllowed
 	}
 	billingModel, _, err := s.ResolveVideoStudioModels(ctx, key, model)
@@ -212,24 +223,27 @@ func (s *OpenAIGatewayService) YYVideoPricing(ctx context.Context, key *APIKey, 
 	}
 	key = s.apiKeyWithFreshGroupMediaPricing(ctx, key)
 	resolved := s.resolveOpenAIChannelPricing(ctx, billingModel, key)
-	if resolved == nil || resolved.Mode != BillingModeVideo {
+	if resolved == nil || resolved.Mode != mode {
 		return nil, ErrVideoPricingNotConfigured
 	}
 	baseMultiplier := s.ResolveUserGroupRateMultiplier(ctx, key.UserID, key.Group.ID, key.Group.RateMultiplier)
 	multiplier := resolveVideoRateMultiplier(key, baseMultiplier)
+	if mode == BillingModePerRequest {
+		multiplier = baseMultiplier
+	}
 	quote := &VideoStudioPricing{
-		Model: model, BillingModel: billingModel, BillingMode: BillingModeVideo, RateMultiplier: multiplier,
+		Model: model, BillingModel: billingModel, BillingMode: mode, RateMultiplier: multiplier,
 		PricingSource: resolved.Source, Tiers: make(map[string]VideoStudioTierPrice),
 	}
-	for _, resolution := range YYVideoResolutions(model) {
-		if !hasVideoRequestTierPrice(resolved, resolution) {
+	for _, label := range labels {
+		if !hasVideoRequestTierPrice(resolved, label) {
 			continue
 		}
-		cost, err := s.calculateResolvedVideoCost(ctx, billingModel, key, resolved, 1, 1, resolution, "", multiplier, baseMultiplier)
+		cost, err := s.calculateResolvedVideoCost(ctx, billingModel, key, resolved, 1, 1, label, "", multiplier, baseMultiplier)
 		if err != nil {
 			return nil, err
 		}
-		quote.Tiers[resolution] = VideoStudioTierPrice{BasePrice: cost.TotalCost, UnitPrice: cost.ActualCost, Configured: true}
+		quote.Tiers[label] = VideoStudioTierPrice{BasePrice: cost.TotalCost, UnitPrice: cost.ActualCost, Configured: true}
 	}
 	if len(quote.Tiers) == 0 {
 		return nil, ErrVideoPricingNotConfigured

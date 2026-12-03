@@ -382,6 +382,7 @@ type InflightEstimateRequest struct {
 	// 视频：分辨率与时长（秒）。
 	VideoResolution      string
 	VideoDurationSeconds int
+	VideoPricingTier     string // YY common fixed-price tier selected from the normalized request.
 	// 音频：模式（tts/stt/realtime）与计量单位（百万字符/小时/分钟）。
 	AudioMode          string
 	AudioUnits         float64
@@ -797,7 +798,7 @@ func (s *OpenAIGatewayService) EstimateInflightReservation(ctx context.Context, 
 	if s == nil {
 		return 0, false
 	}
-	if req.Kind == InflightEstimateVideo && apiKey != nil && apiKey.Group != nil && apiKey.Group.VideoProvider == GroupVideoProviderYY2Official && req.Model != "" {
+	if req.Kind == InflightEstimateVideo && yyTaskProvider(apiKey) != "" && req.Model != "" {
 		// Use exactly the same provider-specific tariff and multiplier as the
 		// durable reservation. Generic video normalization loses 2k/768p, and
 		// Seedance 2.5 names also exist on a different per-request provider.
@@ -805,11 +806,16 @@ func (s *OpenAIGatewayService) EstimateInflightReservation(ctx context.Context, 
 		if err != nil || req.VideoDurationSeconds <= 0 {
 			return 0, false
 		}
-		tier, ok := quote.Tiers[strings.ToLower(strings.TrimSpace(req.VideoResolution))]
+		label := strings.ToLower(strings.TrimSpace(req.VideoResolution))
+		units := float64(req.VideoDurationSeconds)
+		if quote.BillingMode == BillingModePerRequest {
+			label, units = req.VideoPricingTier, 1
+		}
+		tier, ok := quote.Tiers[label]
 		if !ok || !tier.Configured {
 			return 0, false
 		}
-		return tier.UnitPrice * float64(max(1, req.Units)) * float64(req.VideoDurationSeconds), true
+		return tier.UnitPrice * float64(max(1, req.Units)) * units, true
 	}
 	return s.inflightEstimateDeps().estimate(ctx, apiKey, req)
 }

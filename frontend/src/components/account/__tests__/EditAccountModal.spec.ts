@@ -1601,7 +1601,7 @@ describe('EditAccountModal', () => {
 	  expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.auto_pause_7d_disabled).toBeUndefined()
 	})
 
-  it.each(['seedance', 'seedance_queue', 'yy2_official_video'])('preserves %s when exactly two endpoint capabilities are selected', async (capability) => {
+  it.each(['seedance', 'seedance_queue', 'yy2_official_video', 'yy2_common_video'])('preserves %s when exactly two endpoint capabilities are selected', async (capability) => {
     const account = buildAccount()
     account.credentials.openai_capabilities = ['chat_completions', capability]
     updateAccountMock.mockReset()

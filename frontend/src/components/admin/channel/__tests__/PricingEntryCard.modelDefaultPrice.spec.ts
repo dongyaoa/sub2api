@@ -106,4 +106,22 @@ describe('PricingEntryCard default price auto-fill', () => {
       expect(emitted.input_price).toBe('1.5')
     }
   })
+
+  it.each([
+    ['yy2_common', 'muse-video', '5s', '10s'],
+    ['yy2_common', 'muse-video-60s', '5s', '10s'],
+    ['yy2_common', 'magi-2', 'standard', 'premium'],
+    ['', 'muse-video', '', ''],
+  ] as const)('uses the matching named task tier for %s / %s', async (videoProvider, model, first, second) => {
+    const entry: PricingFormEntry = { ...createEntry([model]), billing_mode: 'per_request' }
+    const wrapper = shallowMount(PricingEntryCard, { props: { entry, videoProvider } })
+    await wrapper.get('div.cursor-pointer').trigger('click')
+    const addTier = wrapper.findAll('button').find(button => button.text().includes('admin.channels.form.addTier'))!
+    await addTier.trigger('click')
+    const updated = emittedEntries(wrapper).at(-1)!
+    expect(updated.intervals.map(interval => interval.tier_label)).toEqual([first])
+    await wrapper.setProps({ entry: updated })
+    await addTier.trigger('click')
+    expect(emittedEntries(wrapper).at(-1)!.intervals.map(interval => interval.tier_label)).toEqual([first, second])
+  })
 })

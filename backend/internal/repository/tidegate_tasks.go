@@ -22,7 +22,7 @@ const seedanceQueueColumns = `
 	model, billing_model, upstream_model, upstream_id, COALESCE(idempotency_hash, ''),
 	payload_hash, payload, reserved_cost, base_price, unit_price, rate_multiplier, seconds, size, state, billing_state, error_message,
 	created_at, completed_at, COALESCE(lease_token, ''), retry_count, submission_started,
-	provider, billing_mode, resolution, output_seconds, duration_source, upstream_progress, upstream_created_at, error_code`
+	provider, billing_mode, resolution, output_seconds, duration_source, upstream_progress, upstream_created_at, error_code, pricing_tier`
 
 func scanSeedanceQueueTask(row *sql.Row) (*service.SeedanceQueueTask, error) {
 	var task service.SeedanceQueueTask
@@ -32,7 +32,7 @@ func scanSeedanceQueueTask(row *sql.Row) (*service.SeedanceQueueTask, error) {
 		&task.Seconds, &task.Size, &task.State, &task.BillingState, &task.Error,
 		&task.CreatedAt, &task.CompletedAt, &task.LeaseToken, &task.RetryCount, &task.SubmissionStarted,
 		&task.Provider, &task.BillingMode, &task.Resolution, &task.OutputSeconds, &task.DurationSource,
-		&task.Progress, &task.UpstreamCreatedAt, &task.ErrorCode); err != nil {
+		&task.Progress, &task.UpstreamCreatedAt, &task.ErrorCode, &task.PricingTier); err != nil {
 		return nil, err
 	}
 	return &task, nil
@@ -50,16 +50,16 @@ func (r *seedanceQueueTaskStore) Create(ctx context.Context, task *service.Seeda
 		INSERT INTO seedance_queue_tasks
 			(id, user_id, api_key_id, group_id, account_id, subscription_id,
 			 model, billing_model, upstream_model, idempotency_hash, payload_hash, payload, reserved_cost, seconds, size,
-			 base_price, unit_price, rate_multiplier, provider, billing_mode, resolution)
+			 base_price, unit_price, rate_multiplier, provider, billing_mode, resolution, pricing_tier)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17,$18,
-			COALESCE(NULLIF($19,''),'tidegate'),COALESCE(NULLIF($20,''),'per_request'),COALESCE(NULLIF($21,''),'720p'))
+			COALESCE(NULLIF($19,''),'tidegate'),COALESCE(NULLIF($20,''),'per_request'),COALESCE(NULLIF($21,''),'720p'),$22)
 		ON CONFLICT (api_key_id, group_id, idempotency_hash) DO UPDATE
 		SET idempotency_hash = EXCLUDED.idempotency_hash
 		RETURNING `+seedanceQueueColumns,
 		task.ID, task.UserID, task.APIKeyID, task.GroupID, task.AccountID, task.SubscriptionID,
 		task.Model, task.BillingModel, task.UpstreamModel, task.IdempotencyHash,
 		task.PayloadHash, task.Payload, task.ReservedCost, task.Seconds, task.Size, task.BasePrice, task.UnitPrice,
-		task.RateMultiplier, task.Provider, task.BillingMode, task.Resolution))
+		task.RateMultiplier, task.Provider, task.BillingMode, task.Resolution, task.PricingTier))
 	if err != nil {
 		return nil, err
 	}

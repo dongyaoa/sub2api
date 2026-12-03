@@ -83,6 +83,10 @@ func TestUpdateGroupVideoProvider(t *testing.T) {
 	got, err := svc.UpdateGroup(context.Background(), 7, &UpdateGroupInput{Name: "renamed"})
 	require.NoError(t, err)
 	require.Equal(t, GroupVideoProviderYY2Official, got.VideoProvider)
+	useCommon := GroupVideoProviderYY2Common
+	got, err = svc.UpdateGroup(context.Background(), 7, &UpdateGroupInput{VideoProvider: &useCommon})
+	require.NoError(t, err)
+	require.Equal(t, GroupVideoProviderYY2Common, got.VideoProvider)
 	useDefault := ""
 	got, err = svc.UpdateGroup(context.Background(), 7, &UpdateGroupInput{VideoProvider: &useDefault})
 	require.NoError(t, err)

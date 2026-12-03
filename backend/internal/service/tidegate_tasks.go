@@ -22,6 +22,7 @@ import (
 const SeedanceQueueTaskPrefix = "video_sd25_"
 const YYVideoTaskPrefix = "video_yy_"
 const yyVideoProvider = "yy2img"
+const yyCommonTaskProvider = "yy2img_common"
 const videoBillingNeedsReview = "needs_review"
 
 type seedanceQueueAcceptedPrice struct {
@@ -52,6 +53,7 @@ type SeedanceQueueTask struct {
 	RetryCount                                           int
 	SubmissionStarted                                    bool
 	Provider, Resolution, ErrorCode, DurationSource      string
+	PricingTier                                          string
 	BillingMode                                          BillingMode
 	OutputSeconds                                        float64
 	Progress                                             int
@@ -111,7 +113,29 @@ func (s *SeedanceQueueTasks) Replay(ctx context.Context, key *APIKey, model stri
 }
 
 func (s *SeedanceQueueTasks) ReplayYY(ctx context.Context, key *APIKey, model string, payload []byte, idem string) (*SeedanceQueueTask, error) {
-	return s.replay(ctx, key, model, payload, idem, yyVideoProvider)
+	provider := yyTaskProvider(key)
+	if provider == "" {
+		return nil, ErrVideoStudioModelNotAllowed
+	}
+	return s.replay(ctx, key, model, payload, idem, provider)
+}
+
+func yyTaskProvider(key *APIKey) string {
+	if key == nil || key.Group == nil {
+		return ""
+	}
+	switch key.Group.VideoProvider {
+	case GroupVideoProviderYY2Official:
+		return yyVideoProvider
+	case GroupVideoProviderYY2Common:
+		return yyCommonTaskProvider
+	default:
+		return ""
+	}
+}
+
+func isYYTaskProvider(provider string) bool {
+	return provider == yyVideoProvider || provider == yyCommonTaskProvider
 }
 
 func (s *SeedanceQueueTasks) replay(ctx context.Context, key *APIKey, model string, payload []byte, idem, provider string) (*SeedanceQueueTask, error) {
@@ -134,7 +158,7 @@ func (s *SeedanceQueueTasks) replay(ctx context.Context, key *APIKey, model stri
 }
 
 func queueIdempotencyHash(provider, idem string) string {
-	if provider == yyVideoProvider {
+	if isYYTaskProvider(provider) {
 		idem = provider + "\x00" + idem
 	}
 	return seedanceHash([]byte(idem))
@@ -147,7 +171,11 @@ func (s *SeedanceQueueTasks) Submit(ctx context.Context, key *APIKey, account *A
 
 func (s *SeedanceQueueTasks) SubmitYY(ctx context.Context, key *APIKey, account *Account, subscription *UserSubscription,
 	model, billingModel, upstreamModel string, payload []byte, idem string) (*SeedanceQueueTask, error) {
-	return s.submit(ctx, key, account, subscription, model, billingModel, upstreamModel, payload, idem, yyVideoProvider)
+	provider := yyTaskProvider(key)
+	if provider == "" {
+		return nil, ErrVideoStudioModelNotAllowed
+	}
+	return s.submit(ctx, key, account, subscription, model, billingModel, upstreamModel, payload, idem, provider)
 }
 
 func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *Account, subscription *UserSubscription,
@@ -157,28 +185,37 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 		return nil, errors.New("invalid video account or model")
 	}
 	prefix, mode, resolution := SeedanceQueueTaskPrefix, BillingModePerRequest, VideoBillingResolution720P
+	pricingTier := resolution
 	seconds, size := SeedanceQueueVideoDimensions(payload)
 	units := 1.0
-	if provider == yyVideoProvider {
-		if key.Group.VideoProvider != GroupVideoProviderYY2Official || !IsYYVideoModel(model) {
-			return nil, ErrVideoStudioModelNotAllowed
-		}
-		prefix, mode = YYVideoTaskPrefix, BillingModeVideo
+	if isYYTaskProvider(provider) {
+		prefix = YYVideoTaskPrefix
 		seconds, size = YYVideoDimensions(payload)
 		resolution = strings.ToLower(gjson.GetBytes(payload, "resolution").String())
-		units = gjson.GetBytes(payload, "duration_seconds").Float()
-		spec := yyVideoSpecs[model]
-		if units < float64(spec.minDuration) || units > float64(spec.maxDuration) || units != math.Trunc(units) {
-			return nil, errors.New("invalid video duration")
+		if provider == yyCommonTaskProvider {
+			pricingTier = YYCommonVideoPricingTier(model, payload)
+			if pricingTier == "" {
+				return nil, errors.New("invalid common video model or duration")
+			}
+		} else {
+			if !IsYYVideoModel(model) {
+				return nil, ErrVideoStudioModelNotAllowed
+			}
+			mode, pricingTier = BillingModeVideo, resolution
+			units = gjson.GetBytes(payload, "duration_seconds").Float()
+			spec := yyVideoSpecs[model]
+			if units < float64(spec.minDuration) || units > float64(spec.maxDuration) || units != math.Trunc(units) {
+				return nil, errors.New("invalid video duration")
+			}
 		}
-	} else if !IsSeedanceQueueModel(model) || key.Group.VideoProvider == GroupVideoProviderYY2Official {
+	} else if !IsSeedanceQueueModel(model) || yyTaskProvider(key) != "" {
 		return nil, ErrVideoStudioModelNotAllowed
 	}
 	quote, err := s.gateway.VideoStudioPricing(ctx, key, model)
 	if err != nil {
 		return nil, err
 	}
-	tier := quote.Tiers[resolution]
+	tier := quote.Tiers[pricingTier]
 	if quote.BillingModel != billingModel || quote.BillingMode != mode || !tier.Configured {
 		return nil, ErrVideoPricingNotConfigured
 	}
@@ -188,6 +225,7 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 		Payload: payload, PayloadHash: seedancePayloadHash(model, payload),
 		BasePrice: tier.BasePrice, UnitPrice: tier.UnitPrice, RateMultiplier: quote.RateMultiplier,
 		Provider: provider, BillingMode: mode, Resolution: resolution, Seconds: seconds, Size: size,
+		PricingTier: pricingTier,
 	}
 	if subscription != nil && key.Group.IsSubscriptionType() {
 		task.SubscriptionID = subscription.ID
@@ -233,7 +271,7 @@ func (s *SeedanceQueueTasks) OpenContent(ctx context.Context, key *APIKey, id st
 	if err != nil {
 		return nil, err
 	}
-	if task.Provider == yyVideoProvider {
+	if isYYTaskProvider(task.Provider) {
 		return s.gateway.OpenYYVideoContent(ctx, account, task.UpstreamModel, task.UpstreamID)
 	}
 	return s.gateway.OpenSeedanceQueueContent(ctx, account, task.UpstreamModel, task.UpstreamID)
@@ -293,7 +331,7 @@ func (s *SeedanceQueueTasks) work() {
 }
 
 func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTask) (time.Duration, error) {
-	if task.Provider == yyVideoProvider && task.SubmissionStarted && task.UpstreamID == "" {
+	if isYYTaskProvider(task.Provider) && task.SubmissionStarted && task.UpstreamID == "" {
 		// A previous worker may have submitted before crashing. The provider
 		// documents no safe POST replay. Leave the original task for reconciliation.
 		task.reviewUnknownYYSubmission()
@@ -355,7 +393,7 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 			task.SubmissionStarted = true
 		}
 		var id string
-		if task.Provider == yyVideoProvider {
+		if isYYTaskProvider(task.Provider) {
 			id, err = s.gateway.CreateYYVideo(ctx, account, task.UpstreamModel, task.Payload, "")
 			if err != nil {
 				if IsDefinitiveYYCreateRejection(err) {
@@ -380,7 +418,7 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 		return 3 * time.Second, nil
 	}
 	var status SeedanceQueueStatus
-	if task.Provider == yyVideoProvider {
+	if isYYTaskProvider(task.Provider) {
 		status, err = s.gateway.GetYYVideoStatus(ctx, account, task.UpstreamModel, task.UpstreamID)
 	} else {
 		status, err = s.gateway.GetSeedanceQueueStatus(ctx, account, task.UpstreamModel, task.UpstreamID)
@@ -395,7 +433,7 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 		}
 		return 0, err
 	}
-	if task.Provider == yyVideoProvider {
+	if isYYTaskProvider(task.Provider) {
 		task.Progress = status.Progress
 		if status.CreatedAt > 0 {
 			task.UpstreamCreatedAt = status.CreatedAt
@@ -408,12 +446,12 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 		return 0, nil
 	case "completed":
 		now := time.Now().UTC()
-		if task.Provider == yyVideoProvider {
+		if isYYTaskProvider(task.Provider) {
 			task.Progress = 100
 			if status.CompletedAt > 0 {
 				now = time.Unix(status.CompletedAt, 0).UTC()
 			}
-			if status.OutputSeconds != 0 {
+			if task.Provider == yyVideoProvider && status.OutputSeconds != 0 {
 				task.acceptYYDuration(status.OutputSeconds, "upstream")
 			}
 		}
@@ -500,6 +538,12 @@ func (s *SeedanceQueueTasks) settle(ctx context.Context, task *SeedanceQueueTask
 	}
 	seconds, _ := strconv.Atoi(task.Seconds)
 	mode, units, resolution, endpoint := BillingModePerRequest, 1.0, VideoBillingResolution720P, "/queue/submit/"+task.UpstreamModel
+	if task.Provider == yyCommonTaskProvider {
+		if task.BillingMode != BillingModePerRequest || task.PricingTier == "" {
+			return errors.New("missing accepted common video tariff")
+		}
+		resolution, endpoint = task.Resolution, "/v1/videos"
+	}
 	if task.Provider == yyVideoProvider {
 		if task.BillingMode != BillingModeVideo || task.OutputSeconds <= 0 {
 			return errors.New("unverified per-second billing evidence")

@@ -19,8 +19,11 @@ func (s *OpenAIGatewayService) yyVideoRequest(ctx context.Context, account *Acco
 	configError := func(message string) error {
 		return &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: message, permanent: create}
 	}
-	if account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey || !IsYYVideoModel(model) {
+	if account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey || (!IsYYVideoModel(model) && !IsYYCommonVideoModel(model)) {
 		return nil, configError("invalid YY video account or model")
+	}
+	if create && IsYYCommonVideoModel(model) && !account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityYY2CommonVideo) {
+		return nil, configError("YY common video requires a common-video account")
 	}
 	token := strings.TrimSpace(account.GetCredential("api_key"))
 	if token == "" {
@@ -117,7 +120,7 @@ func IsDefinitiveYYCreateRejection(err error) bool {
 // YY's documented API does not guarantee upstream request idempotency. The
 // task worker persists its attempt before this POST and never replays it.
 func (s *OpenAIGatewayService) CreateYYVideo(ctx context.Context, account *Account, model string, payload []byte, _ string) (string, error) {
-	if !IsYYVideoModel(model) {
+	if !IsYYVideoModel(model) && !IsYYCommonVideoModel(model) {
 		return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid YY video model", permanent: true}
 	}
 	if gjson.GetBytes(payload, "model").String() != model {

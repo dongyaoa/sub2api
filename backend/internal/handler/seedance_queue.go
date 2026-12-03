@@ -74,7 +74,7 @@ func (h *OpenAIGatewayHandler) seedanceQueueError(c *gin.Context, err error) {
 
 // A retry may arrive after the first submit consumed the user's remaining quota
 // or after its account was disabled. Return the owned task before scheduling.
-func (h *OpenAIGatewayHandler) replayQueueVideoTask(c *gin.Context, key *service.APIKey, model string, payload []byte, yyOfficial bool) bool {
+func (h *OpenAIGatewayHandler) replayQueueVideoTask(c *gin.Context, key *service.APIKey, model string, payload []byte, yyProvider bool) bool {
 	if h.seedanceQueue == nil {
 		h.errorResponse(c, http.StatusServiceUnavailable, "video_task_unavailable", "Video task service is unavailable")
 		return true
@@ -88,7 +88,7 @@ func (h *OpenAIGatewayHandler) replayQueueVideoTask(c *gin.Context, key *service
 		return false
 	}
 	replay := h.seedanceQueue.Replay
-	if yyOfficial {
+	if yyProvider {
 		replay = h.seedanceQueue.ReplayYY
 	}
 	task, err := replay(c.Request.Context(), key, model, payload, idem)
@@ -103,14 +103,14 @@ func (h *OpenAIGatewayHandler) replayQueueVideoTask(c *gin.Context, key *service
 	return false
 }
 
-func (h *OpenAIGatewayHandler) submitQueueVideoTask(c *gin.Context, key *service.APIKey, account *service.Account, subscription *service.UserSubscription, model, billingModel string, payload []byte, yyOfficial bool) {
+func (h *OpenAIGatewayHandler) submitQueueVideoTask(c *gin.Context, key *service.APIKey, account *service.Account, subscription *service.UserSubscription, model, billingModel string, payload []byte, yyProvider bool) {
 	upstreamModel := account.GetMappedModel(model)
 	if upstreamModel != model {
 		h.errorResponse(c, http.StatusServiceUnavailable, "video_model_mapping_invalid", "The selected account must map this video model to the same upstream model")
 		return
 	}
 	submit := h.seedanceQueue.Submit
-	if yyOfficial {
+	if yyProvider {
 		submit = h.seedanceQueue.SubmitYY
 	}
 	task, err := submit(c.Request.Context(), key, account, subscription, model, billingModel, upstreamModel, payload, c.GetHeader("Idempotency-Key"))

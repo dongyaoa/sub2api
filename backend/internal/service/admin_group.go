@@ -1189,11 +1189,11 @@ func validateGroupVideoProvider(platform, provider string) error {
 	if provider == "" {
 		return nil
 	}
-	if provider != GroupVideoProviderYY2Official {
+	if provider != GroupVideoProviderYY2Official && provider != GroupVideoProviderYY2Common {
 		return infraerrors.BadRequest("INVALID_VIDEO_PROVIDER", "unknown video provider")
 	}
 	if platform != PlatformOpenAI && platform != PlatformComposite {
-		return infraerrors.BadRequest("INVALID_VIDEO_PROVIDER", "the official video provider requires an OpenAI or composite group")
+		return infraerrors.BadRequest("INVALID_VIDEO_PROVIDER", "YY2IMG video requires an OpenAI or composite group")
 	}
 	return nil
 }
