@@ -91,6 +91,7 @@ export function resolveSelection(categoryId: unknown, sectionId: unknown) {
 }
 
 const previousVideoSectionIds = new Map([
+  ['muse-与-magi-按条视频', '混合视频分组'],
   ['yy2img-官网分组视频参数', '按秒视频参数'],
   ['官网分组请求字段与示例', '按秒视频请求字段与示例'],
 ])

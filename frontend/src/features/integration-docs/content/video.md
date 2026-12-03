@@ -1,6 +1,6 @@
 # 视频生成接入文档
 
-通过本站 `POST /v1/videos` 调用 Seedance、Kling、MiniMax、Gemini Omni、Muse 和 Grok。先用本站 API Key 创建任务，保存返回的 ID，再用同一把 Key 查询状态、下载成片。
+通过本站 `POST /v1/videos` 调用 Magi、Seedance、Kling、MiniMax、Gemini Omni、Muse 和 Grok。先用本站 API Key 创建任务，保存返回的 ID，再用同一把 Key 查询状态、下载成片。
 
 以下示例使用本站地址 `https://api.zicc.cc`；私有部署请替换成实际平台地址。参数按模型分别说明，不能混用。
 
@@ -30,7 +30,7 @@ Accept: application/json
 | `Authorization` | 是，推荐方式 | `Bearer ` 后填写本平台 Key |
 | `Content-Type` | 提交 JSON 时是 | `application/json` |
 | `Accept` | 否 | 查询使用 `application/json`；下载可使用 `video/mp4` |
-| `Idempotency-Key` | 可选，Seedance 队列及按秒视频分组创建任务时使用 | 最长 256 字节。同一把本站 Key 重试同一请求时复用该值，提交新任务时换新值 |
+| `Idempotency-Key` | 可选，Seedance 队列、按秒视频分组及混合视频分组创建任务时使用 | 最长 256 字节。同一把本站 Key 重试同一请求时复用该值，提交新任务时换新值 |
 | `x-api-key` / `x-goog-api-key` | 可替代鉴权 | 网关兼容这两种请求头；建议统一用 Bearer，不同时发送多套凭据 |
 
 不要把 Key 写到 URL 的 `key` 或 `api_key` 查询参数；当前网关会拒绝此方式。浏览器 `<video src="…">` 无法直接携带 Bearer 请求头，前端应先用 `fetch` 下载 Blob，再创建对象 URL 播放。
@@ -73,7 +73,7 @@ curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/videos" \
 | --- | --- | --- |
 | 按秒视频分组 | `kling-v4.0`、`minimax-h3`、`seedance-2.0`、`seedance-2.0-fast`、`seedance-2.5`、`seedance-2.5-flash` | 见「按秒视频参数」。原生字段包括 `duration_seconds`、`media_inputs`、`options` |
 | Seedance 队列，按成功任务 | `seedance-2.5`、`seedance-2.5-pro` | 使用「Seedance 2.5 与 Pro 参数」。图片、视频和音频分别放入 `images`、`videos`、`audios` 数组，仅支持 720p |
-| 【视频+图片】通用，按成功任务 | `muse-video`、`muse-video-60s`、`magi-2` | 使用「Muse 与 Magi 按条视频」。通用组 Muse 可传多张参考图，按请求时长选择单价 |
+| 混合视频分组，按成功任务 | `muse-video`、`muse-video-60s`、`magi-2` | 见「混合视频分组」。Magi 可混合参考图、视频和音频；Muse 可传多张参考图，按请求时长选档 |
 | Gemini Omni、Muse、Grok | 见下表及各自的参数章节 | 按对应模型填写首帧、参考素材、画幅与分辨率。Grok 的编辑和延长使用独立端点 |
 
 “已有适配”表示本平台明确处理该模型参数和任务生命周期；“依赖上游”表示网关可以保留相关 JSON 字段，但实际能力取决于所选上游。
@@ -106,7 +106,7 @@ curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/videos" \
 | --- | --- | --- | --- |
 | GET | `/v1/models?video_studio=1` | 当前 Key 的视频模型目录 | 本平台已识别的工作台视频模型 |
 | GET | `/v1/videos/pricing?model={model}` | 当前模型报价和计价单位 | 本指南模型 |
-| POST | `/v1/videos` | 创建异步生成任务 | Seedance 队列、六款按秒视频模型、Omni、Muse、Grok |
+| POST | `/v1/videos` | 创建异步生成任务 | 混合视频分组、Seedance 队列、按秒视频分组、Omni、原生 Muse、Grok |
 | POST | `/v1/videos/generations` | 创建生成任务的兼容入口 | 同上；Grok 原生风格 |
 | POST | `/v1/videos/edits` | 编辑已有视频 | Grok 标准模型，需上游支持 |
 | POST | `/v1/videos/extensions` | 延长已有视频 | Grok 标准模型，需上游支持 |
@@ -179,31 +179,133 @@ curl --fail-with-body -sS \
 | `configured` | 是否来自明确配置；Grok 默认价格可能为 `false`，不等于价格无效 |
 | `billing_model` | 用于计费的模型标识，渠道映射后可能与请求名称不同 |
 
-Muse 的三种输出分辨率共用 `tiers.auto` 的报价。Omni 只配置部分分辨率时，未配置档位会从 `tiers` 省略；不要把缺失档位解释为免费。明确返回 `unit_price: 0` 才是零价。
+原生 Muse 线路的三种输出分辨率共用 `tiers.auto` 的报价。Omni 只配置部分分辨率时，未配置档位会从 `tiers` 省略；不要把缺失档位解释为免费。明确返回 `unit_price: 0` 才是零价。
 
 价格读取 Key 所属分组及关联渠道的实际价卡。模型广场中其他分组的价格不会自动套用到当前 Key。管理员保存价格后，可重新请求报价；无须重新创建 Key。
 
-## Muse 与 Magi 按条视频
+## 混合视频分组
 
-使用绑定到本站【视频+图片】通用线路的 API Key。本组以 `video.v1` 提交，按每个成功视频选档收费。默认线路中已有的原生 `muse-video` 仍可在视频工作台使用。通用线路的同名 `muse-video` 支持多图参考，通过 API 直接调用。
+使用**混合视频分组的本站 API Key** 向 `POST /v1/videos` 提交 `video.v1` 请求。纯文生视频只需 `model` 和 `prompt`。本节介绍 `magi-2` 和 `muse-video`，每个成功任务按提交时命中的档位结算一次。
 
-| 模型 ID | 成片秒数 / 默认值 | 输出档位与画幅 | 参考素材上限 | 计费档位 |
-| --- | --- | --- | --- | --- |
-| `muse-video` | 5 或 10 / 默认 10 | 720p；16:9、9:16、1:1、4:3、3:4、3:2、2:3、21:9、5:2 | 4 张参考图 | `5s`、`10s` |
-| `muse-video-60s` | 5、10、15、20、30、40、50、60 / 默认 5 | 720p；16:9、9:16 | 8 张参考图、1 段参考视频、1 段参考音频。参考视频最长 120 秒 | `5s`、`10s`、`15s`、`20s`、`30s`、`40s`、`50s`、`60s` |
-| `magi-2` | 4–25 的整数 / 默认 5 | 1080p；16:9、9:16、1:1、4:3、3:4、21:9 | 10 张参考图、5 段视频、5 段音频，可混合 | `standard`、`premium` |
+### 模型参数速查
 
-默认画幅均为 16:9。Muse 根据**提交时请求的秒数**选价档，即使成片时长有差异也按该档收取一次。Magi 的 `standard` 适用于 4–12 秒的纯文生视频，或同样时长、所有素材均使用 HTTPS、参考视频与音频合计最多 3 段的任务。13–25 秒、任一素材使用 HTTP 或视频与音频合计超过 3 段时，使用 `premium`。混合素材按本站规则**合计视频和音频数量**，因此 2 段参考视频加 2 段参考音频也使用 `premium`。向 `GET /v1/videos/pricing?model=模型ID` 查询当前 Key 的售价，在 `tiers[档位].unit_price` 读取每条单价。失败任务不计费。
+| 参数 | `magi-2` | `muse-video`（混合视频分组） |
+| --- | --- | --- |
+| `prompt` | 必填，非空，最多 20,000 个 Unicode 字符 | 必填，非空。本站没有为此型号单列字符数上限 |
+| `duration_seconds` | 4–25 的整数，默认 **5 秒** | 仅 **5 或 10 秒**，默认 **10 秒** |
+| `resolution` | 固定 `1080p`，可省略 | 固定 `720p`，可省略 |
+| `aspect_ratio` | `16:9`（默认）、`9:16`、`1:1`、`4:3`、`3:4`、`21:9` | `16:9`（默认）、`9:16`、`1:1`、`4:3`、`3:4`、`3:2`、`2:3`、`21:9`、`5:2` |
+| 参考素材上限 | 图片 10 张、视频 5 段、音频 5 段，可混用，也可只传视频或音频 | 最多 4 张参考图，仅支持图片 |
+| 素材地址 | 公开 HTTP(S) 直链。使用 HTTP 素材会命中 `premium` | 公开 HTTP(S) 图片直链或有效的 `data:image/…;base64,…` |
+| `operation` | 无素材用 `text_to_video`。只要有素材就用 `image_to_video`，包括纯视频参考或纯音频参考 | 无素材用 `text_to_video`。有参考图用 `image_to_video` |
+| 按次计费档位 | `standard`、`premium`，取决于请求秒数和素材 | `5s`、`10s`，由**请求秒数**决定 |
 
-### 请求字段与素材
+**同名 Muse 的用法取决于 Key 分组。** 混合视频分组接受多张普通参考图，使用上表的 5/10 秒和 720p。原生 Muse 线路接受一张首帧图、1–10 秒整数（默认 5 秒），输出分辨率可选 `auto`、`720p`、`1080p`。
 
-向本站 `POST /v1/videos` 发送 JSON，鉴权使用 `Authorization: Bearer <本站 Key>`。填入 `version: "video.v1"`、模型 ID、非空 `prompt`、`operation`、`duration_seconds`、`resolution` 和 `aspect_ratio`。Magi 提示词上限为 20,000 字符。原生素材格式是 `media_inputs` 数组，每项填 `kind`、`role` 和 `url`。
+### 创建字段与兼容写法
 
-- **普通 Muse** 纯文字用 `text_to_video`，参考图用 `image_to_video` 和 `image/reference`。可用公开图片链接或有效的 `data:image/…;base64,…` 图片。
-- **60 秒版 Muse** 参考图、视频、音频使用公开 HTTPS 链接。参考图用 `image/reference`，参考视频用 `video/reference`，参考音频用 `audio/audio_reference`。带参考视频时选择 `video_to_video`。可在 `options.referenceVideoDurations` 按顺序填写实际参考视频秒数。
-- **Magi** 纯文字用 `text_to_video`，带任意参考素材均用 `image_to_video`。图片、视频、音频可以使用公开 HTTP(S) 直链，角色统一可填 `reference`。不接受首尾帧、原始文件上传或 base64 素材。
+使用 `Authorization: Bearer YOUR_SUB2API_KEY` 鉴权。HTTP 请求推荐 `Content-Type: application/json`，OpenAI Videos SDK 也可发送 multipart 文本表单。
 
-以下请求生成 20 秒视频。将参考图地址替换为自己的可公开访问地址。
+| 字段 | 类型 | 填写规则 |
+| --- | --- | --- |
+| `model` | string，必填 | 填完整小写 ID：`magi-2` 或 `muse-video` |
+| `prompt` | string，必填 | 填画面描述或参考素材的用途，不能只含空格 |
+| `version` | string，可选 | 固定为 `video.v1`，省略时由本站补齐 |
+| `operation` | string，可选 | 省略时根据素材自动选择。显式填写时须与上表一致，这两款均不接受 `video_to_video` |
+| `duration_seconds` / `duration` / `seconds` | 整数，可选 | 原生字段为 `duration_seconds`。`seconds` 还接受整数字符串，如 `"5"`。同时提交多个时长字段时，数值必须相等 |
+| `resolution` | string，可选 | 按模型选择上表的固定档位。本站去除两端空格并统一转为小写 |
+| `aspect_ratio` | string，可选 | 默认 `16:9`。传上表列出的比例字符串 |
+| `size` | string，可选 | SDK 可填 `宽x高`，两边均为正整数且不超过 8192。本站用短边确定档位，并约分宽高得到画幅。例如 Magi 的 `1080x1920` 对应 `1080p`、`9:16`，Muse 的 `1280x720` 对应 `720p`、`16:9`。若同时传 `resolution` 或 `aspect_ratio`，取值须与换算结果一致 |
+| `media_inputs` | array of objects，可选 | 按顺序提供参考素材，纯文生可省略或填 `[]`。每一项填写 `kind`、`role`、`url` |
+| `options` | object，可选 | 模型扩展选项放在此对象内。对这两款模型，已核实的参数无需填写 `options`。本站保留扩展字段及其 JSON 类型，具体选项由模型支持情况决定 |
+
+### 参考素材、别名与组合限制
+
+| `media_inputs[].kind` | `media_inputs[].role` | `media_inputs[].url` |
+| --- | --- | --- |
+| `image` | `reference` | 两款模型均接受公开图片 URL。混合组 Muse 还可传完整图片 data URL，如 `data:image/png;base64,` 后接有效的 Base64 图片数据 |
+| `video` | `reference` | 仅 Magi 接受公开视频 URL |
+| `audio` | Magi 推荐 `reference`，也接受 `audio_reference` | 仅 Magi 接受公开音频 URL |
+
+两款模型都不接受首尾帧控制字段 `first_frame`、`last_frame` 或同名素材角色。URL 应可公开访问且不含用户名和密码。Magi 不接受 Base64 或 data URL。混合组 Muse 的 Base64 图片须带 MIME 类型和 `;base64,` 前缀。multipart 中传素材地址或 data URL 文本，不上传二进制文件。
+
+| 兼容字段 | 类型与用途 |
+| --- | --- |
+| `input_reference` | 单张参考图地址字符串，转换为一个 `image/reference` 项 |
+| `image` | 单张参考图地址字符串，或只含 `url` 的对象，如 `{"url":"https://assets.example.com/scene.jpg"}` |
+| `images` / `image_urls` / `image_references` / `reference_images` | 有序图片地址字符串数组，两款模型均支持 |
+| `videos` / `video_urls` / `video_references` | 有序视频地址字符串数组，仅 Magi 支持 |
+| `audios` / `audio_urls` / `audio_references` | 有序音频地址字符串数组，仅 Magi 支持 |
+
+优先使用原生 `media_inputs`。兼容写法中可以组合不同类型的素材数组，例如 `image_urls` 和 `audio_urls`。同一类型同时提供两个别名时，地址和顺序须完全一致。`media_inputs`、`input_reference`、素材数组别名是三种替代写法，不能交叉使用，否则返回 HTTP 400。使用 SDK 时将 `media_inputs` 或素材数组放入 `extra_body`，直接发送 HTTP JSON 时放在请求顶层。
+
+### Magi 示例：图像、视频与音频参考
+
+向 `POST /v1/videos` 发送下面的 JSON，将三个示例地址换成自己的公开素材。这条请求使用 8 秒、HTTPS 素材、1 段视频和 1 段音频，命中 `standard`。
+
+```json
+{
+  "model": "magi-2",
+  "version": "video.v1",
+  "operation": "image_to_video",
+  "prompt": "沿用参考图中的灯塔和色调，参考视频里的横移镜头，让切换配合音频节奏。",
+  "duration_seconds": 8,
+  "resolution": "1080p",
+  "aspect_ratio": "16:9",
+  "media_inputs": [
+    {"kind": "image", "role": "reference", "url": "https://assets.example.com/lighthouse.jpg"},
+    {"kind": "video", "role": "reference", "url": "https://assets.example.com/camera.mp4"},
+    {"kind": "audio", "role": "reference", "url": "https://assets.example.com/beat.mp3"}
+  ]
+}
+```
+
+### Muse 示例：两张参考图生成 5 秒竖屏视频
+
+这里两张图片均作为画面参考，按 `5s` 档计费。
+
+```json
+{
+  "model": "muse-video",
+  "version": "video.v1",
+  "operation": "image_to_video",
+  "prompt": "保留第一张照片里的白色灯塔，用第二张照片的晚霞色调，让海面微微起伏。",
+  "duration_seconds": 5,
+  "resolution": "720p",
+  "aspect_ratio": "9:16",
+  "media_inputs": [
+    {"kind": "image", "role": "reference", "url": "https://assets.example.com/tower.jpg"},
+    {"kind": "image", "role": "reference", "url": "https://assets.example.com/sunset.jpg"}
+  ]
+}
+```
+
+### 提交、查询、下载与计费
+
+将任一示例保存为 UTF-8 的 `request.json`。以下 Bash 命令使用环境变量中的混合视频分组 Key 创建任务：
+
+```bash
+curl --fail-with-body -sS 'https://api.zicc.cc/v1/videos' \
+  -H "Authorization: Bearer ${SUB2API_API_KEY}" \
+  -H 'Content-Type: application/json' \
+  --data-binary @request.json
+```
+
+保存创建响应的 `id`，用同一把 Key 调用 `GET /v1/videos/{id}`。状态为 `queued` 或 `in_progress` 时继续查询，`completed` 后通过 `GET /v1/videos/{id}/content` 下载成片，`failed` 时读取 `error`。重试同一创建请求可复用 `Idempotency-Key` 和相同的请求参数。
+
+通过 `GET /v1/videos/pricing?model=magi-2` 或 `GET /v1/videos/pricing?model=muse-video` 获取当前 Key 的报价。用下面的条件选档，在 `tiers[档位].unit_price` 读取每条成功任务的单价。
+
+| 模型 | 档位 | 选档条件 |
+| --- | --- | --- |
+| `magi-2` | `standard` | 4–12 秒，纯文生或所有素材均使用 HTTPS，且参考视频与音频合计不超过 3 段 |
+| `magi-2` | `premium` | 满足任一条件：请求 13–25 秒、任一素材使用 HTTP、参考视频与音频合计超过 3 段。例如 2 段视频加 2 段音频会命中此档 |
+| `muse-video` | `5s` / `10s` | 按**请求时长**选档。请求 5 秒，即使实际成片 10 秒，也只按 `5s` 单价收取一次 |
+
+失败任务不收生成费。重复查询和下载不增加生成费用。
+
+### 已有长时型号 `muse-video-60s`
+
+若当前 Key 另行开放此型号，可请求 5、10、15、20、30、40、50 或 60 秒，默认 5 秒，按请求时长选择对应的 `5s` 至 `60s` 档。分辨率为 720p，画幅为 16:9 或 9:16。支持最多 8 张参考图、1 段视频和 1 段音频，素材使用公开 HTTPS 地址。图片和视频角色为 `reference`，音频角色为 `audio_reference`。带参考视频时操作类型为 `video_to_video`，参考视频最长 120 秒；指定 `options.referenceVideoDurations` 时，按视频顺序填写实际秒数。以下为 20 秒示例。
 
 ```json
 {
@@ -219,8 +321,6 @@ Muse 的三种输出分辨率共用 `tiers.auto` 的报价。Omni 只配置部�
   ]
 }
 ```
-
-OpenAI SDK 可用 `seconds` 和像素尺寸 `size`，并将 `operation`、`media_inputs`、`options` 放在 `extra_body`。本站也接受图片、视频、音频 URL 数组 `image_urls`、`video_urls`、`audio_urls` 或 `images`、`videos`、`audios`。填写这些数组时，省略 `media_inputs`。创建成功后保存返回的 `id`，用同一把 Key 请求 `GET /v1/videos/{id}`。状态达到 `completed` 后通过 `GET /v1/videos/{id}/content` 下载成片。
 
 ## 按秒视频参数
 
@@ -672,6 +772,8 @@ client.videos.download_content(task.id).write_to_file("seedance.mp4")
 
 ## Muse 视频参数
 
+本节适用于原生 Muse 线路。使用混合视频分组 Key 时，请按「混合视频分组」章节填写同名模型的请求。
+
 文生视频和首帧图生视频的**期望时长最长为 10 秒**。`duration` 或 `seconds` 填写 1–10 之间的整数，两个字段都省略时默认 5 秒。实际成片时长以生成的视频文件为准。
 
 ### JSON 字段总表
@@ -1046,7 +1148,7 @@ curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/videos/edits" \
 3. 每约 5 秒查询状态。
 4. 成功后调用同一任务的 `/content` 下载。
 
-Seedance 队列与按秒视频分组返回 OpenAI 风格的视频对象。轮询 `status`，在 `completed` 时下载，在 `failed` 时读取 `error`。任务可凭创建响应中的 `id` 恢复，即使客户端已经退出，后台仍会跟踪该任务。
+Seedance 队列、按秒视频分组和混合视频分组返回 OpenAI 风格的视频对象。轮询 `status`，在 `completed` 时下载，在 `failed` 时读取 `error`。任务可凭创建响应中的 `id` 恢复，即使客户端已经退出，后台仍会跟踪该任务。
 
 创建响应可能仅包含 ID，也可能包含状态：
 
@@ -1095,7 +1197,7 @@ Muse 与 Omni 的适配响应通常归一为 `pending/done/failed`；本地持�
 | --- | --- | --- |
 | `id` / `request_id` | string | 同一任务的标识；Grok 原生响应可能只返回 `request_id` |
 | `status` | string | 按上述状态表处理 |
-| `seconds` / `size` | string | Seedance 队列和按秒视频分组返回请求的秒数和尺寸。按秒视频分组使用自适应画幅等情况时，`size` 可能为空 |
+| `seconds` / `size` | string | Seedance 队列、按秒视频分组和混合视频分组返回请求的秒数和尺寸。按秒视频分组使用自适应画幅等情况时，`size` 可能为空 |
 | `output_seconds` | number，可选 | 按秒视频分组核实的成片秒数，可含小数。用于按秒结算，与创建时请求的 `seconds` 分开读取 |
 | `progress` | number，可选 | 上游提供的进度，不保证持续更新 |
 | `video.url` | string，可选 | 完成后的地址，可能是本平台相对路径，也可能是上游地址；统一下载方式仍是 `/content` |
@@ -1121,7 +1223,7 @@ curl --fail -sS \
 - 统一调用固定的本网关 `/content` 路径，不要把本平台 Key 发送到上游返回的其他域名。
 - 首次下载可能同时拉取、保存或转换视频，因此会比普通文件下载耗时更长。一般按 MP4 接收，最终格式以 `Content-Type` 为准。
 - `Range` 断点读取依赖已保存内容；首次下载可能返回完整 200，后续可能返回 206，不保证第一次就按范围返回。
-- Muse、Omni 和 Grok 使用本站保存流程时，视频结果上限为 512 MiB。Seedance 队列和按秒视频分组通过任务的 `/content` 接口读取上游媒体。
+- 原生 Muse、Omni 和 Grok 使用本站保存流程时，视频结果上限为 512 MiB。Seedance 队列、按秒视频分组和混合视频分组通过任务的 `/content` 接口读取上游媒体。
 - `done` 表示生成完成；`content_available` 表示已保存可供访问的内容。两者不必同时出现，生成完成后仍应调用 `/content`。
 
 ### 历史记录
@@ -1133,7 +1235,7 @@ curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/videos/tasks?limit=10" \
 
 `limit` 默认 10，最大 50；小于等于 0 时按 10。当前没有基于游标的翻页参数。
 
-Seedance 队列和按秒视频分组的任务使用独立记录。接入这两条线路时请保存创建响应的 `id`，通过 `GET /v1/videos/{id}` 恢复查询。
+Seedance 队列、按秒视频分组和混合视频分组的任务使用独立记录。接入这些线路时请保存创建响应的 `id`，通过 `GET /v1/videos/{id}` 恢复查询。
 
 ```json
 {
@@ -1426,9 +1528,9 @@ Windows PowerShell 设置环境变量时使用 `$env:SUB2API_API_KEY="…"`、`$
 
 ### 通用 HTTP 与 SDK 注意事项
 
-这两份完整示例使用 Muse 模型。Omni 和 Grok 共用创建、查询、下载路径；替换请求体时须采用各自参数表，并同步修改报价的模型和分辨率档位，不能只替换模型名称。
+这两份完整示例使用原生 Muse 线路。Omni 和 Grok 共用创建、查询、下载路径；替换请求体时须采用各自参数表，并同步修改报价的模型和分辨率档位，不能只替换模型名称。
 
-Seedance 队列与按秒视频分组支持 OpenAI Videos 的 JSON 和 multipart 文本字段；找出与当前分组匹配的 SDK 示例后，再通过 `extra_body` 传扩展字段。使用 Muse、Omni 或 Grok 时需核对客户端采用的请求格式和任务状态。
+Seedance 队列、按秒视频分组和混合视频分组支持 OpenAI Videos 的 JSON 和 multipart 文本字段；找出与当前分组匹配的 SDK 示例后，再通过 `extra_body` 传扩展字段。使用原生 Muse、Omni 或 Grok 时需核对客户端采用的请求格式和任务状态。
 
 - 本文推荐 JSON HTTP 客户端，避免 SDK 模型类型限制。
 - Muse 的 `seconds` 必须是数字；Omni 接受数字字符串；不要共用未经转换的 SDK 默认请求体。
@@ -1443,9 +1545,10 @@ Seedance 队列与按秒视频分组支持 OpenAI Videos 的 JSON 和 multipart 
 | 使用的本站 Key | 提交前如何报价 | 成功后的结算 |
 | --- | --- | --- |
 | 按秒视频分组 | 查询当前模型分辨率档的每秒单价，以请求时长估算 | 用提交时确定的每秒单价乘已核实的成片秒数。例如请求 7 秒，实际成片 5.25 秒，按 5.25 秒结算。无法核实时保留下载并进入人工核对 |
+| 混合视频分组 | Muse 查请求时长档，Magi 查 `standard` 或 `premium` 档 | 成功后按命中档位结算一次，选档条件见「混合视频分组」 |
 | Seedance 队列 | 查询对应模型的按次单价 | 每个成功任务结算一次。失败或安全拦截不扣费 |
 
-两条线路的状态查询和重复下载均不产生新的生成费用。
+以上分组的状态查询和重复下载均不产生新的生成费用。
 
 1. 使用当前 Key 调用 `/v1/videos/pricing`，按所选模型和分辨率读取单价。
 2. 按次模式：预估费用 = `unit_price × 任务数量`，不乘视频时长。
@@ -1479,7 +1582,7 @@ Seedance 队列与按秒视频分组支持 OpenAI Videos 的 JSON 和 multipart 
 | 404 `not_found_error` | 任务不存在、不属于当前 Key、路由/平台不支持 | 检查任务 ID、原 Key 及后台版本 |
 | 404，报价路径返回 `Video request not found` / `Videos API is not supported…` | 前端已更新、后端仍为不包含报价接口的旧版本 | 更新后端；不是未配置价格 |
 | 409 `video_not_ready` | 内容尚不能下载 | 继续查询原任务 |
-| 409 `idempotency_error` | Seedance 队列或按秒视频分组重复使用幂等键，却修改了请求参数 | 恢复原请求时复用原参数。确需新建时使用新的幂等键 |
+| 409 `idempotency_error` | Seedance 队列、按秒视频分组或混合视频分组重复使用幂等键，却修改了请求参数 | 恢复原请求时复用原参数。确需新建时使用新的幂等键 |
 | 413 | JSON/base64 总请求体超过站点限制 | 减少素材体积或改用公开 URL |
 | 429 | 并发/速率或上游限流 | 遵循 `Retry-After`，降低并发；GET 可稍后重试 |
 | 503 `pricing_not_configured` / `video_pricing_unavailable` | 当前分组的模型或选定档位未配置价格 | 在对应模型广场价卡配置后重新报价 |
@@ -1502,12 +1605,12 @@ Grok 已受理任务的异步 `error.code` 还可能为 `invalid_argument`、`pe
 | Omni 上游 `include_result=1` | 当前适配未接入，使用显式轮询 |
 | Omni 上游 `/stream` / SSE | 未提供统一视频流式状态接口 |
 | `X-Fal-Webhook` / 回调 URL | Omni 当前适配不透传此回调协议 |
-| `Idempotency-Key` 防重复创建 | Seedance 队列与按秒视频分组支持按本站 Key 重放相同创建请求。Omni、Muse 没有该项创建保证 |
+| `Idempotency-Key` 防重复创建 | Seedance 队列、按秒视频分组和混合视频分组支持按本站 Key 重放相同创建请求。Omni、原生 Muse 没有该项创建保证 |
 | 一次请求 `n>1` | Omni/Muse 拒绝；Grok 官方生成 schema 未列批量 n，统一使用多任务 |
 | `stream`、`fps`、`negative_prompt`、`watermark` | 请按具体模型参数表判断支持范围 |
 | `POST /chat/completions` 输出视频 | 本指南不提供此工作流，视频任务走 `/v1/videos` |
 | 取消单个统一视频任务 | 未提供；清空历史不是取消 |
-| 模型扩展字段 | Seedance 队列、按秒视频分组保留额外 JSON 字段，Grok 通常也会透传，具体效果由对应模型决定。Omni、Muse 根据各自支持的字段构造请求 |
+| 模型扩展字段 | Seedance 队列、按秒视频分组和混合视频分组保留额外 JSON 字段，Grok 通常也会透传，具体效果由对应模型决定。Omni、原生 Muse 根据各自支持的字段构造请求 |
 | 任意模型名 | 不支持；使用当前 Key 的目录和管理员已配置的映射 |
 
 部署在特定第三方 Grok 代理上时，平台可能转换 `duration → seconds`、`image → image_url`，并缩减该代理不支持的比例/分辨率。用户优先发送本文标准字段；上游能力不完整时，以站点确认的能力为准。
