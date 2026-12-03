@@ -76,6 +76,8 @@ const (
 	FieldBatchImageDiscountMultiplier = "batch_image_discount_multiplier"
 	// FieldBatchImageHoldMultiplier holds the string denoting the batch_image_hold_multiplier field in the database.
 	FieldBatchImageHoldMultiplier = "batch_image_hold_multiplier"
+	// FieldVideoProvider holds the string denoting the video_provider field in the database.
+	FieldVideoProvider = "video_provider"
 	// FieldVideoRateIndependent holds the string denoting the video_rate_independent field in the database.
 	FieldVideoRateIndependent = "video_rate_independent"
 	// FieldVideoRateMultiplier holds the string denoting the video_rate_multiplier field in the database.
@@ -259,6 +261,7 @@ var Columns = []string{
 	FieldImagePrice4k,
 	FieldBatchImageDiscountMultiplier,
 	FieldBatchImageHoldMultiplier,
+	FieldVideoProvider,
 	FieldVideoRateIndependent,
 	FieldVideoRateMultiplier,
 	FieldVideoPrice480p,
@@ -383,6 +386,10 @@ var (
 	DefaultBatchImageDiscountMultiplier float64
 	// DefaultBatchImageHoldMultiplier holds the default value on creation for the "batch_image_hold_multiplier" field.
 	DefaultBatchImageHoldMultiplier float64
+	// DefaultVideoProvider holds the default value on creation for the "video_provider" field.
+	DefaultVideoProvider string
+	// VideoProviderValidator is a validator for the "video_provider" field. It is called by the builders before save.
+	VideoProviderValidator func(string) error
 	// DefaultVideoRateIndependent holds the default value on creation for the "video_rate_independent" field.
 	DefaultVideoRateIndependent bool
 	// DefaultVideoRateMultiplier holds the default value on creation for the "video_rate_multiplier" field.
@@ -602,6 +609,11 @@ func ByBatchImageDiscountMultiplier(opts ...sql.OrderTermOption) OrderOption {
 // ByBatchImageHoldMultiplier orders the results by the batch_image_hold_multiplier field.
 func ByBatchImageHoldMultiplier(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldBatchImageHoldMultiplier, opts...).ToFunc()
+}
+
+// ByVideoProvider orders the results by the video_provider field.
+func ByVideoProvider(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldVideoProvider, opts...).ToFunc()
 }
 
 // ByVideoRateIndependent orders the results by the video_rate_independent field.

@@ -434,6 +434,20 @@ func (_c *GroupCreate) SetNillableBatchImageHoldMultiplier(v *float64) *GroupCre
 	return _c
 }
 
+// SetVideoProvider sets the "video_provider" field.
+func (_c *GroupCreate) SetVideoProvider(v string) *GroupCreate {
+	_c.mutation.SetVideoProvider(v)
+	return _c
+}
+
+// SetNillableVideoProvider sets the "video_provider" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableVideoProvider(v *string) *GroupCreate {
+	if v != nil {
+		_c.SetVideoProvider(*v)
+	}
+	return _c
+}
+
 // SetVideoRateIndependent sets the "video_rate_independent" field.
 func (_c *GroupCreate) SetVideoRateIndependent(v bool) *GroupCreate {
 	_c.mutation.SetVideoRateIndependent(v)
@@ -1153,6 +1167,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultBatchImageHoldMultiplier
 		_c.mutation.SetBatchImageHoldMultiplier(v)
 	}
+	if _, ok := _c.mutation.VideoProvider(); !ok {
+		v := group.DefaultVideoProvider
+		_c.mutation.SetVideoProvider(v)
+	}
 	if _, ok := _c.mutation.VideoRateIndependent(); !ok {
 		v := group.DefaultVideoRateIndependent
 		_c.mutation.SetVideoRateIndependent(v)
@@ -1359,6 +1377,14 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.BatchImageHoldMultiplier(); !ok {
 		return &ValidationError{Name: "batch_image_hold_multiplier", err: errors.New(`ent: missing required field "Group.batch_image_hold_multiplier"`)}
+	}
+	if _, ok := _c.mutation.VideoProvider(); !ok {
+		return &ValidationError{Name: "video_provider", err: errors.New(`ent: missing required field "Group.video_provider"`)}
+	}
+	if v, ok := _c.mutation.VideoProvider(); ok {
+		if err := group.VideoProviderValidator(v); err != nil {
+			return &ValidationError{Name: "video_provider", err: fmt.Errorf(`ent: validator failed for field "Group.video_provider": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.VideoRateIndependent(); !ok {
 		return &ValidationError{Name: "video_rate_independent", err: errors.New(`ent: missing required field "Group.video_rate_independent"`)}
@@ -1619,6 +1645,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.BatchImageHoldMultiplier(); ok {
 		_spec.SetField(group.FieldBatchImageHoldMultiplier, field.TypeFloat64, value)
 		_node.BatchImageHoldMultiplier = value
+	}
+	if value, ok := _c.mutation.VideoProvider(); ok {
+		_spec.SetField(group.FieldVideoProvider, field.TypeString, value)
+		_node.VideoProvider = value
 	}
 	if value, ok := _c.mutation.VideoRateIndependent(); ok {
 		_spec.SetField(group.FieldVideoRateIndependent, field.TypeBool, value)
@@ -2385,6 +2415,18 @@ func (u *GroupUpsert) UpdateBatchImageHoldMultiplier() *GroupUpsert {
 // AddBatchImageHoldMultiplier adds v to the "batch_image_hold_multiplier" field.
 func (u *GroupUpsert) AddBatchImageHoldMultiplier(v float64) *GroupUpsert {
 	u.Add(group.FieldBatchImageHoldMultiplier, v)
+	return u
+}
+
+// SetVideoProvider sets the "video_provider" field.
+func (u *GroupUpsert) SetVideoProvider(v string) *GroupUpsert {
+	u.Set(group.FieldVideoProvider, v)
+	return u
+}
+
+// UpdateVideoProvider sets the "video_provider" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateVideoProvider() *GroupUpsert {
+	u.SetExcluded(group.FieldVideoProvider)
 	return u
 }
 
@@ -3601,6 +3643,20 @@ func (u *GroupUpsertOne) AddBatchImageHoldMultiplier(v float64) *GroupUpsertOne 
 func (u *GroupUpsertOne) UpdateBatchImageHoldMultiplier() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateBatchImageHoldMultiplier()
+	})
+}
+
+// SetVideoProvider sets the "video_provider" field.
+func (u *GroupUpsertOne) SetVideoProvider(v string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetVideoProvider(v)
+	})
+}
+
+// UpdateVideoProvider sets the "video_provider" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateVideoProvider() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateVideoProvider()
 	})
 }
 
@@ -5089,6 +5145,20 @@ func (u *GroupUpsertBulk) AddBatchImageHoldMultiplier(v float64) *GroupUpsertBul
 func (u *GroupUpsertBulk) UpdateBatchImageHoldMultiplier() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateBatchImageHoldMultiplier()
+	})
+}
+
+// SetVideoProvider sets the "video_provider" field.
+func (u *GroupUpsertBulk) SetVideoProvider(v string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetVideoProvider(v)
+	})
+}
+
+// UpdateVideoProvider sets the "video_provider" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateVideoProvider() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateVideoProvider()
 	})
 }
 

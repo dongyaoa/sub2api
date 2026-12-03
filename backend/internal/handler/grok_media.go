@@ -83,6 +83,11 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		zap.String("endpoint", string(endpoint)),
 	)
 	videoOwner := service.VideoTaskOwner{UserID: subject.UserID, APIKeyID: apiKey.ID}
+	if (endpoint == service.GrokMediaEndpointVideoStatus || endpoint == service.GrokMediaEndpointVideoContent) &&
+		(strings.HasPrefix(requestID, service.SeedanceQueueTaskPrefix) || strings.HasPrefix(requestID, service.YYVideoTaskPrefix)) {
+		h.serveSeedanceQueueTask(c, apiKey, requestID, endpoint == service.GrokMediaEndpointVideoContent)
+		return
+	}
 	var videoRecord *service.VideoTaskRecord
 	if endpoint.IsVideoLookupRequest() && h.videoTasks != nil {
 		record, recordErr := h.videoTasks.GetRecord(c.Request.Context(), videoOwner, requestID)
@@ -134,6 +139,35 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	}
 	requestModel := requestInfo.Model
 	videoBillingModel := ""
+	var queuePayload []byte
+	yyCreate := endpoint == service.GrokMediaEndpointVideosGenerations && apiKey.Group != nil && apiKey.Group.VideoProvider == service.GroupVideoProviderYY2Official
+	queueCreate := yyCreate || (endpoint == service.GrokMediaEndpointVideosGenerations && service.IsSeedanceQueueModel(requestModel))
+	if queueCreate {
+		if apiKey.Group == nil || (apiKey.Group.Platform != service.PlatformOpenAI && apiKey.Group.Platform != service.PlatformComposite) {
+			h.errorResponse(c, http.StatusForbidden, "permission_error", "This video provider requires an OpenAI or composite group")
+			return
+		}
+		if !apiKey.Group.ModelAllowlist.Allows(requestModel) {
+			h.errorResponse(c, http.StatusForbidden, "permission_error", "Video model is not available for this group")
+			return
+		}
+		platform = service.PlatformOpenAI
+		if yyCreate {
+			if !service.IsYYVideoModel(requestModel) {
+				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not available on the YY2IMG official video route")
+				return
+			}
+			requestInfo, queuePayload, err = service.ParseYYVideoRequest(contentType, body)
+			noAccountCode, noAccountMessage = "yy_video_no_eligible_account", "No eligible YY2IMG official video accounts"
+		} else {
+			requestInfo, queuePayload, err = service.ParseSeedanceQueueRequest(contentType, body)
+			noAccountCode, noAccountMessage = "seedance_queue_no_eligible_account", "No eligible Seedance async video accounts"
+		}
+		if err != nil {
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return
+		}
+	}
 	if endpoint == service.GrokMediaEndpointVideosGenerations && service.IsMuseVideoModel(requestModel) {
 		requestInfo, err = service.ParseMuseVideoRequest(body)
 		if err != nil {
@@ -169,7 +203,8 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		platform = videoLookupPlatform(apiKey.Group, lookupTask)
 	}
 	routingModel := service.NormalizeGrokMediaModelForEndpoint(endpoint, requestModel, requestInfo.HasInputImage())
-	if endpoint == service.GrokMediaEndpointVideosGenerations && (service.IsMuseVideoModel(requestModel) || service.IsGeminiOmniVideoModel(requestModel)) {
+	studioModel := service.IsMuseVideoModel(requestModel) || service.IsGeminiOmniVideoModel(requestModel)
+	if endpoint == service.GrokMediaEndpointVideosGenerations && (studioModel || queueCreate) {
 		routingModel = h.gatewayService.ResolveVideoStudioRoutingModel(c.Request.Context(), apiKey.GroupID, requestModel)
 	}
 	if endpoint.IsGenerationRequest() && strings.TrimSpace(requestModel) == "" {
@@ -195,7 +230,10 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			h.errorResponse(c, http.StatusForbidden, "permission_error", service.ImageGenerationPermissionMessage())
 			return
 		}
-		if service.IsMuseVideoModel(requestModel) || service.IsGeminiOmniVideoModel(requestModel) {
+		if queueCreate && h.replayQueueVideoTask(c, apiKey, requestModel, queuePayload, yyCreate) {
+			return
+		}
+		if studioModel || queueCreate {
 			// Do not incur upstream generation cost without a configured quote.
 			quote, pricingErr := h.gatewayService.VideoStudioPricing(c.Request.Context(), apiKey, requestModel)
 			if pricingErr != nil {
@@ -203,7 +241,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 				return
 			}
 			videoBillingModel = quote.BillingModel
-			if service.IsGeminiOmniVideoModel(requestModel) {
+			if yyCreate || service.IsGeminiOmniVideoModel(requestModel) {
 				if tier, ok := quote.Tiers[requestInfo.Resolution]; !ok || !tier.Configured {
 					h.errorResponse(c, http.StatusServiceUnavailable, "video_pricing_unavailable", "Configure model pricing for the selected video resolution before generating")
 					return
@@ -255,7 +293,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 
 	// 余额模式在途预留（与计费同口径估算；计费任务扣减余额缓存后才释放）。
 	estimateModel := routingModel
-	if service.IsMuseVideoModel(requestModel) || service.IsGeminiOmniVideoModel(requestModel) {
+	if studioModel || queueCreate {
 		// The estimator resolves channel pricing itself and needs the public
 		// model to retain provider duration and resolution through aliases.
 		estimateModel = requestModel
@@ -346,6 +384,11 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	}
 	routingStart := time.Now()
 	requiredCapability := grokMediaRequiredCapability(endpoint)
+	if yyCreate {
+		requiredCapability = service.OpenAIEndpointCapabilityYY2OfficialVideo
+	} else if queueCreate {
+		requiredCapability = service.OpenAIEndpointCapabilitySeedanceQueue
+	}
 	if endpoint == service.GrokMediaEndpointVideosGenerations && service.IsMuseVideoModel(requestModel) {
 		requiredCapability = service.OpenAIEndpointCapabilityMuseVideo
 	}
@@ -516,6 +559,10 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		}
 
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
+		if queueCreate {
+			h.submitQueueVideoTask(c, apiKey, account, subscription, requestModel, videoBillingModel, queuePayload, yyCreate)
+			return
+		}
 		forwardStart := time.Now()
 		writerSizeBeforeForward := c.Writer.Size()
 		result, err := func() (*service.OpenAIForwardResult, error) {

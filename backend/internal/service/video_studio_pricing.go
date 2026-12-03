@@ -31,6 +31,9 @@ type VideoStudioPricing struct {
 func videoUsageModel(result *OpenAIForwardResult, billingModel string) string {
 	if result != nil {
 		for _, model := range []string{result.UpstreamModel, result.Model, result.BillingModel} {
+			if IsSeedanceQueueModel(model) {
+				return model
+			}
 			if IsGeminiOmniVideoModel(model) {
 				return model
 			}
@@ -49,6 +52,12 @@ func videoUsageModel(result *OpenAIForwardResult, billingModel string) string {
 
 func (s *OpenAIGatewayService) resolveVideoUsagePricing(ctx context.Context, apiKey *APIKey, billingModel, videoModel, resolution string) (*ResolvedPricing, string, error) {
 	resolved := s.resolveOpenAIChannelPricing(ctx, billingModel, apiKey)
+	if IsSeedanceQueueModel(videoModel) {
+		if resolved == nil || resolved.Mode != BillingModePerRequest || !hasVideoRequestTierPrice(resolved, resolution) {
+			return nil, "", ErrVideoPricingNotConfigured
+		}
+		return resolved, resolved.Source, nil
+	}
 	if IsMuseVideoModel(videoModel) || IsGeminiOmniVideoModel(videoModel) {
 		// Custom providers require a model card, including an intentionally
 		// configured zero. Legacy Grok rates must never price these models.
@@ -125,6 +134,9 @@ func (s *OpenAIGatewayService) VideoStudioPricing(ctx context.Context, apiKey *A
 		return nil, errors.New("video pricing is unavailable")
 	}
 	model = strings.TrimSpace(model)
+	if apiKey.Group.VideoProvider == GroupVideoProviderYY2Official {
+		return s.YYVideoPricing(ctx, apiKey, model)
+	}
 	billingModel, videoModel, err := s.ResolveVideoStudioModels(ctx, apiKey, model)
 	if err != nil {
 		return nil, err
@@ -138,7 +150,9 @@ func (s *OpenAIGatewayService) VideoStudioPricing(ctx context.Context, apiKey *A
 		Tiers: make(map[string]VideoStudioTierPrice),
 	}
 	resolutions := []string{VideoBillingResolution480P, VideoBillingResolution720P, VideoBillingResolution1080P}
-	if IsMuseVideoModel(videoModel) {
+	if IsSeedanceQueueModel(videoModel) {
+		resolutions = []string{VideoBillingResolution720P}
+	} else if IsMuseVideoModel(videoModel) {
 		resolutions = []string{"auto"}
 	} else if IsGeminiOmniVideoModel(videoModel) {
 		resolutions = []string{VideoBillingResolution360P, VideoBillingResolution720P, VideoBillingResolution1080P, VideoBillingResolution4K}
@@ -179,6 +193,43 @@ func (s *OpenAIGatewayService) VideoStudioPricing(ctx context.Context, apiKey *A
 		quote.Tiers[resolution] = VideoStudioTierPrice{
 			BasePrice: cost.TotalCost, UnitPrice: cost.ActualCost, Configured: source != "default",
 		}
+	}
+	if len(quote.Tiers) == 0 {
+		return nil, ErrVideoPricingNotConfigured
+	}
+	return quote, nil
+}
+
+// YYVideoPricing returns only the explicitly configured per-second selling
+// tariff(s). A model can be sold at different rates by different groups.
+func (s *OpenAIGatewayService) YYVideoPricing(ctx context.Context, key *APIKey, model string) (*VideoStudioPricing, error) {
+	if s == nil || key == nil || key.Group == nil || key.Group.VideoProvider != GroupVideoProviderYY2Official || !IsYYVideoModel(model) {
+		return nil, ErrVideoStudioModelNotAllowed
+	}
+	billingModel, _, err := s.ResolveVideoStudioModels(ctx, key, model)
+	if err != nil {
+		return nil, err
+	}
+	key = s.apiKeyWithFreshGroupMediaPricing(ctx, key)
+	resolved := s.resolveOpenAIChannelPricing(ctx, billingModel, key)
+	if resolved == nil || resolved.Mode != BillingModeVideo {
+		return nil, ErrVideoPricingNotConfigured
+	}
+	baseMultiplier := s.ResolveUserGroupRateMultiplier(ctx, key.UserID, key.Group.ID, key.Group.RateMultiplier)
+	multiplier := resolveVideoRateMultiplier(key, baseMultiplier)
+	quote := &VideoStudioPricing{
+		Model: model, BillingModel: billingModel, BillingMode: BillingModeVideo, RateMultiplier: multiplier,
+		PricingSource: resolved.Source, Tiers: make(map[string]VideoStudioTierPrice),
+	}
+	for _, resolution := range YYVideoResolutions(model) {
+		if !hasVideoRequestTierPrice(resolved, resolution) {
+			continue
+		}
+		cost, err := s.calculateResolvedVideoCost(ctx, billingModel, key, resolved, 1, 1, resolution, "", multiplier, baseMultiplier)
+		if err != nil {
+			return nil, err
+		}
+		quote.Tiers[resolution] = VideoStudioTierPrice{BasePrice: cost.TotalCost, UnitPrice: cost.ActualCost, Configured: true}
 	}
 	if len(quote.Tiers) == 0 {
 		return nil, ErrVideoPricingNotConfigured

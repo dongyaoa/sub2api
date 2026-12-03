@@ -200,6 +200,11 @@ func (p grokMediaSlotProber) ProbeMediaEligibility(ctx context.Context, id int64
 
 func newGrokMediaSlotHandler(t *testing.T, oauth, mismatch bool, platforms ...string) (*OpenAIGatewayHandler, *grokMediaSlotsCache, *grokMediaSlotBindings, *grokMediaSlotUpstream) {
 	t.Helper()
+	return newGrokMediaSlotHandlerWithCapabilities(t, oauth, mismatch, []string{"seedance"}, platforms...)
+}
+
+func newGrokMediaSlotHandlerWithCapabilities(t *testing.T, oauth, mismatch bool, capabilities []string, platforms ...string) (*OpenAIGatewayHandler, *grokMediaSlotsCache, *grokMediaSlotBindings, *grokMediaSlotUpstream) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	accounts := make([]service.Account, 3)
 	for i := range accounts {
@@ -209,7 +214,7 @@ func newGrokMediaSlotHandler(t *testing.T, oauth, mismatch bool, platforms ...st
 		if len(platforms) > 0 {
 			accounts[i].Platform = platforms[0]
 			accounts[i].Credentials["base_url"] = "https://ark.cn-beijing.volces.com/api/v3"
-			accounts[i].Credentials["openai_capabilities"] = []string{"seedance"}
+			accounts[i].Credentials["openai_capabilities"] = capabilities
 		}
 		if oauth {
 			accounts[i].Type = service.AccountTypeOAuth
@@ -234,7 +239,9 @@ func newGrokMediaSlotHandler(t *testing.T, oauth, mismatch bool, platforms ...st
 		_, err := provider.GetAccessToken(context.Background(), &accounts[1])
 		require.NoError(t, err)
 	}
-	gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, bindings, cfg, nil, concurrency, nil, nil, nil, upstream, nil, nil, provider, nil, nil, nil, nil, nil)
+	pricing := service.NewBillingService(cfg, nil)
+	resolver := service.NewModelPricingResolver(nil, pricing)
+	gateway := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, bindings, cfg, nil, concurrency, pricing, nil, nil, upstream, nil, nil, provider, resolver, nil, nil, nil, nil)
 	groupID := int64(24)
 	require.NoError(t, gateway.BindGrokMediaVideoRequestAccount(context.Background(), &groupID, "task", 10, 20, 1))
 	bindings.writes = 0

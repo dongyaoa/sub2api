@@ -246,6 +246,19 @@ describe("GroupsView OpenAI forced service tier", () => {
     updateGroup.mockResolvedValue({});
   });
 
+  it.each(["", "yy2_official"] as const)("round-trips the stored video provider %s", async (provider) => {
+    const wrapper = await openEditDialog({ ...sourceGroup, video_provider: provider });
+    const selector = wrapper.get<HTMLSelectElement>('[data-testid="editForm-video-provider"]');
+    expect(selector.element.value).toBe(provider);
+    expect((await submit(wrapper)).video_provider).toBe(provider);
+  });
+
+  it("lets the admin switch a video group back to default routing", async () => {
+    const wrapper = await openEditDialog({ ...sourceGroup, video_provider: "yy2_official" });
+    await wrapper.get('[data-testid="editForm-video-provider"]').setValue("");
+    expect((await submit(wrapper)).video_provider).toBe("");
+  });
+
   it("shows both switches off for a group that follows the client", async () => {
     const wrapper = await openEditDialog(sourceGroup);
 

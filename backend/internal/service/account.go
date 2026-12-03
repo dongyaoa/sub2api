@@ -1962,10 +1962,11 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if capability == OpenAIEndpointCapabilityGeminiOmniVideo {
 		return SupportsGeminiOmniVideoAccount(a)
 	}
-	if capability == OpenAIEndpointCapabilitySeedance {
+	if capability == OpenAIEndpointCapabilitySeedance || capability == OpenAIEndpointCapabilitySeedanceQueue || capability == OpenAIEndpointCapabilityYY2OfficialVideo {
 		configured, _ := a.openAIEndpointCapabilitySet()
-		return configured["seedance"] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
-			strings.TrimSpace(a.GetCredential("base_url")) != ""
+		baseURL := strings.TrimSpace(a.GetCredential("base_url"))
+		return configured[string(capability)] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
+			baseURL != "" && (capability == OpenAIEndpointCapabilitySeedance || !isOfficialOpenAIModelsBaseURL(baseURL))
 	}
 	if capability == "" {
 		return true

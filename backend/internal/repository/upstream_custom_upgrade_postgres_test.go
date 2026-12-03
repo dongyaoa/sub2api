@@ -11,6 +11,9 @@ import (
 	"testing/fstest"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/Wei-Shaw/sub2api/migrations"
@@ -264,6 +267,34 @@ INSERT INTO intelligence_monitor_plans(id,name,source_type,group_id,local_api_ke
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT model FROM intelligence_monitor_plans WHERE id=93001`).Scan(&model))
 	require.Equal(t, "gpt-6.1-sol", model, "replay must preserve newly configured monitoring")
 	assertUpgradedCustomMediaBatchBilling(t, ctx, db)
+	assertUpgradedOfficialVideoGroup(t, ctx, db)
+}
+
+func assertUpgradedOfficialVideoGroup(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	groups, keys := NewGroupRepository(client, db), NewAPIKeyRepository(client, db)
+	group, err := groups.GetByID(ctx, 93001)
+	require.NoError(t, err)
+	require.Empty(t, group.VideoProvider)
+	require.Equal(t, 1.5, group.RateMultiplier)
+	require.Len(t, group.ModelPricing, 1)
+	group.VideoProvider = service.GroupVideoProviderYY2Official
+	price768P, price2K := 0.06, 0.144
+	group.ModelPricing = append(group.ModelPricing, service.ChannelModelPricing{
+		Models: []string{"minimax-h3"}, Platform: service.PlatformOpenAI, BillingMode: service.BillingModeVideo,
+		Intervals: []service.PricingInterval{
+			{TierLabel: "768p", PerRequestPrice: &price768P},
+			{TierLabel: "2k", PerRequestPrice: &price2K},
+		},
+	})
+	require.NoError(t, groups.Update(ctx, group))
+	key, err := keys.GetByKeyForAuth(ctx, "sk-custom-upgrade-fixture")
+	require.NoError(t, err)
+	require.Equal(t, group.VideoProvider, key.Group.VideoProvider)
+	require.Equal(t, group.RateMultiplier, key.Group.RateMultiplier)
+	require.Len(t, key.Group.ModelPricing, 2)
+	require.Equal(t, group.ModelPricing[1].Intervals, key.Group.ModelPricing[1].Intervals)
 }
 
 // Media requests share the new user billing lane. Their already calculated

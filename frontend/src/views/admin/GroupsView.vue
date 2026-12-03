@@ -867,6 +867,13 @@
         </div>
 
         <!-- 图片生成计费配置 -->
+        <label v-if="['openai', 'composite'].includes(createForm.platform)" class="block">
+          <span class="input-label">{{ t('admin.groups.videoProvider') }}</span>
+          <select v-model="createForm.video_provider" class="input" data-testid="createForm-video-provider">
+            <option value="">{{ t('admin.groups.videoProviderDefault') }}</option>
+            <option value="yy2_official">{{ t('admin.groups.videoProviderYY2Official') }}</option>
+          </select>
+        </label>
         <div
           v-if="supportsImagePricingPlatform(createForm.platform)"
           class="border-t pt-4"
@@ -2463,6 +2470,13 @@
         </div>
 
         <!-- 图片生成计费配置 -->
+        <label v-if="['openai', 'composite'].includes(editForm.platform)" class="block">
+          <span class="input-label">{{ t('admin.groups.videoProvider') }}</span>
+          <select v-model="editForm.video_provider" class="input" data-testid="editForm-video-provider">
+            <option value="">{{ t('admin.groups.videoProviderDefault') }}</option>
+            <option value="yy2_official">{{ t('admin.groups.videoProviderYY2Official') }}</option>
+          </select>
+        </label>
         <div
           v-if="supportsImagePricingPlatform(editForm.platform)"
           class="border-t pt-4"
@@ -4914,6 +4928,7 @@ const createForm = reactive({
   // OpenAI Messages 调度配置（仅 openai 平台使用）
   allow_messages_dispatch: false,
   allow_live: false,
+  video_provider: '' as '' | 'yy2_official',
   opus_mapped_model: createMessagesDispatchDefaults.opus_mapped_model,
   sonnet_mapped_model: createMessagesDispatchDefaults.sonnet_mapped_model,
   haiku_mapped_model: createMessagesDispatchDefaults.haiku_mapped_model,
@@ -5282,6 +5297,7 @@ const editForm = reactive({
   // OpenAI Messages 调度配置（仅 openai 平台使用）
   allow_messages_dispatch: false,
   allow_live: false,
+  video_provider: '' as '' | 'yy2_official',
   default_mapped_model: '',
   opus_mapped_model: editMessagesDispatchDefaults.opus_mapped_model,
   sonnet_mapped_model: editMessagesDispatchDefaults.sonnet_mapped_model,
@@ -5761,6 +5777,7 @@ const closeCreateModal = () => {
   createForm.fallback_group_id_on_invalid_request = null;
   resetMessagesDispatchFormState(createForm);
   createForm.allow_live = false;
+  createForm.video_provider = '';
   createForm.require_oauth_only = false;
   createForm.require_privacy_set = false;
   createForm.supported_model_scopes = ["claude", "gemini_text", "gemini_image"];
@@ -6071,6 +6088,7 @@ const handleEdit = async (group: AdminGroup) => {
     group.allow_messages_dispatch ||
     messagesDispatchFormState.allow_messages_dispatch;
   editForm.allow_live = group.allow_live ?? false;
+  editForm.video_provider = group.video_provider ?? '';
   editForm.opus_mapped_model = messagesDispatchFormState.opus_mapped_model;
   editForm.sonnet_mapped_model = messagesDispatchFormState.sonnet_mapped_model;
   editForm.haiku_mapped_model = messagesDispatchFormState.haiku_mapped_model;
@@ -6659,6 +6677,9 @@ watch(
     if (!supportsLivePlatform(newVal)) {
       createForm.allow_live = false;
     }
+    if (!['openai', 'composite'].includes(newVal)) {
+      createForm.video_provider = '';
+    }
     if (!isProfitControlPlatform(newVal)) {
       createForm.profit_control_enabled = false;
       createForm.profit_min_margin_percent = 0;
@@ -6716,6 +6737,9 @@ watch(
     }
     if (!supportsLivePlatform(newVal)) {
       editForm.allow_live = false;
+    }
+    if (!['openai', 'composite'].includes(newVal)) {
+      editForm.video_provider = '';
     }
     if (!isProfitControlPlatform(newVal)) {
       editForm.profit_control_enabled = false;

@@ -77,6 +77,25 @@ func TestUpdateGroupInvalidatesChannelCacheOnPlatformChange(t *testing.T) {
 }
 
 // 依赖可以不注入（例如测试或裁剪构建），此时不应 panic——缓存靠 TTL 自然重建。
+func TestUpdateGroupVideoProvider(t *testing.T) {
+	repo := &groupPlatformRepoStub{group: &Group{ID: 7, Platform: PlatformOpenAI, VideoProvider: GroupVideoProviderYY2Official}}
+	svc := &adminServiceImpl{groupRepo: repo}
+	got, err := svc.UpdateGroup(context.Background(), 7, &UpdateGroupInput{Name: "renamed"})
+	require.NoError(t, err)
+	require.Equal(t, GroupVideoProviderYY2Official, got.VideoProvider)
+	useDefault := ""
+	got, err = svc.UpdateGroup(context.Background(), 7, &UpdateGroupInput{VideoProvider: &useDefault})
+	require.NoError(t, err)
+	require.Empty(t, got.VideoProvider)
+	for _, platform := range []string{PlatformGrok, PlatformGemini} {
+		_, err := svc.UpdateGroup(context.Background(), 7, &UpdateGroupInput{Platform: platform})
+		require.Error(t, err)
+	}
+	unknown := "arbitrary"
+	_, err = svc.UpdateGroup(context.Background(), 7, &UpdateGroupInput{VideoProvider: &unknown})
+	require.Error(t, err)
+}
+
 func TestUpdateGroupWithoutChannelCacheInvalidator(t *testing.T) {
 	repo := &groupPlatformRepoStub{group: &Group{ID: 7, Name: "g", Platform: PlatformAnthropic}}
 	svc := &adminServiceImpl{groupRepo: repo}

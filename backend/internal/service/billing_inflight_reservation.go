@@ -797,5 +797,19 @@ func (s *OpenAIGatewayService) EstimateInflightReservation(ctx context.Context, 
 	if s == nil {
 		return 0, false
 	}
+	if req.Kind == InflightEstimateVideo && apiKey != nil && apiKey.Group != nil && apiKey.Group.VideoProvider == GroupVideoProviderYY2Official && req.Model != "" {
+		// Use exactly the same provider-specific tariff and multiplier as the
+		// durable reservation. Generic video normalization loses 2k/768p, and
+		// Seedance 2.5 names also exist on a different per-request provider.
+		quote, err := s.YYVideoPricing(ctx, apiKey, req.Model)
+		if err != nil || req.VideoDurationSeconds <= 0 {
+			return 0, false
+		}
+		tier, ok := quote.Tiers[strings.ToLower(strings.TrimSpace(req.VideoResolution))]
+		if !ok || !tier.Configured {
+			return 0, false
+		}
+		return tier.UnitPrice * float64(max(1, req.Units)) * float64(req.VideoDurationSeconds), true
+	}
 	return s.inflightEstimateDeps().estimate(ctx, apiKey, req)
 }

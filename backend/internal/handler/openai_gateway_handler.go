@@ -50,6 +50,7 @@ type OpenAIGatewayHandler struct {
 	concurrencyHelper          *ConcurrencyHelper
 	imageLimiter               *imageConcurrencyLimiter
 	videoTasks                 *service.VideoTaskService
+	seedanceQueue              seedanceQueueTaskService
 	maxAccountSwitches         int
 	cfg                        *config.Config
 }

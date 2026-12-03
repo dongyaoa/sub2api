@@ -146,6 +146,7 @@ func ProvideOpenAIGatewayHandler(
 	opsService *service.OpsService,
 	grokQuotaService *service.GrokQuotaService,
 	videoTaskService *service.VideoTaskService,
+	seedanceQueue *service.SeedanceQueueTasks,
 	cfg *config.Config,
 	coordinator *securityaudit.Coordinator,
 	compositeResolver *service.CompositeRouteResolver,
@@ -157,6 +158,8 @@ func ProvideOpenAIGatewayHandler(
 	h.securityAuditCoordinator = coordinator
 	h.grokMediaEligibilityProber = grokQuotaService
 	h.videoTasks = videoTaskService
+	h.seedanceQueue = seedanceQueue
+	seedanceQueue.Start()
 	return h
 }
 

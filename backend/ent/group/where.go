@@ -200,6 +200,11 @@ func BatchImageHoldMultiplier(v float64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldBatchImageHoldMultiplier, v))
 }
 
+// VideoProvider applies equality check predicate on the "video_provider" field. It's identical to VideoProviderEQ.
+func VideoProvider(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldVideoProvider, v))
+}
+
 // VideoRateIndependent applies equality check predicate on the "video_rate_independent" field. It's identical to VideoRateIndependentEQ.
 func VideoRateIndependent(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldVideoRateIndependent, v))
@@ -1623,6 +1628,71 @@ func BatchImageHoldMultiplierLT(v float64) predicate.Group {
 // BatchImageHoldMultiplierLTE applies the LTE predicate on the "batch_image_hold_multiplier" field.
 func BatchImageHoldMultiplierLTE(v float64) predicate.Group {
 	return predicate.Group(sql.FieldLTE(FieldBatchImageHoldMultiplier, v))
+}
+
+// VideoProviderEQ applies the EQ predicate on the "video_provider" field.
+func VideoProviderEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldVideoProvider, v))
+}
+
+// VideoProviderNEQ applies the NEQ predicate on the "video_provider" field.
+func VideoProviderNEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldVideoProvider, v))
+}
+
+// VideoProviderIn applies the In predicate on the "video_provider" field.
+func VideoProviderIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldVideoProvider, vs...))
+}
+
+// VideoProviderNotIn applies the NotIn predicate on the "video_provider" field.
+func VideoProviderNotIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldVideoProvider, vs...))
+}
+
+// VideoProviderGT applies the GT predicate on the "video_provider" field.
+func VideoProviderGT(v string) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldVideoProvider, v))
+}
+
+// VideoProviderGTE applies the GTE predicate on the "video_provider" field.
+func VideoProviderGTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldVideoProvider, v))
+}
+
+// VideoProviderLT applies the LT predicate on the "video_provider" field.
+func VideoProviderLT(v string) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldVideoProvider, v))
+}
+
+// VideoProviderLTE applies the LTE predicate on the "video_provider" field.
+func VideoProviderLTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldVideoProvider, v))
+}
+
+// VideoProviderContains applies the Contains predicate on the "video_provider" field.
+func VideoProviderContains(v string) predicate.Group {
+	return predicate.Group(sql.FieldContains(FieldVideoProvider, v))
+}
+
+// VideoProviderHasPrefix applies the HasPrefix predicate on the "video_provider" field.
+func VideoProviderHasPrefix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasPrefix(FieldVideoProvider, v))
+}
+
+// VideoProviderHasSuffix applies the HasSuffix predicate on the "video_provider" field.
+func VideoProviderHasSuffix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasSuffix(FieldVideoProvider, v))
+}
+
+// VideoProviderEqualFold applies the EqualFold predicate on the "video_provider" field.
+func VideoProviderEqualFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldEqualFold(FieldVideoProvider, v))
+}
+
+// VideoProviderContainsFold applies the ContainsFold predicate on the "video_provider" field.
+func VideoProviderContainsFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldContainsFold(FieldVideoProvider, v))
 }
 
 // VideoRateIndependentEQ applies the EQ predicate on the "video_rate_independent" field.

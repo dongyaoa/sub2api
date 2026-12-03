@@ -545,6 +545,20 @@ func (_u *GroupUpdate) AddBatchImageHoldMultiplier(v float64) *GroupUpdate {
 	return _u
 }
 
+// SetVideoProvider sets the "video_provider" field.
+func (_u *GroupUpdate) SetVideoProvider(v string) *GroupUpdate {
+	_u.mutation.SetVideoProvider(v)
+	return _u
+}
+
+// SetNillableVideoProvider sets the "video_provider" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableVideoProvider(v *string) *GroupUpdate {
+	if v != nil {
+		_u.SetVideoProvider(*v)
+	}
+	return _u
+}
+
 // SetVideoRateIndependent sets the "video_rate_independent" field.
 func (_u *GroupUpdate) SetVideoRateIndependent(v bool) *GroupUpdate {
 	_u.mutation.SetVideoRateIndependent(v)
@@ -1547,6 +1561,11 @@ func (_u *GroupUpdate) check() error {
 			return &ValidationError{Name: "subscription_type", err: fmt.Errorf(`ent: validator failed for field "Group.subscription_type": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.VideoProvider(); ok {
+		if err := group.VideoProviderValidator(v); err != nil {
+			return &ValidationError{Name: "video_provider", err: fmt.Errorf(`ent: validator failed for field "Group.video_provider": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.SearchPricePer1k(); ok {
 		if err := group.SearchPricePer1kValidator(v); err != nil {
 			return &ValidationError{Name: "search_price_per_1k", err: fmt.Errorf(`ent: validator failed for field "Group.search_price_per_1k": %w`, err)}
@@ -1743,6 +1762,9 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedBatchImageHoldMultiplier(); ok {
 		_spec.AddField(group.FieldBatchImageHoldMultiplier, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.VideoProvider(); ok {
+		_spec.SetField(group.FieldVideoProvider, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.VideoRateIndependent(); ok {
 		_spec.SetField(group.FieldVideoRateIndependent, field.TypeBool, value)
@@ -2782,6 +2804,20 @@ func (_u *GroupUpdateOne) AddBatchImageHoldMultiplier(v float64) *GroupUpdateOne
 	return _u
 }
 
+// SetVideoProvider sets the "video_provider" field.
+func (_u *GroupUpdateOne) SetVideoProvider(v string) *GroupUpdateOne {
+	_u.mutation.SetVideoProvider(v)
+	return _u
+}
+
+// SetNillableVideoProvider sets the "video_provider" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableVideoProvider(v *string) *GroupUpdateOne {
+	if v != nil {
+		_u.SetVideoProvider(*v)
+	}
+	return _u
+}
+
 // SetVideoRateIndependent sets the "video_rate_independent" field.
 func (_u *GroupUpdateOne) SetVideoRateIndependent(v bool) *GroupUpdateOne {
 	_u.mutation.SetVideoRateIndependent(v)
@@ -3797,6 +3833,11 @@ func (_u *GroupUpdateOne) check() error {
 			return &ValidationError{Name: "subscription_type", err: fmt.Errorf(`ent: validator failed for field "Group.subscription_type": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.VideoProvider(); ok {
+		if err := group.VideoProviderValidator(v); err != nil {
+			return &ValidationError{Name: "video_provider", err: fmt.Errorf(`ent: validator failed for field "Group.video_provider": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.SearchPricePer1k(); ok {
 		if err := group.SearchPricePer1kValidator(v); err != nil {
 			return &ValidationError{Name: "search_price_per_1k", err: fmt.Errorf(`ent: validator failed for field "Group.search_price_per_1k": %w`, err)}
@@ -4010,6 +4051,9 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.AddedBatchImageHoldMultiplier(); ok {
 		_spec.AddField(group.FieldBatchImageHoldMultiplier, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.VideoProvider(); ok {
+		_spec.SetField(group.FieldVideoProvider, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.VideoRateIndependent(); ok {
 		_spec.SetField(group.FieldVideoRateIndependent, field.TypeBool, value)

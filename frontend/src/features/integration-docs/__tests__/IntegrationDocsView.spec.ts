@@ -108,6 +108,15 @@ describe('Integration docs reading and navigation', () => {
     expect(wrapper.get('#docs-section-title').text()).toBe(docCategories[0]!.sections[0]!.title)
   })
 
+  it.each([
+    ['yy2img-官网分组视频参数', '按秒视频参数'],
+    ['官网分组请求字段与示例', '按秒视频请求字段与示例'],
+  ])('opens an existing video chapter link under its new title (%s)', async (oldId, title) => {
+    const { wrapper } = await openDocs({ path: '/integration-docs', query: { category: 'video', section: oldId } })
+    expect(wrapper.get('#docs-section-title').text()).toBe(title)
+    expect(wrapper.get('#docs-category-video a[aria-current="page"]').text()).toBe(title)
+  })
+
   it('switches categories from the quick navigation even after an empty search', async () => {
     const { wrapper, router } = await openDocs()
     const input = wrapper.get('input[type="search"]')

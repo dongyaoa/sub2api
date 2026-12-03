@@ -850,6 +850,9 @@ export default {
 
     // Groups
     groups: {
+      videoProvider: 'Video provider',
+      videoProviderDefault: 'Use default model routing',
+      videoProviderYY2Official: 'YY2IMG official video',
       title: 'Group Management',
       description: 'Manage API key groups and rate multipliers',
       searchGroups: 'Search groups...',

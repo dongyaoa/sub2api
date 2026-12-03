@@ -9,6 +9,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSeedanceQueueChargesOneConfiguredTaskPerVariant(t *testing.T) {
+	ctx, groupID := context.Background(), int64(17)
+	standard, pro := 0.45, 0.70
+	billing := NewBillingService(&config.Config{}, nil)
+	svc := &OpenAIGatewayService{billingService: billing, resolver: NewModelPricingResolver(nil, billing)}
+	key := &APIKey{GroupID: &groupID, Group: &Group{ID: groupID, RateMultiplier: 1,
+		ModelPricing: []ChannelModelPricing{
+			{Models: []string{"seedance-2.5"}, BillingMode: BillingModePerRequest, PerRequestPrice: &standard},
+			{Models: []string{"seedance-2.5-pro"}, BillingMode: BillingModePerRequest, PerRequestPrice: &pro},
+		},
+	}}
+	for model, price := range map[string]float64{"seedance-2.5": standard, "seedance-2.5-pro": pro} {
+		quote, err := svc.VideoStudioPricing(ctx, key, model)
+		require.NoError(t, err)
+		require.Len(t, quote.Tiers, 1)
+		require.Equal(t, price, quote.Tiers["720p"].UnitPrice)
+		result := &OpenAIForwardResult{Model: model, VideoCount: 1, VideoDurationSeconds: 30, VideoResolution: "720p"}
+		cost, err := svc.calculateOpenAIRecordUsageCost(ctx, result, key, []string{model}, 1, 1, 1, 1, UsageTokens{}, "", nil, false, time.Time{})
+		require.NoError(t, err)
+		require.Equal(t, price, cost.ActualCost)
+	}
+	key.Group.ModelPricing[1].BillingMode = BillingModeVideo
+	_, err := svc.VideoStudioPricing(ctx, key, "seedance-2.5-pro")
+	require.ErrorIs(t, err, ErrVideoPricingNotConfigured)
+}
+
 func TestVideoStudioPricingMuseMatchesCompletedVideoCharge(t *testing.T) {
 	for _, source := range []string{PricingSourceGroup, PricingSourceChannel} {
 		for _, mode := range []BillingMode{BillingModePerRequest, BillingModeVideo} {

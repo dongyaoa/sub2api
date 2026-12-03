@@ -61,7 +61,7 @@ const definitions = [
     id: 'video',
     title: '视频生成',
     englishTitle: 'Video generation',
-    description: '统一视频接口与 Muse 调用指南',
+    description: '各视频模型的参数、素材限制与异步调用示例',
     filename: '视频生成接入文档.md',
     markdown: videoMarkdown
   },
@@ -82,9 +82,18 @@ export const docCategories: DocCategory[] = definitions.map(category => ({
 
 export function resolveSelection(categoryId: unknown, sectionId: unknown) {
   const category = docCategories.find(item => item.id === categoryId) ?? docCategories[0]!
-  const section = category.sections.find(item => item.id === sectionId) ?? category.sections[0]!
+  // Keep links shared before the video chapter titles were renamed working.
+  const id = category.id === 'video' && typeof sectionId === 'string'
+    ? previousVideoSectionIds.get(sectionId) ?? sectionId
+    : sectionId
+  const section = category.sections.find(item => item.id === id) ?? category.sections[0]!
   return { category, section }
 }
+
+const previousVideoSectionIds = new Map([
+  ['yy2img-官网分组视频参数', '按秒视频参数'],
+  ['官网分组请求字段与示例', '按秒视频请求字段与示例'],
+])
 
 export function filterCategories(query: string): DocCategory[] {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)

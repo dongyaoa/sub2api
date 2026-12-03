@@ -22123,6 +22123,7 @@ type GroupMutation struct {
 	addbatch_image_discount_multiplier      *float64
 	batch_image_hold_multiplier             *float64
 	addbatch_image_hold_multiplier          *float64
+	video_provider                          *string
 	video_rate_independent                  *bool
 	video_rate_multiplier                   *float64
 	addvideo_rate_multiplier                *float64
@@ -23743,6 +23744,42 @@ func (m *GroupMutation) AddedBatchImageHoldMultiplier() (r float64, exists bool)
 func (m *GroupMutation) ResetBatchImageHoldMultiplier() {
 	m.batch_image_hold_multiplier = nil
 	m.addbatch_image_hold_multiplier = nil
+}
+
+// SetVideoProvider sets the "video_provider" field.
+func (m *GroupMutation) SetVideoProvider(s string) {
+	m.video_provider = &s
+}
+
+// VideoProvider returns the value of the "video_provider" field in the mutation.
+func (m *GroupMutation) VideoProvider() (r string, exists bool) {
+	v := m.video_provider
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldVideoProvider returns the old "video_provider" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldVideoProvider(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldVideoProvider is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldVideoProvider requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldVideoProvider: %w", err)
+	}
+	return oldValue.VideoProvider, nil
+}
+
+// ResetVideoProvider resets all changes to the "video_provider" field.
+func (m *GroupMutation) ResetVideoProvider() {
+	m.video_provider = nil
 }
 
 // SetVideoRateIndependent sets the "video_rate_independent" field.
@@ -26032,7 +26069,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 69)
+	fields := make([]string, 0, 70)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -26122,6 +26159,9 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.batch_image_hold_multiplier != nil {
 		fields = append(fields, group.FieldBatchImageHoldMultiplier)
+	}
+	if m.video_provider != nil {
+		fields = append(fields, group.FieldVideoProvider)
 	}
 	if m.video_rate_independent != nil {
 		fields = append(fields, group.FieldVideoRateIndependent)
@@ -26308,6 +26348,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.BatchImageDiscountMultiplier()
 	case group.FieldBatchImageHoldMultiplier:
 		return m.BatchImageHoldMultiplier()
+	case group.FieldVideoProvider:
+		return m.VideoProvider()
 	case group.FieldVideoRateIndependent:
 		return m.VideoRateIndependent()
 	case group.FieldVideoRateMultiplier:
@@ -26455,6 +26497,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldBatchImageDiscountMultiplier(ctx)
 	case group.FieldBatchImageHoldMultiplier:
 		return m.OldBatchImageHoldMultiplier(ctx)
+	case group.FieldVideoProvider:
+		return m.OldVideoProvider(ctx)
 	case group.FieldVideoRateIndependent:
 		return m.OldVideoRateIndependent(ctx)
 	case group.FieldVideoRateMultiplier:
@@ -26751,6 +26795,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetBatchImageHoldMultiplier(v)
+		return nil
+	case group.FieldVideoProvider:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetVideoProvider(v)
 		return nil
 	case group.FieldVideoRateIndependent:
 		v, ok := value.(bool)
@@ -27625,6 +27676,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldBatchImageHoldMultiplier:
 		m.ResetBatchImageHoldMultiplier()
+		return nil
+	case group.FieldVideoProvider:
+		m.ResetVideoProvider()
 		return nil
 	case group.FieldVideoRateIndependent:
 		m.ResetVideoRateIndependent()

@@ -408,6 +408,9 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	}
 
 	platform := NormalizeGroupPlatform(input.Platform)
+	if err := validateGroupVideoProvider(platform, input.VideoProvider); err != nil {
+		return nil, err
+	}
 	// 固定账号 manifest 配置：账号绑定发生在创建之后，创建时无法校验成员关系，
 	// 拒绝开启并在创建后的编辑里配置。
 	if normalizeCodexModelsManifestConfig(platform, input.CodexModelsManifestConfig).Enabled {
@@ -626,6 +629,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		SupportedModelScopes:            input.SupportedModelScopes,
 		AllowMessagesDispatch:           input.AllowMessagesDispatch,
 		AllowLive:                       input.AllowLive,
+		VideoProvider:                   input.VideoProvider,
 		ForceOpenAIFast:                 input.ForceOpenAIFast,
 		ForceOpenAIUltrafast:            input.ForceOpenAIUltrafast,
 		FreeOpenAIFast:                  input.FreeOpenAIFast,
@@ -802,6 +806,12 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 	if input.Platform != "" {
 		group.Platform = input.Platform
+	}
+	if input.VideoProvider != nil {
+		group.VideoProvider = *input.VideoProvider
+	}
+	if err := validateGroupVideoProvider(group.Platform, group.VideoProvider); err != nil {
+		return nil, err
 	}
 	if input.RateMultiplier != nil {
 		if *input.RateMultiplier <= 0 {
@@ -1173,6 +1183,19 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 
 	return group, nil
+}
+
+func validateGroupVideoProvider(platform, provider string) error {
+	if provider == "" {
+		return nil
+	}
+	if provider != GroupVideoProviderYY2Official {
+		return infraerrors.BadRequest("INVALID_VIDEO_PROVIDER", "unknown video provider")
+	}
+	if platform != PlatformOpenAI && platform != PlatformComposite {
+		return infraerrors.BadRequest("INVALID_VIDEO_PROVIDER", "the official video provider requires an OpenAI or composite group")
+	}
+	return nil
 }
 
 func normalizeGroupModelPricing(platform string, pricing []ChannelModelPricing) ([]ChannelModelPricing, error) {

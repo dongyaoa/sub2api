@@ -21,6 +21,9 @@ import (
 
 // OpenAIRecordUsageInput input for recording usage
 type OpenAIRecordUsageInput struct {
+	// An accepted asynchronous video has a binding customer quote. This is
+	// supplied only by the durable task worker, never by the public request.
+	acceptedVideoPrice *seedanceQueueAcceptedPrice
 	Result             *OpenAIForwardResult
 	APIKey             *APIKey
 	User               *User
@@ -283,6 +286,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 			ActualCost:  grokContentPolicyViolationFee,
 			BillingMode: string(BillingModePerRequest),
 		}
+	} else if price := input.acceptedVideoPrice; price != nil {
+		cost = &CostBreakdown{BillingMode: string(price.Mode), TotalCost: price.Base, ActualCost: price.Unit}
+		baseMultiplier, videoMultiplier = price.Multiplier, price.Multiplier
 	} else {
 		cost, err = s.calculateOpenAIRecordUsageCost(
 			ctx,
@@ -475,6 +481,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		videoModel := videoUsageModel(result, billingModel)
 		usageLog.VideoResolution = optionalTrimmedStringPtr(NormalizeVideoBillingResolutionForModelOrDefault(videoModel, result.VideoResolution))
 		videoDurationSeconds := NormalizeVideoBillingDurationForModelOrDefault(videoModel, result.VideoDurationSeconds)
+		if price := input.acceptedVideoPrice; price != nil && price.Mode == BillingModeVideo {
+			// YY2IMG includes provider-specific tiers like 768p and 2k. Its exact
+			// measured seconds are kept on the task; usage_logs stores whole seconds.
+			usageLog.VideoResolution = optionalTrimmedStringPtr(result.VideoResolution)
+			videoDurationSeconds = result.VideoDurationSeconds
+		}
 		usageLog.VideoDurationSeconds = &videoDurationSeconds
 	}
 	if cost != nil {

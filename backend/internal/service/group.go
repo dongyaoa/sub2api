@@ -15,6 +15,9 @@ type OpenAIMessagesDispatchModelConfig = domain.OpenAIMessagesDispatchModelConfi
 type GroupCodexModelsManifestConfig = domain.GroupCodexModelsManifestConfig
 type ReasoningEffortMapping = domain.ReasoningEffortMapping
 
+const GroupVideoProviderYY2Official = "yy2_official"
+const OpenAIEndpointCapabilityYY2OfficialVideo OpenAIEndpointCapability = "yy2_official_video"
+
 type Group struct {
 	ID             int64
 	Name           string
@@ -53,6 +56,7 @@ type Group struct {
 	BatchImageDiscountMultiplier float64
 	BatchImageHoldMultiplier     float64
 	VideoRateIndependent         bool
+	VideoProvider                string
 	VideoRateMultiplier          float64
 	VideoPrice480P               *float64
 	VideoPrice720P               *float64

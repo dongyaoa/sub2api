@@ -1,0 +1,212 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+)
+
+func (s *OpenAIGatewayService) yyVideoRequest(ctx context.Context, account *Account, model, id string, payload []byte, content bool, byteRange string) (*http.Response, error) {
+	create := id == "" && !content
+	configError := func(message string) error {
+		return &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: message, permanent: create}
+	}
+	if account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey || !IsYYVideoModel(model) {
+		return nil, configError("invalid YY video account or model")
+	}
+	token := strings.TrimSpace(account.GetCredential("api_key"))
+	if token == "" {
+		return nil, configError("YY video account has no API key")
+	}
+	base, err := s.validateUpstreamBaseURL(account.GetCredential("base_url"))
+	if err != nil {
+		return nil, configError("invalid YY video base URL")
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return nil, configError("invalid YY video base URL")
+	}
+	target := museVideoAPIBase(base) + "/videos"
+	method := http.MethodPost
+	if !create {
+		if id == "" || id != strings.TrimSpace(id) || validateUpstreamPathSegment("YY video ID", id) != nil {
+			return nil, errors.New("invalid YY video task ID")
+		}
+		target += "/" + url.PathEscape(id)
+		if content {
+			target += "/content"
+		}
+		method = http.MethodGet
+	}
+	req, err := http.NewRequestWithContext(WithHTTPUpstreamRedirectsDisabled(ctx), method, target, bytes.NewReader(payload))
+	if err != nil {
+		return nil, configError("invalid YY video request")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	if create {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if content {
+		req.Header.Set("Accept", "video/*, application/octet-stream")
+	}
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	if content && byteRange != "" {
+		req.Header.Set("Range", byteRange)
+	}
+	proxy := ""
+	if account.ProxyID != nil && account.Proxy != nil {
+		proxy = account.Proxy.URL()
+	}
+	resp, err := s.httpUpstream.Do(req, proxy, account.ID, account.Concurrency)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "YY video connection failed"}
+	}
+	if content && seedanceQueueContentRedirect(resp.StatusCode) {
+		resp, err = s.followSeedanceQueueContent(ctx, req.URL, resp, account, proxy, byteRange)
+		if err != nil {
+			return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "YY video download redirect failed"}
+		}
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	code, actual := resp.StatusCode, resp.StatusCode
+	msg := fmt.Sprintf("YY video returned HTTP %d", code)
+	if code < 400 || code == http.StatusUnauthorized || code == http.StatusForbidden {
+		code = http.StatusBadGateway
+		if !create {
+			actual = 0
+		}
+	} else if code == http.StatusBadRequest || code == http.StatusUnprocessableEntity {
+		if data, readErr := readUpstreamResponseBodyLimited(resp.Body, 64<<10); readErr == nil {
+			msg = seedanceQueueErrorMessage(data, token, msg)
+		}
+	}
+	return nil, &SeedanceQueueHTTPError{StatusCode: code, Message: msg, upstreamStatus: actual}
+}
+
+func yyReadVideoObject(resp *http.Response) ([]byte, error) {
+	defer func() { _ = resp.Body.Close() }()
+	data, err := readUpstreamResponseBodyLimited(resp.Body, 1<<20)
+	if err != nil || !gjson.ValidBytes(data) || !gjson.ParseBytes(data).IsObject() {
+		return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid YY video response"}
+	}
+	return data, nil
+}
+
+// YY only guarantees that an explicit rejection did not start a job.
+// A dropped connection, a 5xx response or a successful POST without a valid
+// ID is ambiguous and must not be resubmitted automatically.
+func IsDefinitiveYYCreateRejection(err error) bool {
+	return IsPermanentSeedanceQueueError(err)
+}
+
+// YY's documented API does not guarantee upstream request idempotency. The
+// task worker persists its attempt before this POST and never replays it.
+func (s *OpenAIGatewayService) CreateYYVideo(ctx context.Context, account *Account, model string, payload []byte, _ string) (string, error) {
+	if !IsYYVideoModel(model) {
+		return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid YY video model", permanent: true}
+	}
+	if gjson.GetBytes(payload, "model").String() != model {
+		var err error
+		payload, err = sjson.SetBytes(payload, "model", model)
+		if err != nil {
+			return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadRequest, Message: "Invalid YY video model mapping", permanent: true}
+		}
+	}
+	resp, err := s.yyVideoRequest(ctx, account, model, "", payload, false, "")
+	if err != nil {
+		return "", err
+	}
+	data, err := yyReadVideoObject(resp)
+	if err != nil {
+		return "", err
+	}
+	raw := gjson.GetBytes(data, "id")
+	id := strings.TrimSpace(raw.String())
+	if raw.Type != gjson.String || id == "" || validateUpstreamPathSegment("YY video ID", id) != nil {
+		return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "YY video returned an invalid task ID"}
+	}
+	return id, nil
+}
+
+func (s *OpenAIGatewayService) GetYYVideoStatus(ctx context.Context, account *Account, model, id string) (SeedanceQueueStatus, error) {
+	if id == "" {
+		return SeedanceQueueStatus{}, errors.New("missing YY video task ID")
+	}
+	resp, err := s.yyVideoRequest(ctx, account, model, id, nil, false, "")
+	if err != nil {
+		return SeedanceQueueStatus{}, err
+	}
+	data, err := yyReadVideoObject(resp)
+	if err != nil {
+		return SeedanceQueueStatus{}, err
+	}
+	if returned := gjson.GetBytes(data, "id"); returned.Type != gjson.String || returned.String() != id {
+		return SeedanceQueueStatus{}, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "YY video returned a mismatched task ID"}
+	}
+	st := SeedanceQueueStatus{
+		State:       gjson.GetBytes(data, "status").String(),
+		Progress:    min(100, max(0, int(gjson.GetBytes(data, "progress").Int()))),
+		CreatedAt:   gjson.GetBytes(data, "created_at").Int(),
+		CompletedAt: gjson.GetBytes(data, "completed_at").Int(),
+	}
+	switch st.State {
+	case "queued", "in_progress", "completed":
+	case "failed":
+		st.Error = seedanceQueueErrorMessage(data, account.GetCredential("api_key"), "YY video generation failed")
+		errorCode := gjson.GetBytes(data, "error.code").String()
+		if validateUpstreamPathSegment("YY error code", errorCode) == nil && !strings.Contains(errorCode, account.GetCredential("api_key")) {
+			st.ErrorCode = errorCode
+		}
+	default:
+		return SeedanceQueueStatus{}, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Unknown YY video task status"}
+	}
+	if st.State == "completed" {
+		// seconds and duration_seconds describe the requested generation and
+		// may be echoed unchanged. Only output-specific metadata proves runtime.
+		for _, field := range []string{"output_seconds", "video.duration"} {
+			v := gjson.GetBytes(data, field)
+			if v.Type != gjson.Number && v.Type != gjson.String {
+				continue
+			}
+			n := v.Float()
+			if !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0 {
+				st.OutputSeconds = n
+				break
+			}
+		}
+	}
+	return st, nil
+}
+
+// OpenYYVideoContent leaves the media response body open for the caller.
+func (s *OpenAIGatewayService) OpenYYVideoContent(ctx context.Context, account *Account, model, id string) (*http.Response, error) {
+	return s.OpenYYVideoContentRange(ctx, account, model, id, "")
+}
+
+func (s *OpenAIGatewayService) OpenYYVideoContentRange(ctx context.Context, account *Account, model, id, byteRange string) (*http.Response, error) {
+	resp, err := s.yyVideoRequest(ctx, account, model, id, nil, true, byteRange)
+	if err != nil {
+		return nil, err
+	}
+	mediaType := strings.ToLower(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]))
+	if !strings.HasPrefix(mediaType, "video/") && mediaType != "application/octet-stream" {
+		_ = resp.Body.Close()
+		return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "YY video did not return video content"}
+	}
+	return resp, nil
+}
