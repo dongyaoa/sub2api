@@ -25,6 +25,59 @@ func requestModelForTest(h *GatewayHandler, group *service.Group, modelID, etag 
 	return rec
 }
 
+func TestGatewayModelsHideDeepSeekTools(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	chatModels := []string{"deepseek-flash", "deepseek-v4-pro", "deepseek-tools-search-chat"}
+	tools := []string{"deepseek-tools-search", "deepseek-tools-fetch", "deepseek-tools-ocr", "deepseek-tools-tts", "deepseek-tools-asr"}
+	for _, tc := range []struct {
+		name      string
+		chats     []string
+		allowlist []string
+		want      []string
+	}{
+		{name: "account mapping", chats: chatModels, want: chatModels},
+		{name: "explicit group allowlist", chats: chatModels, allowlist: []string{"deepseek-tools-search", "deepseek-v4-pro"}, want: []string{"deepseek-v4-pro"}},
+		{name: "tool wildcard allowlist", chats: []string{"deepseek-flash"}, allowlist: []string{"deepseek-tools-*"}},
+		{name: "tool-only account"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mapping := make(map[string]any)
+			for _, id := range tools {
+				mapping[id] = id
+			}
+			for _, id := range tc.chats {
+				mapping[id] = id
+			}
+			group := &service.Group{ID: 3, Platform: service.PlatformDeepseek,
+				ModelAllowlist: service.GroupModelAllowlist{Enabled: len(tc.allowlist) > 0, Models: tc.allowlist}}
+			h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
+				group.ID: {{ID: 2, Platform: service.PlatformDeepseek, Type: service.AccountTypeAPIKey,
+					Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": mapping}}},
+			}})
+			list := requestModelForTest(h, group, "", "")
+			require.Equal(t, http.StatusOK, list.Code)
+			require.ElementsMatch(t, tc.want, ordinaryPinnedModelIDs(t, list))
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodGet, "/models?client_version=0.150.0", nil)
+			c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{GroupID: &group.ID, Group: group})
+			h.CodexModels(c)
+			require.Equal(t, http.StatusOK, rec.Code)
+			var manifest codexModelsResponseForTest
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
+			require.ElementsMatch(t, tc.want, codexModelSlugsForTest(manifest.Models))
+			for _, id := range tools {
+				retrieved := requestModelForTest(h, group, id, "")
+				require.Equal(t, http.StatusNotFound, retrieved.Code, id)
+				require.Contains(t, retrieved.Body.String(), `"code":"model_not_found"`)
+			}
+			for _, id := range tc.want {
+				require.Equal(t, http.StatusOK, requestModelForTest(h, group, id, "").Code, id)
+			}
+		})
+	}
+}
+
 func TestRetrieveModelMatchesVisibleCatalogue(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, platform := range []string{service.PlatformOpenAI, service.PlatformAnthropic, service.PlatformGemini, service.PlatformGrok, service.PlatformTypeSafe, service.PlatformComposite} {

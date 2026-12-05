@@ -49,7 +49,7 @@ const (
 )
 
 // FilterCodexModelIDsForGroup removes dedicated media-generation models,
-// wildcard mapping keys, and Codex automatic modes from a client catalog.
+// standalone tool IDs, wildcard mapping keys, and Codex automatic modes from a client catalog.
 // Automatic modes are retained only when the group's enabled model allowlist
 // explicitly selects the exact slug; account model mappings describe routing
 // and are not feature opt-ins. Wildcard keys such as "foo-*" are routing
@@ -73,7 +73,7 @@ func FilterCodexModelIDsForGroup(modelIDs []string, group *Group) []string {
 		if modelID == "" {
 			continue
 		}
-		if isCodexDedicatedMediaModel(modelID) {
+		if isCodexNonChatModel(modelID) {
 			continue
 		}
 		if strings.Contains(modelID, "*") {
@@ -97,6 +97,10 @@ func isCodexDedicatedMediaModel(modelID string) bool {
 	return IsGPTImageGenerationModel(canonical) ||
 		isImageGenerationModel(canonical) ||
 		xai.IsGrokImagineModel(modelID)
+}
+
+func isCodexNonChatModel(modelID string) bool {
+	return IsDeepSeekToolCatalogEntry(modelID) || isCodexDedicatedMediaModel(modelID)
 }
 
 func codexProviderQualifiedModelID(modelID string) string {
@@ -1029,7 +1033,7 @@ func buildCodexModelsManifest(
 		if metadataModelID == "" {
 			metadataModelID = modelID
 		}
-		if isCodexDedicatedMediaModel(modelID) || isCodexDedicatedMediaModel(metadataModelID) {
+		if isCodexNonChatModel(modelID) || isCodexNonChatModel(metadataModelID) {
 			continue
 		}
 		seen[modelID] = struct{}{}
@@ -1504,7 +1508,7 @@ func mergeConfiguredCodexModelsManifest(
 			continue
 		}
 		descriptor.Slug = strings.TrimSpace(descriptor.Slug)
-		if isCodexDedicatedMediaModel(descriptor.Slug) {
+		if isCodexNonChatModel(descriptor.Slug) {
 			changed = true
 			continue
 		}
@@ -1539,7 +1543,7 @@ func mergeConfiguredCodexModelsManifest(
 	}
 
 	for _, modelID := range configuredModels {
-		if isCodexDedicatedMediaModel(modelID) {
+		if isCodexNonChatModel(modelID) {
 			continue
 		}
 		if filterBySelection && !allowlist.Allows(modelID) {

@@ -326,6 +326,9 @@ func (s *OpenAIGatewayService) FetchPinnedOpenAIModelsList(ctx context.Context, 
 			if err := json.Unmarshal(raw, &model); err != nil {
 				return nil, nil, err
 			}
+			if IsDeepSeekToolCatalogEntry(model.ID) {
+				continue
+			}
 			if _, exists := byID[model.ID]; !exists {
 				byID[model.ID] = raw
 				modelIDs = append(modelIDs, model.ID)

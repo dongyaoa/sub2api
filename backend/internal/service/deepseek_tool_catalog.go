@@ -1,5 +1,19 @@
 package service
 
+import "strings"
+
+// IsDeepSeekToolCatalogEntry identifies the standalone tools and their shared
+// whitelist pattern. These IDs select billable endpoints, not chat models.
+func IsDeepSeekToolCatalogEntry(modelID string) bool {
+	modelID = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(modelID)), "deepseek/")
+	tool, ok := strings.CutPrefix(modelID, "deepseek-tools-")
+	if !ok {
+		return false
+	}
+	_, metered := deepSeekToolTariffs[tool]
+	return metered || tool == "*"
+}
+
 // DeepSeekToolTariff is a built-in USD list price before any group/user rate or
 // explicitly configured price-card override. Units follow tool usage metering.
 type DeepSeekToolTariff struct {
