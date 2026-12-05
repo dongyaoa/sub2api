@@ -331,7 +331,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		result.UpstreamResponseModel,
 		result.UpstreamResponseModelConflict,
 		result.ImageCount > 0 || result.VideoCount > 0 || result.WebSearchCalls > 0 ||
-			result.AudioUsage != nil || result.AudioSpeech || result.SearchCount > 0,
+			result.AudioUsage != nil || result.AudioSpeech || result.SearchCount > 0 || result.DeepSeekToolUsage != nil,
 	); !grokContentPolicyRejection && responseModel != "" && !strings.EqualFold(responseModel, baselineBillingModel) {
 		if identified, responseChannelPriced := s.hasIdentifiedOpenAIResponsePricing(ctx, responseModel, apiKey); identified {
 			responseModels := s.filterCNProviderBillingModelCandidates(ctx, account, apiKey, usageBillingModelCandidates(responseModel))
@@ -502,6 +502,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 	if result.AudioSpeech && result.AudioSpeechBilling != nil {
 		usageLog.RateMultiplier = result.AudioSpeechBilling.RateMultiplier
+	} else if usage := result.DeepSeekToolUsage; usage != nil {
+		usageLog.RateMultiplier = baseMultiplier
+		tier := usage.billingTier()
+		usageLog.BillingTier = &tier
 	} else if isVideoUsage && cost != nil && cost.BillingMode == string(BillingModePerRequest) {
 		usageLog.RateMultiplier = baseMultiplier
 	} else if isVideoUsage && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
@@ -559,9 +563,13 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）
 	if apiKey.GroupID != nil && !grokContentPolicyRejection {
+		requestUnits := float64(max(1, usageLog.ImageCount))
+		if result.DeepSeekToolUsage != nil {
+			requestUnits = result.DeepSeekToolUsage.billingUnits()
+		}
 		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService,
 			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
-			tokens, cost.TotalCost, pricingAt,
+			tokens, requestUnits, cost.TotalCost, pricingAt,
 			accountStatsLongContextPricingEnabled(longContextBillingGate) && !modelLongContextExempt, 1,
 		)
 	}
@@ -666,6 +674,9 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
 ) (*CostBreakdown, error) {
 	if result != nil && result.AudioSpeech {
 		return result.AudioSpeechBilling.cost()
+	}
+	if result != nil && result.DeepSeekToolUsage != nil {
+		return s.billingService.calculateDeepSeekToolCost(ctx, s.resolver, apiKey, result.DeepSeekToolUsage, webSearchMultiplier)
 	}
 	billingModel := firstUsageBillingModel(billingModels)
 	if result != nil && result.WebSearchCalls > 0 {

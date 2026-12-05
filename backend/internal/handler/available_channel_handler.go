@@ -142,6 +142,17 @@ func (h *AvailableChannelHandler) ListModelSquare(c *gin.Context) {
 	h.list(c, false)
 }
 
+// ListDeepSeekTools returns the built-in default tariffs, without price-card
+// overrides or group/user multipliers. No channel configuration is required.
+// GET /api/v1/model-square/deepseek-tools
+func (h *AvailableChannelHandler) ListDeepSeekTools(c *gin.Context) {
+	if _, ok := middleware.GetAuthSubjectFromContext(c); !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	response.Success(c, service.ListDeepSeekToolTariffs())
+}
+
 func (h *AvailableChannelHandler) list(c *gin.Context, requireAvailableChannels bool) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok {

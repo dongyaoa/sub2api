@@ -134,6 +134,33 @@ func TestCompositeTargetPlatformMiddlewareUsesExplicitRouteAndRewritesBody(t *te
 	require.Equal(t, http.StatusNoContent, w.Code)
 }
 
+func TestCompositeDeepSeekToolRoutesByPathAndPreservesPayload(t *testing.T) {
+	const path = "/v1/tools/search"
+	const body = `{"query":"DeepSeek","model":"provider-option"}`
+	resolver := service.NewCompositeRouteResolver(compositeRouteRepoStub{routes: []service.CompositeModelRoute{{
+		GroupID: 1, PublicModel: "deepseek-tools-search", MatchType: service.CompositeRouteMatchExact,
+		TargetPlatform: service.PlatformOpenAI, UpstreamModel: "relay-alias", Endpoint: service.CompositeRouteEndpointAny, Enabled: true,
+	}}})
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{Group: &service.Group{ID: 1, Platform: service.PlatformComposite}})
+	})
+	router.Use(compositeTargetPlatformMiddleware(resolver))
+	router.POST(path, func(c *gin.Context) {
+		target, ok := service.ResolvedTargetPlatformFromContext(c.Request.Context())
+		require.True(t, ok)
+		require.Equal(t, service.PlatformOpenAI, target)
+		raw, err := io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		require.Equal(t, body, string(raw))
+		c.Status(http.StatusNoContent)
+	})
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+	require.Equal(t, http.StatusNoContent, w.Code)
+}
+
 func TestCompositeTargetPlatformMiddlewareRewritesNestedLiveModel(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

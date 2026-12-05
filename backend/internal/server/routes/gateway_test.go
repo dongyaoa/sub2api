@@ -94,6 +94,20 @@ func TestGatewayRoutesOpenAIAlphaSearchPathsAreRegistered(t *testing.T) {
 	}
 }
 
+func TestGatewayRoutesDeepSeekToolsUseFixedBillingModels(t *testing.T) {
+	router := newGatewayRoutesTestRouterWithGroup(allowlistGroup(service.PlatformDeepseek, true, "deepseek-flash"))
+	for _, tool := range []string{"search", "fetch", "ocr", "tts", "asr"} {
+		t.Run(tool, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/tools/"+tool+"?model=deepseek-flash", strings.NewReader(`{"model":"deepseek-flash"}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			require.Equal(t, http.StatusNotFound, w.Code)
+			require.Contains(t, w.Body.String(), "deepseek-tools-"+tool)
+		})
+	}
+}
+
 func TestGatewayRoutesAlphaSearchRejectsUnsupportedGroup(t *testing.T) {
 	router := newGatewayRoutesTestRouter(service.PlatformGrok)
 	req := httptest.NewRequest(http.MethodPost, "/v1/alpha/search", strings.NewReader(`{"model":"gpt-5.6-sol"}`))

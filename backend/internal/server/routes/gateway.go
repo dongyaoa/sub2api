@@ -31,16 +31,23 @@ func RegisterGatewayRoutes(
 	bodyMemoryBudget := pkghttputil.NewBodyMemoryBudget(cfg.Gateway.RequestBodyMemoryBudgetBytes)
 	bodyLimit := middleware.RequestBodyLimit(cfg.Gateway.MaxBodySize, bodyMemoryBudget)
 	textBodyLimit := middleware.RequestBodyLimit(cfg.Gateway.TextMaxBodySize, bodyMemoryBudget)
+	ttsBodyLimit := middleware.RequestBodyLimit(min(cfg.Gateway.TextMaxBodySize, 64<<10), bodyMemoryBudget)
 	// 分组链上的中间件（白名单、字段歧义检查、合成路由）会在 handler 之前读完
 	// 请求体，路由级的上限来不及生效；纯文本入口的上限必须在分组层按路由选择。
 	textBodyRoutes := map[string]bool{
 		"/v1/systemone":                   true,
 		"/v1/alpha/search":                true,
+		"/v1/tools/search":                true,
+		"/v1/tools/fetch":                 true,
 		"/v1/audio/speech":                true,
 		"/v1/embeddings":                  true,
 		"/backend-api/codex/alpha/search": true,
 	}
 	groupBodyLimit := func(c *gin.Context) {
+		if c.FullPath() == "/v1/tools/tts" {
+			ttsBodyLimit(c)
+			return
+		}
 		if textBodyRoutes[c.FullPath()] {
 			textBodyLimit(c)
 			return
@@ -246,6 +253,11 @@ func RegisterGatewayRoutes(
 			h.Gateway.Responses(c)
 		}))
 		gateway.POST("/alpha/search", h.OpenAIGateway.AlphaSearch)
+		gateway.POST("/tools/search", h.OpenAIGateway.DeepSeekTool("search"))
+		gateway.POST("/tools/fetch", h.OpenAIGateway.DeepSeekTool("fetch"))
+		gateway.POST("/tools/ocr", h.OpenAIGateway.DeepSeekTool("ocr"))
+		gateway.POST("/tools/tts", h.OpenAIGateway.DeepSeekTool("tts"))
+		gateway.POST("/tools/asr", h.OpenAIGateway.DeepSeekTool("asr"))
 		gateway.POST("/audio/speech", h.OpenAIGateway.AudioSpeech)
 		gateway.GET("/responses", func(c *gin.Context) {
 			h.OpenAIGateway.ResponsesWebSocket(c)

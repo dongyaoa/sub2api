@@ -172,7 +172,7 @@ func (s *OpenAIGatewayService) ForwardAudioSpeech(
 		result.ClientDisconnect = true
 		return result, err
 	}
-	if err := writeAudioSpeechResponse(c, resp, data, s.responseHeaderFilter); err != nil {
+	if err := writeBufferedUpstreamResponse(c, resp, data, s.responseHeaderFilter); err != nil {
 		result.ClientDisconnect = true
 		return result, fmt.Errorf("deliver audio speech response: %w", err)
 	}
@@ -202,7 +202,7 @@ func (s *OpenAIGatewayService) handleAudioSpeechUpstreamError(ctx context.Contex
 		}
 		return &UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: body, RetryableOnSameAccount: retrySame}
 	}
-	_ = writeAudioSpeechResponse(c, resp, body, s.responseHeaderFilter)
+	_ = writeBufferedUpstreamResponse(c, resp, body, s.responseHeaderFilter)
 	return fmt.Errorf("audio speech upstream returned status %d", resp.StatusCode)
 }
 
@@ -252,7 +252,7 @@ func writeAudioSpeechError(c *gin.Context, status int, kind, message string) {
 	}
 }
 
-func writeAudioSpeechResponse(c *gin.Context, resp *http.Response, body []byte, filter *responseheaders.CompiledHeaderFilter) error {
+func writeBufferedUpstreamResponse(c *gin.Context, resp *http.Response, body []byte, filter *responseheaders.CompiledHeaderFilter) error {
 	if c.Writer.Written() {
 		return errors.New("response already committed")
 	}

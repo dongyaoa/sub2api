@@ -40,10 +40,23 @@ func IsLiveRequestRoute(routePath string) bool {
 	return liveRequestRoutes[strings.TrimSpace(routePath)]
 }
 
+// DeepSeek tool requests select their billable operation by path and have no
+// routing model in the provider's JSON or multipart payload.
+func deepSeekToolModelForRoute(routePath string) string {
+	switch routePath {
+	case "/v1/tools/search", "/v1/tools/fetch", "/v1/tools/ocr", "/v1/tools/tts", "/v1/tools/asr":
+		return "deepseek-tools-" + strings.TrimPrefix(routePath, "/v1/tools/")
+	}
+	return ""
+}
+
 // FromBodyCandidates 按入口返回所有可被下游解析器绑定的模型值：
 // Live 入口取 session 候选（为空回落顶层候选），其余入口取顶层候选
 // （为空回落 session 候选）。候选包含重复键、大小写变体的全部出现。
 func FromBodyCandidates(routePath, contentType string, body []byte) []string {
+	if model := deepSeekToolModelForRoute(routePath); model != "" {
+		return []string{model}
+	}
 	var topLevel, session []string
 	if doc := TrimUTF8BOM(body); LooksLikeJSON(doc) {
 		// 按内容识别 JSON，不看 Content-Type：JSON handler 不校验请求头，且宽容
@@ -106,6 +119,9 @@ func JSONModelPath(body []byte) (string, string) {
 // JSONModelPathForRoute 按入口返回合成路由改写应写入的模型路径：Live 入口
 // session.model 优先，其余入口顶层 model 优先。
 func JSONModelPathForRoute(routePath string, body []byte) (string, string) {
+	if deepSeekToolModelForRoute(routePath) != "" {
+		return "", ""
+	}
 	if IsLiveRequestRoute(routePath) {
 		return jsonModelWithPaths(body, []string{"session.model", "model"})
 	}

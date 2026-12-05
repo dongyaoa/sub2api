@@ -367,6 +367,7 @@ const (
 	InflightEstimateAudio
 	// InflightEstimateAudioSpeech uses a validated per-request pricing snapshot.
 	InflightEstimateAudioSpeech
+	InflightEstimateDeepSeekTool
 )
 
 // InflightEstimateRequest 单请求估算输入。
@@ -387,6 +388,7 @@ type InflightEstimateRequest struct {
 	AudioMode          string
 	AudioUnits         float64
 	AudioSpeechBilling *AudioSpeechBillingSnapshot
+	DeepSeekToolUsage  *DeepSeekToolUsage
 }
 
 // inflightEstimateDeps 两种网关 service 共用的估算依赖。
@@ -657,6 +659,13 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req InflightEstimateRequest) (float64, bool) {
 	if apiKey == nil || apiKey.User == nil {
 		return 0, false
+	}
+	if req.Kind == InflightEstimateDeepSeekTool {
+		cost, err := d.billing.calculateDeepSeekToolCost(ctx, d.resolver, apiKey, req.DeepSeekToolUsage, d.baseRate(ctx, apiKey))
+		if err != nil {
+			return 0, false
+		}
+		return cost.ActualCost, true
 	}
 	if req.Kind == InflightEstimateAudioSpeech {
 		cost, err := req.AudioSpeechBilling.cost()

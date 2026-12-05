@@ -101,6 +101,7 @@ const (
 	OpenAIEndpointCapabilityChatCompletions OpenAIEndpointCapability = "chat_completions"
 	OpenAIEndpointCapabilityEmbeddings      OpenAIEndpointCapability = "embeddings"
 	OpenAIEndpointCapabilityAudioSpeech     OpenAIEndpointCapability = "audio_speech"
+	OpenAIEndpointCapabilityDeepSeekTools   OpenAIEndpointCapability = "deepseek_tools"
 	OpenAIEndpointCapabilityAlphaSearch     OpenAIEndpointCapability = "alpha_search"
 	OpenAIEndpointCapabilityLive            OpenAIEndpointCapability = "live"
 	// Muse video uses a custom OpenAI API-key upstream, never an OAuth account.
@@ -1955,6 +1956,9 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	}
 	if capability == OpenAIEndpointCapabilityAudioSpeech {
 		return SupportsAudioSpeechAccount(a)
+	}
+	if capability == OpenAIEndpointCapabilityDeepSeekTools {
+		return SupportsDeepSeekToolAccount(a)
 	}
 	if capability == OpenAIEndpointCapabilityMuseVideo {
 		return SupportsMuseVideoAccount(a)

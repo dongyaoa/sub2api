@@ -11,24 +11,30 @@ import type {
   UserSupportedModelPricing,
 } from '@/api/channels'
 
-const { get, showError, authState } = vi.hoisted(() => ({
+const { get, getDeepSeekTools, showError, authState, publicSettings } = vi.hoisted(() => ({
   get: vi.fn(),
+  getDeepSeekTools: vi.fn(),
   showError: vi.fn(),
   authState: { isAdmin: false, isSimpleMode: false },
+  publicSettings: { available_channels_enabled: false, server_utc_offset: '+08:00' },
 }))
 
 vi.mock('@/api/client', () => ({ apiClient: { get } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => authState }))
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
-    cachedPublicSettings: { available_channels_enabled: false },
+    cachedPublicSettings: publicSettings,
     showError,
   }),
 }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ meta: {} }) }))
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...await importOriginal<typeof import('vue-i18n')>(),
-  useI18n: () => ({ t: (key: string) => key, locale: ref('zh') }),
+  useI18n: () => ({
+    t: (key: string, values?: Record<string, unknown>) => values ? `${key} ${Object.values(values).join(' ')}` : key,
+    n: (value: number) => new Intl.NumberFormat('en-US').format(value),
+    locale: ref('zh'),
+  }),
 }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({
   default: { template: '<main><slot /></main>' },
@@ -38,6 +44,7 @@ vi.mock('@/composables/useClipboard', () => ({
 }))
 
 enableAutoUnmount(afterEach)
+afterEach(() => vi.useRealTimers())
 
 function group(id: number, name: string, platform: string, rate = 1): UserAvailableGroup {
   return {
@@ -118,8 +125,40 @@ function catalogFixture() {
 
 let catalog: ReturnType<typeof catalogFixture>
 
+function deepSeekToolPrices() {
+  return [
+    { tool: 'search', endpoint: '/v1/tools/search', unit: 'calls', units_per_charge: 1, price: 0.005 },
+    { tool: 'fetch', endpoint: '/v1/tools/fetch', unit: 'calls', units_per_charge: 1, price: 0.005 },
+    { tool: 'ocr', endpoint: '/v1/tools/ocr', unit: 'pages', units_per_charge: 1, price: 0.0015 },
+    { tool: 'tts', endpoint: '/v1/tools/tts', unit: 'characters', units_per_charge: 1_000_000, price: 300 },
+    { tool: 'asr', endpoint: '/v1/tools/asr', unit: 'seconds', units_per_charge: 3600, price: 0.78 },
+  ]
+}
+
+function addDeepSeekCatalog() {
+  const standard = group(5, 'DeepSeek Standard', 'deepseek', 0.6)
+  const premium = group(6, 'DeepSeek Premium', 'deepseek', 1.2)
+  catalog.groups.push(standard, premium)
+  catalog.rates[6] = 0.25
+  for (const entry of [standard, premium]) {
+    catalog.channels.push(channel(`${entry.name} channel`, [{
+      platform: 'deepseek',
+      groups: [entry],
+      supported_models: [model('deepseek-chat', 'deepseek'), model('deepseek-reasoner', 'deepseek')],
+    }]))
+  }
+  catalog.channels[3].platforms.push({
+    platform: 'deepseek',
+    groups: [catalog.groups[3]],
+    supported_models: [model('deepseek-chat', 'deepseek')],
+  })
+  return { standard, premium }
+}
+
 beforeEach(() => {
   get.mockReset()
+  getDeepSeekTools.mockReset()
+  getDeepSeekTools.mockResolvedValue(deepSeekToolPrices())
   showError.mockReset()
   authState.isAdmin = false
   authState.isSimpleMode = false
@@ -128,6 +167,8 @@ beforeEach(() => {
     switch (url) {
       case '/model-square/catalog':
         return { data: catalog.channels }
+      case '/model-square/deepseek-tools':
+        return { data: await getDeepSeekTools() }
       case '/groups/available':
         return { data: catalog.groups }
       case '/groups/rates':
@@ -541,5 +582,244 @@ describe('ModelSquareView independent catalog', () => {
     expect(wrapper.text()).toContain('modelSquare.emptyUnavailable')
     expect(wrapper.text()).toContain('modelSquare.emptyUnavailableHint')
     expect(showError).not.toHaveBeenCalled()
+  })
+})
+
+describe('ModelSquareView DeepSeek tools card', () => {
+  it('does not request or show tool prices when the catalog has no DeepSeek models', async () => {
+    const wrapper = await mountView()
+
+    expect(get.mock.calls.some(([url]) => url === '/model-square/deepseek-tools')).toBe(false)
+    expect(getDeepSeekTools).not.toHaveBeenCalled()
+    expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+    expect(cardNames(wrapper)).toEqual(['basic-only', 'shared-model'])
+  })
+
+  it.each(['empty platform', 'group platform only', 'model name only', 'inaccessible group'] as const)(
+    'requires an accessible actual DeepSeek model before loading tool prices (%s)',
+    async (scenario) => {
+      const deepSeekGroup = group(5, 'DeepSeek group', 'deepseek', 0.6)
+      const supportedModels = scenario === 'empty platform'
+        ? []
+        : [model(scenario === 'model name only' ? 'deepseek-chat' : 'model-a', scenario === 'inaccessible group' ? 'deepseek' : 'openai')]
+      if (scenario !== 'inaccessible group') catalog.groups.push(deepSeekGroup)
+      catalog.channels.push(channel('Potential DeepSeek channel', [{
+        platform: scenario === 'group platform only' || scenario === 'model name only' ? 'openai' : 'deepseek',
+        groups: [deepSeekGroup],
+        supported_models: supportedModels,
+      }]))
+      const wrapper = await mountView()
+
+      expect(getDeepSeekTools).not.toHaveBeenCalled()
+      expect(get.mock.calls.some(([url]) => url === '/model-square/deepseek-tools')).toBe(false)
+      expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+    },
+  )
+
+  it('loads the tools once and shows one collective card in the grid without inflating model counts', async () => {
+    addDeepSeekCatalog()
+    const wrapper = await mountView()
+
+    expect(getDeepSeekTools).toHaveBeenCalledTimes(1)
+    expect(get.mock.calls.map(([url]) => url).indexOf('/model-square/deepseek-tools'))
+      .toBeGreaterThan(get.mock.calls.map(([url]) => url).indexOf('/model-square/catalog'))
+    expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+    expect(wrapper.get('[data-platform=""] .platform-count').text()).toBe('8')
+    expect(wrapper.get('[data-platform="deepseek"] .platform-count').text()).toBe('2')
+
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+
+    expect(wrapper.get('[data-platform=""]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.deepseek-tools-card')).toHaveLength(1)
+    expect(wrapper.find('.model-card-grid .deepseek-tools-card').exists()).toBe(true)
+    expect(wrapper.get('.deepseek-tools-card').findAll('[data-deepseek-tool]').map((row) => row.attributes('data-deepseek-tool')))
+      .toEqual(['search', 'fetch', 'ocr', 'tts', 'asr'])
+    expect(cardNames(wrapper)).toEqual(['deepseek-chat', 'deepseek-reasoner'])
+    expect(wrapper.get('[data-group-id="5"] .group-option-details').text()).toContain('modelSquare.modelCount 2')
+    expect(wrapper.get('[data-platform=""] .platform-count').text()).toBe('8')
+    expect(wrapper.get('[data-platform="deepseek"] .platform-count').text()).toBe('2')
+  })
+
+  it('follows actual filtered models across platform and composite-group changes without refetching', async () => {
+    addDeepSeekCatalog()
+    const wrapper = await mountView()
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+    expect(wrapper.findAll('.deepseek-tools-card')).toHaveLength(1)
+
+    await wrapper.get('[data-platform="deepseek"]').trigger('click')
+    expect(wrapper.findAll('.deepseek-tools-card')).toHaveLength(1)
+    await wrapper.get('[data-platform="openai"]').trigger('click')
+    expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+
+    await wrapper.get('[data-platform=""]').trigger('click')
+    await wrapper.get('[data-group-id="4"]').trigger('click')
+    expect(cardNames(wrapper)).toContain('deepseek-chat')
+    expect(wrapper.findAll('.deepseek-tools-card')).toHaveLength(1)
+
+    await wrapper.get('[data-platform="openai"]').trigger('click')
+    expect(wrapper.get('[data-group-id="4"]').attributes('aria-pressed')).toBe('true')
+    expect(cardNames(wrapper)).toEqual(['composite-openai'])
+    expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+
+    await wrapper.get('[data-platform=""]').trigger('click')
+    await wrapper.get('[data-group-id="1"]').trigger('click')
+    expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+    expect(getDeepSeekTools).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders the configured unit prices and applies only the selected group rate when enabled', async () => {
+    addDeepSeekCatalog()
+    const wrapper = await mountView()
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+    const prices = () => wrapper.get('.deepseek-tools-card').findAll('.tool-price-value').map((price) => price.text())
+
+    expect(prices()).toEqual(['$0.005', '$0.005', '$0.0015', '$300', '$0.78'])
+    expect(wrapper.find('.deepseek-tools-card .tool-original-price').exists()).toBe(false)
+    const unitLabels = ['search', 'fetch', 'ocr', 'tts', 'asr'].map((tool) =>
+      wrapper.get(`[data-deepseek-tool="${tool}"] .tool-price-unit`).text())
+    expect(unitLabels).toEqual([
+      'modelSquare.perRequest', 'modelSquare.perRequest', 'modelSquare.deepSeekTools.perPage',
+      'modelSquare.deepSeekTools.perMillionCharacters', 'modelSquare.deepSeekTools.perHour',
+    ])
+
+    await wrapper.get('input[role="switch"]').setValue(true)
+
+    expect(prices()).toEqual(['$0.003', '$0.003', '$0.0009', '$180', '$0.468'])
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-original-price').text()).toBe('$0.005')
+    expect(wrapper.get('[data-deepseek-tool="tts"] .tool-original-price').text()).toBe('$300')
+    expect(['search', 'fetch', 'ocr', 'tts', 'asr'].map((tool) =>
+      wrapper.get(`[data-deepseek-tool="${tool}"] .tool-price-unit`).text())).toEqual(unitLabels)
+
+    await wrapper.get('input[role="switch"]').setValue(false)
+
+    expect(prices()).toEqual(['$0.005', '$0.005', '$0.0015', '$300', '$0.78'])
+    expect(wrapper.find('.deepseek-tools-card .tool-original-price').exists()).toBe(false)
+  })
+
+  it('preserves a nonstandard tariff charge quantity and its matching price instead of assuming per-call billing', async () => {
+    addDeepSeekCatalog()
+    getDeepSeekTools.mockResolvedValueOnce([{
+      tool: 'search', endpoint: '/v1/tools/search', unit: 'calls', units_per_charge: 1000, price: 5,
+    }])
+    const wrapper = await mountView()
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-value').text()).toBe('$5')
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-unit').text())
+      .toBe('modelSquare.deepSeekTools.perUnits 1,000 modelSquare.deepSeekTools.units.calls')
+    expect(wrapper.get('[data-deepseek-tool="search"]').text()).toContain('/v1/tools/search')
+
+    await wrapper.get('input[role="switch"]').setValue(true)
+
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-value').text()).toBe('$3')
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-original-price').text()).toBe('$5')
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-unit').text())
+      .toBe('modelSquare.deepSeekTools.perUnits 1,000 modelSquare.deepSeekTools.units.calls')
+  })
+
+  it.each([
+    { rate: 0.25, expected: '$0.00125' },
+    { rate: 0, expected: '$0' },
+  ])('resets to base prices on group changes and honors a personal rate of $rate', async ({ rate, expected }) => {
+    addDeepSeekCatalog()
+    catalog.rates[6] = rate
+    const wrapper = await mountView()
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+    await wrapper.get('input[role="switch"]').setValue(true)
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-value').text()).toBe('$0.003')
+
+    await wrapper.get('[data-group-id="6"]').trigger('click')
+
+    expect((wrapper.get('input[role="switch"]').element as HTMLInputElement).checked).toBe(false)
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-value').text()).toBe('$0.005')
+    expect(wrapper.find('[data-deepseek-tool="search"] .tool-original-price').exists()).toBe(false)
+    await wrapper.get('input[role="switch"]').setValue(true)
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-value').text()).toBe(expected)
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-original-price').text()).toBe('$0.005')
+  })
+
+  it('excludes token peak factors even while the selected subscription group has an active peak rate', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-02T02:00:00Z'))
+    const { standard } = addDeepSeekCatalog()
+    standard.subscription_type = 'subscription'
+    standard.peak_rate_enabled = true
+    standard.peak_start = '09:00'
+    standard.peak_end = '18:00'
+    standard.peak_rate_multiplier = 3
+    const wrapper = await mountView()
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+    await wrapper.get('input[role="switch"]').setValue(true)
+
+    expect(cardFor(wrapper, 'deepseek-chat').props('multiplier')).toMatchObject({
+      peakActive: true, peakFactor: 3, baseValue: 0.6,
+    })
+    expect(cardFor(wrapper, 'deepseek-chat').props('multiplier').value).toBeCloseTo(1.8)
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-value').text()).toBe('$0.003')
+    expect(wrapper.get('[data-deepseek-tool="tts"] .tool-price-value').text()).toBe('$180')
+  })
+
+  it('keeps the model catalog and pricing usable when the optional tools request fails', async () => {
+    addDeepSeekCatalog()
+    getDeepSeekTools.mockRejectedValueOnce(new Error('Tool pricing unavailable'))
+    const wrapper = await mountView()
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+
+    expect(getDeepSeekTools).toHaveBeenCalledTimes(1)
+    expect(cardNames(wrapper)).toEqual(['deepseek-chat', 'deepseek-reasoner'])
+    expect(cardFor(wrapper, 'deepseek-chat').props('variant').pricing).toEqual(pricing(0.000002))
+    expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+    expect(wrapper.get('[data-platform="deepseek"] .platform-count').text()).toBe('2')
+    expect(showError).not.toHaveBeenCalledWith('modelSquare.loadFailed')
+    await wrapper.get('input[role="switch"]').setValue(true)
+    expect(cardFor(wrapper, 'deepseek-chat').props('showMultiplier')).toBe(true)
+  })
+
+  it('does not render an empty tools card when the endpoint returns no prices', async () => {
+    addDeepSeekCatalog()
+    getDeepSeekTools.mockResolvedValueOnce([])
+    const wrapper = await mountView()
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+
+    expect(cardNames(wrapper)).toEqual(['deepseek-chat', 'deepseek-reasoner'])
+    expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+  })
+
+  it('shows models while tool prices load and ignores a response from before a catalog refresh', async () => {
+    addDeepSeekCatalog()
+    let resolveTariffs!: (tariffs: ReturnType<typeof deepSeekToolPrices>) => void
+    getDeepSeekTools.mockReturnValueOnce(new Promise((resolve) => { resolveTariffs = resolve }))
+    const wrapper = await mountView()
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+
+    expect(cardNames(wrapper)).toEqual(['deepseek-chat', 'deepseek-reasoner'])
+    expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+
+    getDeepSeekTools.mockResolvedValueOnce(deepSeekToolPrices().map((row) => row.tool === 'search' ? { ...row, price: 0.01 } : row))
+    await refresh(wrapper)
+    resolveTariffs(deepSeekToolPrices())
+    await flushPromises()
+
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-value').text()).toBe('$0.01')
+  })
+
+  it('refreshes the tool prices without duplicate cards and drops them when no accessible DeepSeek models remain', async () => {
+    addDeepSeekCatalog()
+    const wrapper = await mountView()
+    await wrapper.get('[data-group-id="5"]').trigger('click')
+    getDeepSeekTools.mockResolvedValueOnce(deepSeekToolPrices().map((row) => row.tool === 'search' ? { ...row, price: 0.01 } : row))
+
+    await refresh(wrapper)
+
+    expect(getDeepSeekTools).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('.deepseek-tools-card')).toHaveLength(1)
+    expect(wrapper.get('[data-deepseek-tool="search"] .tool-price-value').text()).toBe('$0.01')
+    catalog = catalogFixture()
+    await refresh(wrapper)
+
+    expect(getDeepSeekTools).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.deepseek-tools-card').exists()).toBe(false)
+    expect(cardNames(wrapper)).toEqual(['basic-only', 'shared-model'])
+    expect(wrapper.find('[data-platform="deepseek"]').exists()).toBe(false)
   })
 })

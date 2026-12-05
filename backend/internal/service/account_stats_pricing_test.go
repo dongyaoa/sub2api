@@ -1116,11 +1116,42 @@ func TestApplyAccountStatsCost_UsesUsageLogServiceTier(t *testing.T) {
 	applyAccountStatsCost(
 		context.Background(), usageLog, cs, bs,
 		1, 10, "gpt-5.6-sol", "gpt-5.6-sol",
-		UsageTokens{InputTokens: 100, OutputTokens: 50}, 999, time.Time{}, true, 1,
+		UsageTokens{InputTokens: 100, OutputTokens: 50}, 1, 999, time.Time{}, true, 1,
 	)
 
 	require.NotNil(t, usageLog.AccountStatsCost)
 	require.InDelta(t, 0.4, *usageLog.AccountStatsCost, 1e-12)
+}
+
+func TestDeepSeekToolChannelPriceAndAccountStatsUnits(t *testing.T) {
+	toolModel := "deepseek-tools-tts"
+	customerPrice, accountPrice := 12.0, 8.0 // USD per million billable characters
+	card := ChannelModelPricing{Platform: PlatformDeepseek, Models: []string{toolModel}, BillingMode: BillingModePerRequest, PerRequestPrice: &customerPrice}
+	channel := &Channel{
+		ID: 1, Status: StatusActive, ModelPricing: []ChannelModelPricing{card},
+		AccountStatsPricingRules: []AccountStatsPricingRule{{
+			AccountIDs: []int64{4},
+			Pricing:    []ChannelModelPricing{{Models: []string{toolModel}, BillingMode: BillingModePerRequest, PerRequestPrice: &accountPrice}},
+		}},
+	}
+	cs := newTestChannelServiceForStats(t, channel, 3, PlatformDeepseek)
+	expandPricingToCache(cs.cache.Load().(*channelCache), channel, 3, PlatformDeepseek)
+	logs := &openAIRecordUsageLogRepoStub{inserted: true}
+	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(logs, &openAIRecordUsageBillingRepoStub{},
+		&openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+	svc.resolver = NewModelPricingResolver(cs, svc.billingService)
+	svc.channelService = cs
+	group := &Group{ID: 3, Platform: PlatformDeepseek, RateMultiplier: 1}
+	key := &APIKey{ID: 2, Group: group, GroupID: &group.ID, User: &User{ID: 1}}
+	usage := &DeepSeekToolUsage{Tool: "tts", Units: 250}
+	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
+		Result: &OpenAIForwardResult{RequestID: "deepseek_tool:test", Model: toolModel, DeepSeekToolUsage: usage},
+		APIKey: key, User: key.User, Account: &Account{ID: 4, Platform: PlatformDeepseek},
+	})
+	require.NoError(t, err)
+	require.InDelta(t, 0.003, logs.lastLog.TotalCost, 1e-12)
+	require.NotNil(t, logs.lastLog.AccountStatsCost)
+	require.InDelta(t, 0.002, *logs.lastLog.AccountStatsCost, 1e-12)
 }
 
 func TestApplyAccountStatsCost_LongContextFollowsAccountGate(t *testing.T) {
@@ -1164,7 +1195,7 @@ func TestApplyAccountStatsCost_LongContextFollowsAccountGate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			usageLog := &UsageLog{ServiceTier: &tt.tier}
 			applyAccountStatsCost(context.Background(), usageLog, cs, bs,
-				1, 10, "gpt-5.6-sol", "gpt-5.6-sol", tokens, 999, time.Time{},
+				1, 10, "gpt-5.6-sol", "gpt-5.6-sol", tokens, 1, 999, time.Time{},
 				accountStatsLongContextPricingEnabled(tt.gate), 1)
 			require.NotNil(t, usageLog.AccountStatsCost)
 			require.InDelta(t, tt.wantCost, *usageLog.AccountStatsCost, 1e-12)

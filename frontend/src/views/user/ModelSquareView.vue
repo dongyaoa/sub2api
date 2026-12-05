@@ -153,6 +153,12 @@
           :multiplier="multiplierFor(model)"
           :price-platform="selectedGroup?.platform || model.platform"
         />
+        <DeepSeekToolsPriceCard
+          v-if="showDeepSeekTools"
+          :tariffs="deepSeekToolTariffs"
+          :show-multiplier="showMultiplier"
+          :multiplier="deepSeekToolsMultiplier"
+        />
       </section>
 
       <p v-if="filteredModels.length > 0" class="pb-2 text-center text-[11px] text-gray-400 dark:text-gray-500">
@@ -171,8 +177,9 @@ import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import modelSquareMessages from '@/i18n/modelSquare'
 import ModelPriceCard from '@/components/models/ModelPriceCard.vue'
+import DeepSeekToolsPriceCard from '@/components/models/DeepSeekToolsPriceCard.vue'
 import type { UserAvailableChannel } from '@/api/channels'
-import modelSquareAPI from '@/api/modelSquare'
+import modelSquareAPI, { type DeepSeekToolTariff } from '@/api/modelSquare'
 import userGroupsAPI from '@/api/groups'
 import type { Group, GroupPlatform } from '@/types'
 import { useAppStore } from '@/stores/app'
@@ -186,7 +193,7 @@ import {
   type ModelPricingVariant,
   type ModelSquareModel,
 } from '@/utils/modelSquare'
-import { BILLING_MODE_TOKEN } from '@/constants/channel'
+import { BILLING_MODE_PER_REQUEST, BILLING_MODE_TOKEN } from '@/constants/channel'
 import { platformIconClass, platformLabel } from '@/utils/platformColors'
 
 const route = useRoute()
@@ -205,11 +212,13 @@ const appStore = useAppStore()
 const channels = ref<UserAvailableChannel[]>([])
 const groups = ref<Group[]>([])
 const userGroupRates = ref<Record<number, number>>({})
+const deepSeekToolTariffs = ref<DeepSeekToolTariff[]>([])
 const loading = ref(false)
 const loaded = ref(false)
 const selectedPlatform = ref('')
 const selectedGroupId = ref('')
 const showMultiplier = ref(false)
+let catalogLoadId = 0
 
 const models = computed(() => buildModelSquareModels(channels.value))
 const availableGroups = computed(() => collectModelSquareGroups(channels.value, groups.value))
@@ -254,6 +263,15 @@ const filteredModels = computed(() => {
   // An unselected/removed group must never fall back to another channel's price.
   if (!group) return []
   return platformModels.value.filter((model) => model.groupIds.includes(group.id))
+})
+
+const showDeepSeekTools = computed(() =>
+  deepSeekToolTariffs.value.length > 0 && filteredModels.value.some((model) => model.platform === 'deepseek'),
+)
+const deepSeekToolsMultiplier = computed(() => {
+  const group = selectedGroup.value
+  if (!group) return 1
+  return resolveEffectiveMultiplier(group, userGroupRates.value[group.id], BILLING_MODE_PER_REQUEST).value
 })
 
 const activeMultiplier = computed<EffectiveMultiplier | null>(() => {
@@ -328,6 +346,7 @@ function multiplierFor(model: ModelSquareModel): EffectiveMultiplier | null {
 }
 
 async function loadData() {
+  const loadId = ++catalogLoadId
   loading.value = true
   try {
     const [channelList, groupList, rateMap] = await Promise.all([
@@ -338,6 +357,17 @@ async function loadData() {
     channels.value = channelList
     groups.value = groupList
     userGroupRates.value = rateMap
+    const availableGroupIds = new Set(availableGroups.value.map((group) => group.id))
+    const accessibleDeepSeek = models.value.some((model) =>
+      model.platform === 'deepseek' && model.groupIds.some((id) => availableGroupIds.has(id)),
+    )
+    if (accessibleDeepSeek) {
+      void modelSquareAPI.getDeepSeekToolTariffs().catch(() => []).then((tariffs) => {
+        if (loadId === catalogLoadId) deepSeekToolTariffs.value = tariffs
+      })
+    } else {
+      deepSeekToolTariffs.value = []
+    }
     loaded.value = true
   } catch (error: unknown) {
     loaded.value = true

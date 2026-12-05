@@ -19,6 +19,10 @@ import (
 func Recovery() gin.HandlerFunc {
 	return gin.CustomRecoveryWithWriter(gin.DefaultErrorWriter, func(c *gin.Context, recovered any) {
 		recoveredErr, _ := recovered.(error)
+		// Only net/http can terminate an already committed, incomplete stream.
+		if recoveredErr == http.ErrAbortHandler {
+			panic(http.ErrAbortHandler)
+		}
 
 		if isBrokenPipe(recoveredErr) {
 			if recoveredErr != nil {

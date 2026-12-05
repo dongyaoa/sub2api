@@ -39,6 +39,40 @@ func TestModelSquareCatalog_Unauthenticated401(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
+func TestModelSquareDeepSeekTools_Unauthenticated401(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &AvailableChannelHandler{}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/model-square/deepseek-tools", nil)
+	h.ListDeepSeekTools(c)
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestModelSquareDeepSeekTools_DefaultsWithoutServices(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	// Nil dependencies ensure this endpoint needs no database, group/channel
+	// pricing, feature setting, or admin configuration to return the defaults.
+	h := &AvailableChannelHandler{}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/model-square/deepseek-tools", nil)
+	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 42})
+	h.ListDeepSeekTools(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	var body struct {
+		Data json.RawMessage `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.JSONEq(t, `[
+		{"tool":"search","endpoint":"/v1/tools/search","unit":"calls","units_per_charge":1,"price":0.005},
+		{"tool":"fetch","endpoint":"/v1/tools/fetch","unit":"calls","units_per_charge":1,"price":0.005},
+		{"tool":"ocr","endpoint":"/v1/tools/ocr","unit":"pages","units_per_charge":1,"price":0.0015},
+		{"tool":"tts","endpoint":"/v1/tools/tts","unit":"characters","units_per_charge":1000000,"price":300},
+		{"tool":"asr","endpoint":"/v1/tools/asr","unit":"seconds","units_per_charge":3600,"price":0.78}
+	]`, string(body.Data))
+}
+
 type squareCatalogRepo struct {
 	service.ChannelRepository
 	channels []service.Channel

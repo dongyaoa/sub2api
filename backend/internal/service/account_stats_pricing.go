@@ -31,7 +31,7 @@ func resolveAccountStatsCost(
 	groupID int64,
 	upstreamModel string,
 	tokens UsageTokens,
-	requestCount int,
+	requestUnits float64,
 	totalCost float64,
 	serviceTier string,
 	pricingAt time.Time,
@@ -54,7 +54,7 @@ func resolveAccountStatsCost(
 	platform := channelService.GetGroupPlatform(ctx, groupID)
 
 	// 优先级 1：自定义规则（始终尝试）
-	if cost := tryCustomRules(channel, accountID, groupID, platform, upstreamModel, tokens, requestCount, reasoningEffort); cost != nil {
+	if cost := tryCustomRules(channel, accountID, groupID, platform, upstreamModel, tokens, requestUnits, reasoningEffort); cost != nil {
 		return cost
 	}
 
@@ -113,7 +113,7 @@ func tryModelFilePricing(billingService *BillingService, model string, tokens Us
 // tryCustomRules 遍历自定义规则，按数组顺序先命中为准。
 func tryCustomRules(
 	channel *Channel, accountID, groupID int64,
-	platform, model string, tokens UsageTokens, requestCount int,
+	platform, model string, tokens UsageTokens, requestUnits float64,
 	reasoningEfforts ...string,
 ) *float64 {
 	reasoningEffort := ""
@@ -129,7 +129,7 @@ func tryCustomRules(
 		if pricing == nil {
 			continue // 规则匹配但模型不在规则定价中，继续下一条
 		}
-		cost := calculateStatsCost(pricing, tokens, requestCount)
+		cost := calculateStatsCost(pricing, tokens, requestUnits)
 		if cost != nil {
 			*cost *= reasoningEffortBillingMultiplier(reasoningEffort, pricing.ReasoningEffortMultipliers)
 		}
@@ -202,24 +202,24 @@ func isPlatformMatch(queryPlatform, pricingPlatform string) bool {
 }
 
 // calculateStatsCost 使用给定的定价计算费用（不含任何倍率，原始费用）。
-func calculateStatsCost(pricing *ChannelModelPricing, tokens UsageTokens, requestCount int) *float64 {
+func calculateStatsCost(pricing *ChannelModelPricing, tokens UsageTokens, requestUnits float64) *float64 {
 	if pricing == nil {
 		return nil
 	}
 	switch pricing.BillingMode {
 	case BillingModePerRequest, BillingModeImage, BillingModeVideo:
-		return calculatePerRequestStatsCost(pricing, requestCount)
+		return calculatePerRequestStatsCost(pricing, requestUnits)
 	default:
 		return calculateTokenStatsCost(pricing, tokens)
 	}
 }
 
 // calculatePerRequestStatsCost 按次/图片计费。
-func calculatePerRequestStatsCost(pricing *ChannelModelPricing, requestCount int) *float64 {
+func calculatePerRequestStatsCost(pricing *ChannelModelPricing, requestUnits float64) *float64 {
 	if pricing.PerRequestPrice == nil || *pricing.PerRequestPrice <= 0 {
 		return nil
 	}
-	cost := *pricing.PerRequestPrice * float64(requestCount)
+	cost := *pricing.PerRequestPrice * requestUnits
 	return &cost
 }
 
@@ -280,6 +280,7 @@ func applyAccountStatsCost(
 	accountID int64, groupID int64,
 	upstreamModel, requestedModel string,
 	tokens UsageTokens,
+	requestUnits float64,
 	totalCost float64,
 	pricingAt time.Time,
 	longContextPricingEnabled bool,
@@ -288,10 +289,6 @@ func applyAccountStatsCost(
 	model := upstreamModel
 	if model == "" {
 		model = requestedModel
-	}
-	requestCount := 1
-	if usageLog != nil && usageLog.ImageCount > 0 {
-		requestCount = usageLog.ImageCount
 	}
 	serviceTier := ""
 	reasoningEffort := ""
@@ -302,7 +299,7 @@ func applyAccountStatsCost(
 		reasoningEffort = *usageLog.ReasoningEffort
 	}
 	usageLog.AccountStatsCost = resolveAccountStatsCost(
-		ctx, cs, bs, accountID, groupID, model, tokens, requestCount, totalCost, serviceTier, pricingAt, longContextPricingEnabled, upstreamPriceFactor, reasoningEffort,
+		ctx, cs, bs, accountID, groupID, model, tokens, requestUnits, totalCost, serviceTier, pricingAt, longContextPricingEnabled, upstreamPriceFactor, reasoningEffort,
 	)
 }
 
