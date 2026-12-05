@@ -596,15 +596,15 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it.each(['seedance', 'seedance_queue', 'yy2_official_video', 'yy2_common_video'])('persists %s in a two-capability bulk update', async (capability) => {
+  it('shows only editable text capabilities and sends a text-only patch', async () => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
     await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-embeddings"]').setValue(false)
-    await wrapper.get(`[data-testid="bulk-edit-openai-endpoint-capability-${capability}"]`).setValue(true)
+    expect(wrapper.findAll('[data-testid^="bulk-edit-openai-endpoint-capability-"]')).toHaveLength(2)
     await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
     await flushPromises()
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
-      credentials: { openai_capabilities: ['chat_completions', capability] }
+      credentials: { openai_capabilities: ['chat_completions'] }
     })
   })
 

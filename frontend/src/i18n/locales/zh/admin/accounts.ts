@@ -846,7 +846,7 @@ export default {
         imageSizeTiersAtLeastOne: '至少保留一个档位',
         endpointCapabilities: '端点能力',
         endpointCapabilitiesDesc:
-          '文本端点随 Responses API 设置，Embeddings 控制 /v1/embeddings。Seedance 2.5 视频需要支持 Seedance 队列的自定义上游地址。',
+          '文本端点随 Responses API 设置，Embeddings 控制 /v1/embeddings。',
         capabilityResponses: 'Responses',
         capabilityTextAuto: 'Responses / Chat Completions（自动）',
         capabilityResponsesAuto: 'Responses（自动探测）',

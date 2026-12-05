@@ -39,6 +39,19 @@ export interface UserPricingInterval {
   per_request_price: number | null
 }
 
+export interface ChannelTimePricingPeriod {
+  start_time: string
+  end_time: string
+  multiplier: number
+}
+
+/** Channel token-price adjustments in the configured IANA timezone, on [start, end). */
+export interface ChannelTimePricing {
+  timezone: string
+  weekdays_only?: boolean
+  periods: ChannelTimePricingPeriod[]
+}
+
 export interface UserSupportedModelPricing {
   billing_mode: BillingMode
   input_price: number | null
@@ -52,6 +65,7 @@ export interface UserSupportedModelPricing {
   image_output_price: number | null
   per_request_price: number | null
   intervals: UserPricingInterval[]
+  time_pricing?: ChannelTimePricing | null
 }
 
 export interface UserSupportedModel {

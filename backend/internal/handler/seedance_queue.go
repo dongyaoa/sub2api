@@ -11,6 +11,7 @@ import (
 )
 
 type seedanceQueueTaskService interface {
+	ReplayEndpoint(context.Context, *service.APIKey, string) (service.OpenAIEndpointCapability, error)
 	Replay(context.Context, *service.APIKey, string, []byte, string) (*service.SeedanceQueueTask, error)
 	Submit(context.Context, *service.APIKey, *service.Account, *service.UserSubscription, string, string, string, []byte, string) (*service.SeedanceQueueTask, error)
 	ReplayYY(context.Context, *service.APIKey, string, []byte, string) (*service.SeedanceQueueTask, error)
@@ -41,11 +42,8 @@ func writeSeedanceQueueVideo(c *gin.Context, task *service.SeedanceQueueTask) {
 		video["progress"] = 100
 	}
 	if task.State == "failed" {
-		code := task.ErrorCode
-		if code == "" {
-			code = "video_generation_failed"
-		}
-		video["error"] = gin.H{"code": code, "message": task.Error}
+		safe := service.PublicVideoError(0, task.ErrorCode, task.Error)
+		video["error"] = gin.H{"code": safe.Code, "message": safe.Message}
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, video)
@@ -61,12 +59,13 @@ func (h *OpenAIGatewayHandler) seedanceQueueError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrSeedanceQueueContentPending):
 		h.errorResponse(c, http.StatusConflict, "video_not_ready", "Video content is unavailable for this task state")
 	case errors.Is(err, service.ErrVideoPricingNotConfigured):
-		h.errorResponse(c, http.StatusServiceUnavailable, "video_pricing_unavailable", "Configure the model price for this video provider")
+		h.errorResponse(c, http.StatusServiceUnavailable, "video_pricing_unavailable", "Pricing is unavailable for this video model.")
 	case errors.Is(err, service.ErrInsufficientBalance):
 		status, code, message, _ := billingErrorDetails(err)
 		h.errorResponse(c, status, code, message)
 	case errors.As(err, &upstream):
-		h.errorResponse(c, upstream.StatusCode, "upstream_error", upstream.Message)
+		service.SetOpsUpstreamError(c, upstream.StatusCode, upstream.Message, "")
+		c.JSON(upstream.StatusCode, gin.H{"error": service.PublicVideoError(upstream.StatusCode, "", upstream.Message)})
 	default:
 		h.errorResponse(c, http.StatusServiceUnavailable, "video_task_unavailable", "Video task service is temporarily unavailable")
 	}
@@ -106,7 +105,7 @@ func (h *OpenAIGatewayHandler) replayQueueVideoTask(c *gin.Context, key *service
 func (h *OpenAIGatewayHandler) submitQueueVideoTask(c *gin.Context, key *service.APIKey, account *service.Account, subscription *service.UserSubscription, model, billingModel string, payload []byte, yyProvider bool) {
 	upstreamModel := account.GetMappedModel(model)
 	if upstreamModel != model {
-		h.errorResponse(c, http.StatusServiceUnavailable, "video_model_mapping_invalid", "The selected account must map this video model to the same upstream model")
+		h.errorResponse(c, http.StatusServiceUnavailable, "video_model_unavailable", "This video model is temporarily unavailable.")
 		return
 	}
 	submit := h.seedanceQueue.Submit

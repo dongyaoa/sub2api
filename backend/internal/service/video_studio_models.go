@@ -32,7 +32,7 @@ func (s *GatewayService) VideoStudioModels(ctx context.Context, group *Group) ([
 			if !allowed || !account.IsModelSupported(target) {
 				return
 			}
-			if IsMuseVideoModel(model) && SupportsMuseVideoAccount(account) {
+			if isManagedVideoModel(model) && videoAccountEndpoint(account, model) != "" {
 				candidates[model] = struct{}{}
 			}
 			if IsGeminiOmniVideoModel(model) && SupportsGeminiOmniVideoAccount(account) {
@@ -63,6 +63,23 @@ func (s *GatewayService) VideoStudioModels(ctx context.Context, group *Group) ([
 		if snapshot != nil {
 			for model := range snapshot.Models {
 				add(model)
+			}
+		}
+		// Known provider hosts supply a catalog even before the first /models
+		// synchronization. Apply normal model mappings and group restrictions
+		// to each model; native Muse still needs catalog/allowlist evidence.
+		if snapshot == nil {
+			switch videoUpstreamHost(account) {
+			case "api.yy2img.ai":
+				for model := range yyVideoSpecs {
+					add(model)
+				}
+				for model := range yyCommonVideoSpecs {
+					add(model)
+				}
+			case "ai-proxy.niaotv.art":
+				add("seedance-2.5")
+				add("seedance-2.5-pro")
 			}
 		}
 		if group.ModelAllowlistEnabled() {

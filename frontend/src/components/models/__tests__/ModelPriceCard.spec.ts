@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount, type DOMWrapper } from '@vue/test-utils'
 import ModelPriceCard from '../ModelPriceCard.vue'
-import type { UserPricingInterval } from '@/api/channels'
+import type { ChannelTimePricing, UserPricingInterval } from '@/api/channels'
 import type { ModelPricingVariant, ModelSquareModel } from '@/utils/modelSquare'
 
 vi.mock('vue-i18n', async () => {
@@ -9,7 +9,8 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => key,
+      t: (key: string, values?: Record<string, unknown>) =>
+        values ? `${key} ${Object.values(values).join(' ')}` : key,
     }),
   }
 })
@@ -17,6 +18,9 @@ vi.mock('vue-i18n', async () => {
 vi.mock('@/composables/useClipboard', () => ({
   useClipboard: () => ({ copyToClipboard: vi.fn() }),
 }))
+
+enableAutoUnmount(afterEach)
+afterEach(() => vi.useRealTimers())
 
 const model: ModelSquareModel = {
   key: 'gemini::gemini-3.1-flash-image',
@@ -274,12 +278,12 @@ function tokenVariant(inputPrice: number | null = 0.00000075): ModelPricingVaria
   }
 }
 
-function mountAdjustedCard(variant: ModelPricingVariant, rate = 0.15) {
+function mountAdjustedCard(variant: ModelPricingVariant, rate = 0.15, showMultiplier = true) {
   return mount(ModelPriceCard, {
     props: {
       model: { ...model, name: 'gpt-5.4-mini', platform: 'openai' },
       variant,
-      showMultiplier: true,
+      showMultiplier,
       multiplier: {
         value: rate,
         baseValue: rate,
@@ -381,5 +385,449 @@ describe('ModelPriceCard group multiplier prices', () => {
       '$0.15 modelSquare.perSecond',
       '$0.2 modelSquare.perSecond',
     ])
+  })
+})
+
+function timePricing(overrides: Partial<ChannelTimePricing> = {}): ChannelTimePricing {
+  return {
+    timezone: 'Asia/Shanghai',
+    weekdays_only: true,
+    periods: [
+      { start_time: '22:00', end_time: '00:00', multiplier: 0.5 },
+      { start_time: '09:00', end_time: '18:00', multiplier: 1.5 },
+    ],
+    ...overrides,
+  }
+}
+
+function repeatedRateTimePricing(): ChannelTimePricing {
+  return timePricing({
+    periods: [
+      { start_time: '09:00:00', end_time: '12:00:00', multiplier: 1.5 },
+      { start_time: '18:15:30', end_time: '19:45:15', multiplier: 0.5 },
+      { start_time: '14:00:00', end_time: '18:00:00', multiplier: 1.5 },
+      { start_time: '22:00:00', end_time: '00:00:00', multiplier: 1.5 },
+    ],
+  })
+}
+
+function withTimePricing(
+  variant: ModelPricingVariant,
+  schedule: ChannelTimePricing | null,
+): ModelPricingVariant {
+  return { ...variant, pricing: { ...variant.pricing!, time_pricing: schedule } }
+}
+
+function timePricedTokenVariant(schedule = timePricing()): ModelPricingVariant {
+  const variant = tokenVariant(0.000002)
+  return withTimePricing({
+    ...variant,
+    pricing: {
+      ...variant.pricing!,
+      output_price: 0.000008,
+      cache_write_price: 0.000001,
+      cache_read_price: 0.0000002,
+    },
+  }, schedule)
+}
+
+function timePrices(row: DOMWrapper<Element>): string[] {
+  return row.findAll('.time-price-value').map((value) => value.text())
+}
+
+function timePricedTierVariant(): ModelPricingVariant {
+  const variant = timePricedTokenVariant()
+  return {
+    ...variant,
+    pricing: {
+      ...variant.pricing!,
+      cache_write_1h_price: 0.000002,
+      cache_write_12h_price: 0.000004,
+      intervals: [
+        {
+          min_tokens: 0,
+          max_tokens: 128_000,
+          tier_label: 'Up to 128K',
+          input_price: null,
+          output_price: null,
+          cache_write_price: null,
+          cache_read_price: null,
+          per_request_price: null,
+          input_multiplier: 2,
+          output_multiplier: 0.5,
+          cache_write_multiplier: 3,
+          cache_read_multiplier: 2,
+        },
+        {
+          min_tokens: 128_000,
+          max_tokens: null,
+          tier_label: 'Above 128K',
+          input_price: 0.000005,
+          output_price: 0,
+          cache_write_price: 0.0000025,
+          cache_write_1h_price: 0.000003,
+          cache_write_12h_price: 0.000004,
+          cache_read_price: 0.0000003,
+          per_request_price: null,
+          input_multiplier: 9,
+          output_multiplier: 9,
+          cache_write_multiplier: 9,
+          cache_read_multiplier: 9,
+        },
+      ],
+    },
+  }
+}
+
+function tierPrices(dialog: DOMWrapper<Element>): string[][] {
+  return dialog.findAll('tbody tr').map((row) => row.findAll('td').slice(1).map((cell) => cell.text()))
+}
+
+describe('ModelPriceCard channel time pricing', () => {
+  it.each(['omitted', 'null', 'empty'] as const)('does not add a time-pricing panel when the schedule is %s', (state) => {
+    const variant = state === 'omitted'
+      ? tokenVariant()
+      : withTimePricing(tokenVariant(), state === 'null' ? null : timePricing({ periods: [] }))
+    const wrapper = mountAdjustedCard(variant, 0.25, false)
+
+    expect(wrapper.find('.time-pricing-panel').exists()).toBe(false)
+    expect(wrapper.find('[data-time-price-period]').exists()).toBe(false)
+    expect(wrapper.findAll('.metrics-grid .price').map((price) => price.text())).toEqual(['$0.75', '$4.5', '$0', '—'])
+  })
+
+  it('keeps standard prices only in the main metrics and always displays the configured time-pricing section', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // Wednesday 10:00 in the channel timezone, inside the configured surcharge window.
+    vi.setSystemTime(new Date('2026-12-02T02:00:00Z'))
+    const wrapper = mountAdjustedCard(timePricedTokenVariant(), 0.25, false)
+    const panel = wrapper.get('.time-pricing-panel')
+
+    expect(panel.element.tagName).toBe('SECTION')
+    expect(panel.isVisible()).toBe(true)
+    expect(wrapper.find('details, summary').exists()).toBe(false)
+    expect(panel.text().match(/modelSquare\.peakTimePricing/g)).toHaveLength(1)
+    expect(wrapper.findAll('.metrics-grid .price').map((price) => price.text())).toEqual(['$2', '$8', '$1', '$0.2'])
+    expect(wrapper.findAll('.metrics-grid .price').map((price) => price.attributes('title')))
+      .toEqual(['$2', '$8', '$1', '$0.2'])
+    expect(wrapper.find('.metrics-grid .base-price, .metrics-grid .multiplier-pill').exists()).toBe(false)
+    expect(panel.findAll('[data-time-price-period]')).toHaveLength(2)
+    expect(panel.findAll('.time-price-value')).toHaveLength(8)
+    expect(panel.find('[data-time-price-period="standard"]').exists()).toBe(false)
+    expect(panel.text()).not.toContain('modelSquare.timeStandard')
+    expect(timePrices(panel.get('[data-time-price-period="0"]'))).toEqual(['$1', '$4', '$0.5', '$0.1'])
+    expect(timePrices(panel.get('[data-time-price-period="1"]'))).toEqual(['$3', '$12', '$1.5', '$0.3'])
+  })
+
+  it('shows configured windows, timezone and channel factors under one shared heading without rate classifications', () => {
+    const wrapper = mountAdjustedCard(timePricedTokenVariant(), 0.25, false)
+    const panel = wrapper.get('.time-pricing-panel')
+    const discount = panel.get('[data-time-price-period="0"]')
+    const surcharge = panel.get('[data-time-price-period="1"]')
+
+    expect(panel.text()).toContain('Asia/Shanghai')
+    expect(panel.text().match(/modelSquare\.peakTimePricing/g)).toHaveLength(1)
+    expect(panel.text()).not.toContain('modelSquare.timeDiscount')
+    expect(panel.text()).not.toContain('modelSquare.timeSurcharge')
+    expect(panel.text()).not.toContain('modelSquare.timeBasePrice')
+    expect(discount.text()).toContain('22:00')
+    expect(discount.text()).toContain('24:00')
+    expect(discount.text()).toContain('×0.5')
+    expect(surcharge.text()).toContain('09:00')
+    expect(surcharge.text()).toContain('18:00')
+    expect(surcharge.text()).toContain('×1.5')
+    expect(panel.text()).toContain('modelSquare.input')
+    expect(panel.text()).toContain('modelSquare.output')
+    expect(panel.text()).toContain('modelSquare.cacheWrite')
+    expect(panel.text()).toContain('modelSquare.cacheRead')
+    expect(panel.get('.time-price-unit').text()).toBe('/ 1M')
+    expect(panel.get('.time-price-list').attributes('aria-label')).toBe('modelSquare.timePriceUnit')
+    expect(panel.findAll('.time-price-value').every((value) => /^\$[\d.]+$/.test(value.text()))).toBe(true)
+  })
+
+  it('groups nonadjacent windows with the same rate into one price line and simplifies only zero seconds', async () => {
+    const schedule = repeatedRateTimePricing()
+    const originalSchedule = JSON.stringify(schedule)
+    const wrapper = mountAdjustedCard(timePricedTokenVariant(schedule), 0.25, false)
+    const panel = wrapper.get('.time-pricing-panel')
+    const grouped = panel.get('[data-time-price-period="0"]')
+    const distinct = panel.get('[data-time-price-period="1"]')
+
+    expect(panel.findAll('[data-time-price-period]').map((row) => row.attributes('data-time-price-period')))
+      .toEqual(['0', '1'])
+    expect(panel.findAll('.time-price-value')).toHaveLength(8)
+    expect(panel.find('[data-time-price-period="standard"]').exists()).toBe(false)
+    expect(grouped.text()).toContain('09:00–12:00')
+    expect(grouped.text()).toContain('14:00–18:00')
+    expect(grouped.text()).toContain('22:00–24:00')
+    expect(grouped.text()).not.toMatch(/\d{2}:\d{2}:00/)
+    expect(grouped.text().match(/×1\.5/g)).toHaveLength(1)
+    expect(timePrices(grouped)).toEqual(['$3', '$12', '$1.5', '$0.3'])
+    expect(distinct.text()).toContain('18:15:30–19:45:15')
+    expect(distinct.text()).toContain('×0.5')
+    expect(timePrices(distinct)).toEqual(['$1', '$4', '$0.5', '$0.1'])
+
+    await wrapper.setProps({ showMultiplier: true })
+
+    expect(wrapper.findAll('[data-time-price-period]')).toHaveLength(2)
+    expect(timePrices(wrapper.get('[data-time-price-period="0"]'))).toEqual(['$0.75', '$3', '$0.375', '$0.075'])
+    expect(timePrices(wrapper.get('[data-time-price-period="1"]'))).toEqual(['$0.25', '$1', '$0.125', '$0.025'])
+    expect(JSON.stringify(schedule)).toBe(originalSchedule)
+  })
+
+  it.each([
+    { weekdaysOnly: true, label: 'modelSquare.timeWeekdays', absent: 'modelSquare.timeDaily' },
+    { weekdaysOnly: false, label: 'modelSquare.timeDaily', absent: 'modelSquare.timeWeekdays' },
+    { weekdaysOnly: undefined, label: 'modelSquare.timeDaily', absent: 'modelSquare.timeWeekdays' },
+  ])('shows the schedule day restriction when weekdays_only is $weekdaysOnly', ({ weekdaysOnly, label, absent }) => {
+    const wrapper = mountAdjustedCard(timePricedTokenVariant(timePricing({ weekdays_only: weekdaysOnly })), 0.25, false)
+    const panel = wrapper.get('.time-pricing-panel')
+
+    expect(panel.text()).toContain(label)
+    expect(panel.text()).not.toContain(absent)
+    expect(panel.text()).toContain('Asia/Shanghai')
+    expect(timePrices(panel.get('[data-time-price-period="0"]'))).toEqual(['$1', '$4', '$0.5', '$0.1'])
+  })
+
+  it('combines channel time factors with group rates only when group-price display is enabled', async () => {
+    const variant = timePricedTokenVariant()
+    const originalPricing = JSON.stringify(variant.pricing)
+    const wrapper = mountAdjustedCard(variant, 0.25, false)
+
+    await wrapper.setProps({ showMultiplier: true })
+
+    expect(wrapper.findAll('.metrics-grid .price').map((price) => price.text())).toEqual(['$0.5', '$2', '$0.25', '$0.05'])
+    expect(wrapper.find('[data-time-price-period="standard"]').exists()).toBe(false)
+    expect(timePrices(wrapper.get('[data-time-price-period="0"]'))).toEqual(['$0.25', '$1', '$0.125', '$0.025'])
+    expect(timePrices(wrapper.get('[data-time-price-period="1"]'))).toEqual(['$0.75', '$3', '$0.375', '$0.075'])
+    expect(wrapper.get('[data-time-price-period="0"]').text()).toContain('×0.5')
+    expect(wrapper.get('[data-time-price-period="1"]').text()).toContain('×1.5')
+
+    await wrapper.setProps({ showMultiplier: false })
+
+    expect(wrapper.findAll('.metrics-grid .price').map((price) => price.text())).toEqual(['$2', '$8', '$1', '$0.2'])
+    expect(timePrices(wrapper.get('[data-time-price-period="0"]'))).toEqual(['$1', '$4', '$0.5', '$0.1'])
+    expect(timePrices(wrapper.get('[data-time-price-period="1"]'))).toEqual(['$3', '$12', '$1.5', '$0.3'])
+    expect(JSON.stringify(variant.pricing)).toBe(originalPricing)
+  })
+
+  it('updates standard and time prices when switching the effective group rate', async () => {
+    const wrapper = mountAdjustedCard(timePricedTokenVariant(), 0.25)
+
+    await wrapper.setProps({
+      multiplier: { ...wrapper.props('multiplier')!, value: 2, baseValue: 2, source: 'user' },
+    })
+
+    expect(wrapper.findAll('.metrics-grid .price').map((price) => price.text())).toEqual(['$4', '$16', '$2', '$0.4'])
+    expect(wrapper.find('[data-time-price-period="standard"]').exists()).toBe(false)
+    expect(timePrices(wrapper.get('[data-time-price-period="0"]'))).toEqual(['$2', '$8', '$1', '$0.2'])
+    expect(timePrices(wrapper.get('[data-time-price-period="1"]'))).toEqual(['$6', '$24', '$3', '$0.6'])
+  })
+
+  it('updates the schedule and its prices when changing the selected channel variant', async () => {
+    const wrapper = mountAdjustedCard(timePricedTokenVariant(), 0.25, false)
+    const variant = timePricedTokenVariant(timePricing({
+      timezone: 'America/New_York',
+      weekdays_only: false,
+      periods: [{ start_time: '12:00', end_time: '15:00', multiplier: 2 }],
+    }))
+    variant.pricing!.input_price = 0.000004
+    variant.channelName = 'Another group channel'
+    variant.groupIds = [2]
+
+    await wrapper.setProps({ variant })
+
+    const panel = wrapper.get('.time-pricing-panel')
+    expect(panel.findAll('[data-time-price-period]')).toHaveLength(1)
+    expect(panel.text()).toContain('America/New_York')
+    expect(panel.text()).not.toContain('Asia/Shanghai')
+    expect(panel.text()).not.toContain('22:00')
+    expect(wrapper.findAll('.metrics-grid .price').map((price) => price.text())).toEqual(['$4', '$8', '$1', '$0.2'])
+    expect(timePrices(panel.get('[data-time-price-period="0"]'))).toEqual(['$8', '$16', '$2', '$0.4'])
+  })
+
+  it('omits unconfigured cache prices from the time panel while retaining configured zero prices', async () => {
+    const variant = timePricedTokenVariant()
+    variant.pricing!.cache_write_price = null
+    variant.pricing!.cache_read_price = null
+    const wrapper = mountAdjustedCard(variant, 0.25, false)
+
+    expect(timePrices(wrapper.get('[data-time-price-period="0"]'))).toEqual(['$1', '$4'])
+    expect(timePrices(wrapper.get('[data-time-price-period="1"]'))).toEqual(['$3', '$12'])
+    expect(wrapper.get('.time-pricing-panel').text()).not.toContain('modelSquare.cacheWrite')
+    expect(wrapper.get('.time-pricing-panel').text()).not.toContain('modelSquare.cacheRead')
+
+    await wrapper.setProps({
+      variant: { ...variant, pricing: { ...variant.pricing!, cache_write_price: 0, cache_read_price: 0 } },
+    })
+
+    expect(timePrices(wrapper.get('[data-time-price-period="0"]'))).toEqual(['$1', '$4', '$0', '$0'])
+    expect(timePrices(wrapper.get('[data-time-price-period="1"]'))).toEqual(['$3', '$12', '$0', '$0'])
+    expect(wrapper.get('.time-pricing-panel').text()).toContain('modelSquare.cacheWrite')
+    expect(wrapper.get('.time-pricing-panel').text()).toContain('modelSquare.cacheRead')
+  })
+
+  it('preserves second-precision windows and displays midnight as the end of the day', () => {
+    const wrapper = mountAdjustedCard(timePricedTokenVariant(timePricing({
+      periods: [{ start_time: '22:15:30', end_time: '00:00:00', multiplier: 0.5 }],
+    })), 0.25, false)
+    const period = wrapper.get('[data-time-price-period="0"]')
+
+    expect(period.text()).toContain('22:15:30')
+    expect(period.text()).toContain('24:00')
+    expect(period.text()).not.toContain('24:00:00')
+    expect(timePrices(period)).toEqual(['$1', '$4', '$0.5', '$0.1'])
+  })
+
+  it('keeps explicitly configured ×1 windows visible under the same heading without adding a standard row', () => {
+    const wrapper = mountAdjustedCard(timePricedTokenVariant(timePricing({
+      periods: [{ start_time: '08:00', end_time: '09:00', multiplier: 1 }],
+    })), 0.25, false)
+    const period = wrapper.get('[data-time-price-period="0"]')
+
+    expect(period.text()).toContain('08:00–09:00')
+    expect(wrapper.get('.time-pricing-panel').text()).toContain('modelSquare.peakTimePricing')
+    expect(period.text()).toContain('×1')
+    expect(period.text()).not.toContain('modelSquare.timeBasePrice')
+    expect(period.text()).not.toContain('modelSquare.timeDiscount')
+    expect(period.text()).not.toContain('modelSquare.timeSurcharge')
+    expect(wrapper.find('[data-time-price-period="standard"]').exists()).toBe(false)
+    expect(timePrices(period)).toEqual(['$2', '$8', '$1', '$0.2'])
+  })
+
+  it('resolves interval fallback prices and combines tier, time and group factors without multiplying explicit overrides twice', async () => {
+    const variant = timePricedTierVariant()
+    const originalPricing = JSON.stringify(variant.pricing)
+    const wrapper = mountAdjustedCard(variant, 0.25)
+
+    await wrapper.get('.tier-btn').trigger('click')
+
+    const dialog = wrapper.get('[role="dialog"]')
+    expect((dialog.get('select').element as HTMLSelectElement).value).toBe('standard')
+    expect(dialog.findAll('option').map((option) => option.attributes('value'))).toEqual(['standard', '0', '1'])
+    expect(dialog.get('option[value="standard"]').text()).toBe('modelSquare.timeBasePrice')
+    expect(dialog.get('option[value="0"]').text()).toContain('22:00–24:00')
+    expect(dialog.get('option[value="1"]').text()).toContain('09:00–18:00')
+    expect(dialog.findAll('option').filter((option) => option.attributes('value') !== 'standard')
+      .map((option) => option.text()).join(' ')).not.toMatch(/timeDiscount|timeSurcharge|timeBasePrice/)
+    expect(dialog.text()).toContain('Asia/Shanghai')
+    expect(dialog.text()).toContain('modelSquare.timeWeekdays')
+    expect(dialog.findAll('th').map((heading) => heading.text())).toEqual([
+      'modelSquare.interval', 'modelSquare.input', 'modelSquare.output', 'modelSquare.cacheWrite',
+      'modelSquare.timeCacheWrite1h', 'modelSquare.timeCacheWrite12h', 'modelSquare.cacheRead',
+    ])
+    expect(tierPrices(dialog)).toEqual([
+      ['$1', '$1', '$0.75', '$1.5', '$3', '$0.1'],
+      ['$1.25', '$0', '$0.625', '$0.75', '$1', '$0.075'],
+    ])
+
+    await wrapper.get('[role="dialog"] select').setValue('0')
+
+    expect((wrapper.get('[role="dialog"] select').element as HTMLSelectElement).value).toBe('0')
+    expect(tierPrices(wrapper.get('[role="dialog"]'))).toEqual([
+      ['$0.5', '$0.5', '$0.375', '$0.75', '$1.5', '$0.05'],
+      ['$0.625', '$0', '$0.3125', '$0.375', '$0.5', '$0.0375'],
+    ])
+
+    await wrapper.get('[role="dialog"] select').setValue('1')
+
+    expect(tierPrices(wrapper.get('[role="dialog"]'))).toEqual([
+      ['$1.5', '$1.5', '$1.125', '$2.25', '$4.5', '$0.15'],
+      ['$1.875', '$0', '$0.9375', '$1.125', '$1.5', '$0.1125'],
+    ])
+    expect(wrapper.findAll('.metrics-grid .price').map((price) => price.text())).toEqual(['$0.5', '$2', '$0.25', '$0.05'])
+
+    await wrapper.setProps({ showMultiplier: false })
+
+    expect(tierPrices(wrapper.get('[role="dialog"]'))).toEqual([
+      ['$6', '$6', '$4.5', '$9', '$18', '$0.6'],
+      ['$7.5', '$0', '$3.75', '$4.5', '$6', '$0.45'],
+    ])
+    expect(JSON.stringify(variant.pricing)).toBe(originalPricing)
+  })
+
+  it('retains each configured window as an individual tier option even when the card groups their prices', async () => {
+    const variant = timePricedTierVariant()
+    variant.pricing!.time_pricing = repeatedRateTimePricing()
+    const wrapper = mountAdjustedCard(variant, 0.25)
+
+    expect(wrapper.get('.time-pricing-panel').findAll('[data-time-price-period]')).toHaveLength(2)
+    await wrapper.get('.tier-btn').trigger('click')
+
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.findAll('option').map((option) => option.attributes('value')))
+      .toEqual(['standard', '0', '1', '2', '3'])
+    expect(dialog.get('option[value="0"]').text()).toContain('09:00–12:00')
+    expect(dialog.get('option[value="1"]').text()).toContain('18:15:30–19:45:15')
+    expect(dialog.get('option[value="2"]').text()).toContain('14:00–18:00')
+    expect(dialog.get('option[value="3"]').text()).toContain('22:00–24:00')
+    for (const period of ['0', '2', '3']) {
+      await wrapper.get('[role="dialog"] select').setValue(period)
+      expect(tierPrices(wrapper.get('[role="dialog"]'))).toEqual([
+        ['$1.5', '$1.5', '$1.125', '$2.25', '$4.5', '$0.15'],
+        ['$1.875', '$0', '$0.9375', '$1.125', '$1.5', '$0.1125'],
+      ])
+    }
+    await wrapper.get('[role="dialog"] select').setValue('1')
+    expect(tierPrices(wrapper.get('[role="dialog"]'))).toEqual([
+      ['$0.5', '$0.5', '$0.375', '$0.75', '$1.5', '$0.05'],
+      ['$0.625', '$0', '$0.3125', '$0.375', '$0.5', '$0.0375'],
+    ])
+  })
+
+  it('resets the tier time selector when reopened and closes stale tier prices when the variant changes', async () => {
+    const wrapper = mountAdjustedCard(timePricedTierVariant(), 0.25)
+
+    await wrapper.get('.tier-btn').trigger('click')
+    await wrapper.get('[role="dialog"] select').setValue('0')
+    await wrapper.get('[role="dialog"] button[title="common.close"]').trigger('click')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+
+    await wrapper.get('.tier-btn').trigger('click')
+
+    expect((wrapper.get('[role="dialog"] select').element as HTMLSelectElement).value).toBe('standard')
+    expect(tierPrices(wrapper.get('[role="dialog"]'))[0]).toEqual(['$1', '$1', '$0.75', '$1.5', '$3', '$0.1'])
+    await wrapper.get('[role="dialog"] select').setValue('1')
+    const nextVariant = timePricedTierVariant()
+    nextVariant.pricing!.input_price = 0.000004
+    nextVariant.channelName = 'New pricing channel'
+    nextVariant.groupIds = [2]
+
+    await wrapper.setProps({ variant: nextVariant })
+
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    await wrapper.get('.tier-btn').trigger('click')
+    expect((wrapper.get('[role="dialog"] select').element as HTMLSelectElement).value).toBe('standard')
+    expect(tierPrices(wrapper.get('[role="dialog"]'))[0]).toEqual(['$2', '$1', '$0.75', '$1.5', '$3', '$0.1'])
+  })
+
+  it.each(['image', 'video'] as const)('ignores time pricing for %s unit prices even with group multipliers enabled', async (mode) => {
+    const intervals: UserPricingInterval[] = [{
+      min_tokens: 0,
+      max_tokens: null,
+      tier_label: 'Configured media tier',
+      input_price: null,
+      output_price: null,
+      cache_write_price: null,
+      cache_read_price: null,
+      per_request_price: 0.3,
+    }]
+    const variant = withTimePricing(mode === 'image' ? imageVariant(0.3, intervals) : videoVariant(0.3, intervals), timePricing())
+    const wrapper = mountAdjustedCard(variant, 0.25)
+
+    for (const showMultiplier of [true, false, true]) {
+      await wrapper.setProps({ showMultiplier })
+
+      expect(wrapper.get('.price').text()).toBe('$0.3')
+      expect(wrapper.find('.time-pricing-panel').exists()).toBe(false)
+      expect(wrapper.find('.base-price, .multiplier-pill, .price--adjusted').exists()).toBe(false)
+      expect(wrapper.get('.unit').text()).toBe(mode === 'image' ? 'modelSquare.perRequest' : 'modelSquare.perSecond')
+    }
+
+    await wrapper.get('.tier-btn').trigger('click')
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.find('select').exists()).toBe(false)
+    expect(tierPrices(dialog)).toEqual([[
+      mode === 'image' ? '$0.3 modelSquare.perRequest' : '$0.3 modelSquare.perSecond',
+    ]])
   })
 })

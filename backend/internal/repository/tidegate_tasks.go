@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 type seedanceQueueTaskStore struct {
@@ -22,9 +23,10 @@ const seedanceQueueColumns = `
 	model, billing_model, upstream_model, upstream_id, COALESCE(idempotency_hash, ''),
 	payload_hash, payload, reserved_cost, base_price, unit_price, rate_multiplier, seconds, size, state, billing_state, error_message,
 	created_at, completed_at, COALESCE(lease_token, ''), retry_count, submission_started,
-	provider, billing_mode, resolution, output_seconds, duration_source, upstream_progress, upstream_created_at, error_code, pricing_tier`
+	provider, billing_mode, resolution, output_seconds, duration_source, upstream_progress, upstream_created_at, error_code, pricing_tier,
+	submission_started_at, submission_diagnostic, COALESCE(submission_http_status,0), lease_until`
 
-func scanSeedanceQueueTask(row *sql.Row) (*service.SeedanceQueueTask, error) {
+func scanSeedanceQueueTask(row interface{ Scan(...any) error }) (*service.SeedanceQueueTask, error) {
 	var task service.SeedanceQueueTask
 	if err := row.Scan(&task.ID, &task.UserID, &task.APIKeyID, &task.GroupID, &task.AccountID, &task.SubscriptionID,
 		&task.Model, &task.BillingModel, &task.UpstreamModel, &task.UpstreamID, &task.IdempotencyHash,
@@ -32,7 +34,8 @@ func scanSeedanceQueueTask(row *sql.Row) (*service.SeedanceQueueTask, error) {
 		&task.Seconds, &task.Size, &task.State, &task.BillingState, &task.Error,
 		&task.CreatedAt, &task.CompletedAt, &task.LeaseToken, &task.RetryCount, &task.SubmissionStarted,
 		&task.Provider, &task.BillingMode, &task.Resolution, &task.OutputSeconds, &task.DurationSource,
-		&task.Progress, &task.UpstreamCreatedAt, &task.ErrorCode, &task.PricingTier); err != nil {
+		&task.Progress, &task.UpstreamCreatedAt, &task.ErrorCode, &task.PricingTier,
+		&task.SubmissionStartedAt, &task.SubmissionDiagnostic, &task.SubmissionHTTPStatus, &task.LeaseUntil); err != nil {
 		return nil, err
 	}
 	return &task, nil
@@ -85,14 +88,27 @@ func (r *seedanceQueueTaskStore) Create(ctx context.Context, task *service.Seeda
 	return saved, nil
 }
 
-func (r *seedanceQueueTaskStore) FindReplay(ctx context.Context, userID, keyID, groupID int64, idemHash string) (*service.SeedanceQueueTask, error) {
-	task, err := scanSeedanceQueueTask(r.db.QueryRowContext(ctx,
+func (r *seedanceQueueTaskStore) FindReplay(ctx context.Context, userID, keyID, groupID int64, idemHashes []string) (*service.SeedanceQueueTask, error) {
+	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+seedanceQueueColumns+` FROM seedance_queue_tasks
-		WHERE user_id=$1 AND api_key_id=$2 AND group_id=$3 AND idempotency_hash=$4`, userID, keyID, groupID, idemHash))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		WHERE user_id=$1 AND api_key_id=$2 AND group_id=$3 AND idempotency_hash=ANY($4::text[]) LIMIT 2`, userID, keyID, groupID, pq.Array(idemHashes))
+	if err != nil {
+		return nil, err
 	}
-	return task, err
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	task, err := scanSeedanceQueueTask(rows)
+	if err != nil {
+		return nil, err
+	}
+	if rows.Next() {
+		// The legacy key was used for distinct provider-specific requests in
+		// this group. Never return a different task or submit an additional one.
+		return nil, service.ErrSeedanceQueueIdempotencyConflict
+	}
+	return task, rows.Err()
 }
 
 func (r *seedanceQueueTaskStore) GetOwned(ctx context.Context, userID, keyID, groupID int64, id string) (*service.SeedanceQueueTask, error) {
@@ -105,15 +121,17 @@ func (r *seedanceQueueTaskStore) GetOwned(ctx context.Context, userID, keyID, gr
 	return task, err
 }
 
-func (r *seedanceQueueTaskStore) ClaimDue(ctx context.Context, token string, lease time.Duration) (*service.SeedanceQueueTask, error) {
+func (r *seedanceQueueTaskStore) ClaimDue(ctx context.Context, token string, lease, yyCreateLease time.Duration) (*service.SeedanceQueueTask, error) {
 	task, err := scanSeedanceQueueTask(r.db.QueryRowContext(ctx, `
 		UPDATE seedance_queue_tasks
-		SET lease_token=$1, lease_until=NOW() + $2::bigint * interval '1 millisecond'
+		SET lease_token=$1, lease_until=NOW() + (CASE
+			WHEN provider IN ('yy2img','yy2img_common') AND NOT submission_started AND upstream_id=''
+			THEN GREATEST($2::bigint,$3::bigint) ELSE $2::bigint END) * interval '1 millisecond'
 		WHERE id = (SELECT id FROM seedance_queue_tasks
 			WHERE billing_state='pending' AND next_attempt_at <= NOW()
 				AND (lease_until IS NULL OR lease_until <= NOW())
 			ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING `+seedanceQueueColumns, token, lease.Milliseconds()))
+		RETURNING `+seedanceQueueColumns, token, lease.Milliseconds(), yyCreateLease.Milliseconds()))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -121,7 +139,8 @@ func (r *seedanceQueueTaskStore) ClaimDue(ctx context.Context, token string, lea
 }
 
 func (r *seedanceQueueTaskStore) MarkSubmitting(ctx context.Context, task *service.SeedanceQueueTask) error {
-	res, err := r.db.ExecContext(ctx, `UPDATE seedance_queue_tasks SET submission_started=TRUE WHERE id=$1 AND lease_token=$2`, task.ID, task.LeaseToken)
+	res, err := r.db.ExecContext(ctx, `UPDATE seedance_queue_tasks SET submission_started=TRUE, submission_started_at=COALESCE(submission_started_at,NOW())
+		WHERE id=$1 AND lease_token=$2 AND lease_until>NOW()`, task.ID, task.LeaseToken)
 	return seedanceClaimUpdated(res, err)
 }
 
@@ -131,11 +150,12 @@ func (r *seedanceQueueTaskStore) SaveClaim(ctx context.Context, task *service.Se
 		SET state=$3, billing_state=$4, upstream_id=$5, error_message=$6, completed_at=$7,
 			payload=$8, retry_count=$9, next_attempt_at=NOW() + $10::bigint * interval '1 millisecond',
 			lease_token=NULL, lease_until=NULL, output_seconds=$11, duration_source=$12,
-			upstream_progress=$13, upstream_created_at=$14, error_code=$15
-		WHERE id=$1 AND lease_token=$2`,
+			upstream_progress=$13, upstream_created_at=$14, error_code=$15,
+			submission_diagnostic=$16, submission_http_status=NULLIF($17,0)
+		WHERE id=$1 AND lease_token=$2 AND lease_until>NOW()`,
 		task.ID, task.LeaseToken, task.State, task.BillingState, task.UpstreamID, task.Error, task.CompletedAt,
 		task.Payload, task.RetryCount, delay.Milliseconds(), task.OutputSeconds, task.DurationSource,
-		task.Progress, task.UpstreamCreatedAt, task.ErrorCode)
+		task.Progress, task.UpstreamCreatedAt, task.ErrorCode, task.SubmissionDiagnostic, task.SubmissionHTTPStatus)
 	return seedanceClaimUpdated(res, err)
 }
 
@@ -145,7 +165,7 @@ func seedanceClaimUpdated(res sql.Result, err error) error {
 	}
 	n, err := res.RowsAffected()
 	if err == nil && n != 1 {
-		return errors.New("Seedance task lease was superseded")
+		return service.ErrVideoTaskLeaseLost
 	}
 	return err
 }

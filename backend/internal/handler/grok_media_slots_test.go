@@ -204,6 +204,10 @@ func newGrokMediaSlotHandler(t *testing.T, oauth, mismatch bool, platforms ...st
 }
 
 func newGrokMediaSlotHandlerWithCapabilities(t *testing.T, oauth, mismatch bool, capabilities []string, platforms ...string) (*OpenAIGatewayHandler, *grokMediaSlotsCache, *grokMediaSlotBindings, *grokMediaSlotUpstream) {
+	return newGrokMediaSlotHandlerWithOrigin(t, oauth, mismatch, "https://ark.cn-beijing.volces.com/api/v3", capabilities, platforms...)
+}
+
+func newGrokMediaSlotHandlerWithOrigin(t *testing.T, oauth, mismatch bool, origin string, capabilities []string, platforms ...string) (*OpenAIGatewayHandler, *grokMediaSlotsCache, *grokMediaSlotBindings, *grokMediaSlotUpstream) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	accounts := make([]service.Account, 3)
@@ -213,7 +217,7 @@ func newGrokMediaSlotHandlerWithCapabilities(t *testing.T, oauth, mismatch bool,
 			GroupIDs: []int64{24}, Credentials: map[string]any{"api_key": "test-key", "access_token": "test-token"}}
 		if len(platforms) > 0 {
 			accounts[i].Platform = platforms[0]
-			accounts[i].Credentials["base_url"] = "https://ark.cn-beijing.volces.com/api/v3"
+			accounts[i].Credentials["base_url"] = origin
 			accounts[i].Credentials["openai_capabilities"] = capabilities
 		}
 		if oauth {

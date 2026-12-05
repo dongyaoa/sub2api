@@ -851,6 +851,7 @@ export default {
     // Groups
     groups: {
       videoProvider: 'Video provider',
+      videoProviderAccountHint: 'In Accounts, edit an OpenAI API Key account assigned to this group. Set its custom Base URL and enable the matching video route under Endpoint capabilities.',
       videoProviderDefault: 'Use default model routing',
       videoProviderYY2Official: 'YY2IMG official video',
       videoProviderYY2Common: 'YY2IMG general video and image group (video)',

@@ -108,13 +108,13 @@ describe('PricingEntryCard default price auto-fill', () => {
   })
 
   it.each([
-    ['yy2_common', 'muse-video', '5s', '10s'],
-    ['yy2_common', 'muse-video-60s', '5s', '10s'],
-    ['yy2_common', 'magi-2', 'standard', 'premium'],
-    ['', 'muse-video', '', ''],
-  ] as const)('uses the matching named task tier for %s / %s', async (videoProvider, model, first, second) => {
+    ['muse-video', '5s', '10s'],
+    ['muse-video-60s', '5s', '10s'],
+    ['magi-2', 'standard', 'premium'],
+    ['other-model', '', ''],
+  ] as const)('offers named task tiers for %s in a normal group', async (model, first, second) => {
     const entry: PricingFormEntry = { ...createEntry([model]), billing_mode: 'per_request' }
-    const wrapper = shallowMount(PricingEntryCard, { props: { entry, videoProvider } })
+    const wrapper = shallowMount(PricingEntryCard, { props: { entry } })
     await wrapper.get('div.cursor-pointer').trigger('click')
     const addTier = wrapper.findAll('button').find(button => button.text().includes('admin.channels.form.addTier'))!
     await addTier.trigger('click')

@@ -91,33 +91,35 @@ func normalizeBulkOpenAIEndpointCapabilities(raw any) (any, bool, error) {
 		return nil, false, invalidBulkOpenAIEndpointCapabilities()
 	}
 
-	selected := make(map[string]bool, 2)
+	selected := make(map[string]bool, len(values))
 	for _, value := range values {
-		switch OpenAIEndpointCapability(value) {
-		case OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityEmbeddings:
-			selected[value] = true
-		default:
-			return nil, false, invalidBulkOpenAIEndpointCapabilities()
+		selected[value] = true
+	}
+	normalized := make([]string, 0, len(selected))
+	for _, capability := range []OpenAIEndpointCapability{
+		OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityEmbeddings,
+		OpenAIEndpointCapabilitySeedance, OpenAIEndpointCapabilitySeedanceQueue,
+		OpenAIEndpointCapabilityYY2OfficialVideo, OpenAIEndpointCapabilityYY2CommonVideo,
+	} {
+		if selected[string(capability)] {
+			normalized = append(normalized, string(capability))
 		}
 	}
-	if len(selected) == 0 {
+	if len(normalized) == 0 || len(normalized) != len(selected) {
 		return nil, false, invalidBulkOpenAIEndpointCapabilities()
 	}
 
 	includeChat := selected[string(OpenAIEndpointCapabilityChatCompletions)]
-	if includeChat && selected[string(OpenAIEndpointCapabilityEmbeddings)] {
+	if len(normalized) == 2 && includeChat && selected[string(OpenAIEndpointCapabilityEmbeddings)] {
 		return nil, true, nil
 	}
-	if includeChat {
-		return []string{string(OpenAIEndpointCapabilityChatCompletions)}, true, nil
-	}
-	return []string{string(OpenAIEndpointCapabilityEmbeddings)}, false, nil
+	return normalized, includeChat, nil
 }
 
 func invalidBulkOpenAIEndpointCapabilities() error {
 	return infraerrors.BadRequest(
 		"OPENAI_ENDPOINT_CAPABILITIES_INVALID",
-		"openai_capabilities must contain chat_completions, embeddings, or both",
+		"openai_capabilities must be a non-empty list of supported OpenAI endpoint capabilities",
 	)
 }
 

@@ -5,6 +5,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"database/sql/driver"
 	"encoding/binary"
 	"io"
 	"net/http"
@@ -94,9 +95,13 @@ func testYYWorkerBilledOutput(t *testing.T, source string) {
 	usage := &openAIRecordUsageLogRepoStub{inserted: true}
 	billing := &openAIRecordUsageBillingRepoStub{}
 	gateway := newOpenAIRecordUsageServiceWithBillingRepoForTest(usage, billing, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+	gateway.cfg.Gateway.ResponseHeaderTimeout = 121
 	account := seedanceTestAccount()
-	account.Credentials["base_url"] = "https://video.example"
-	gateway.accountRepo = &openAIRecordUsageAccountRepoStub{account: account}
+	account.Credentials["base_url"] = "https://api.yy2img.ai"
+	delete(account.Credentials, "openai_capabilities")
+	account.Credentials["model_mapping"] = map[string]any{model: model}
+	account.Status, account.Schedulable, account.GroupIDs = StatusActive, true, []int64{groupID}
+	gateway.accountRepo = schedulerGroupAwareOpenAIAccountRepo{schedulerTestOpenAIAccountRepo{accounts: []Account{*account}}}
 	gateway.resolver = newOpenAIImageChannelPricingResolverForTest(t, groupID, model, 0.144)
 	cache := gateway.resolver.channelService.cache.Load().(*channelCache)
 	cache.pricingByGroupModel[channelModelKey{groupID: groupID, model: model}].BillingMode = BillingModeVideo
@@ -120,7 +125,8 @@ func testYYWorkerBilledOutput(t *testing.T, source string) {
 	require.True(t, priced)
 	require.InDelta(t, 0.144*7, estimate, 1e-9)
 	store := &seedanceWorkerStore{due: make(chan *SeedanceQueueTask, 1), done: make(chan *SeedanceQueueTask, 1)}
-	worker := NewSeedanceQueueTasks(store, gateway, &APIKeyService{apiKeyRepo: &seedanceQueueKeyRepo{key: key}}, nil)
+	flaky := &yyFlakyIDCheckpoint{seedanceWorkerStore: store}
+	worker := NewSeedanceQueueTasks(flaky, gateway, &APIKeyService{apiKeyRepo: &seedanceQueueKeyRepo{key: key}}, nil)
 	task, err := worker.SubmitYY(ctx, key, account, nil, model, model, model, []byte(`{"model":"minimax-h3","resolution":"2k","duration_seconds":7,"aspect_ratio":"16:9","prompt":"test"}`), "idem")
 	require.NoError(t, err)
 	require.InDelta(t, 0.144*7, task.ReservedCost, 1e-9)
@@ -135,6 +141,13 @@ func testYYWorkerBilledOutput(t *testing.T, source string) {
 	}
 	require.Equal(t, "completed", task.State)
 	require.Equal(t, "charged", task.BillingState)
+	require.Equal(t, 2, flaky.confirmedIDWrites, "a dropped database connection retries only the ID checkpoint")
+	createDeadline, exists := up.requests[0].Context().Deadline()
+	require.True(t, exists)
+	require.InDelta(t, 121.0, time.Until(createDeadline).Seconds(), 3.0)
+	pollDeadline, exists := up.requests[1].Context().Deadline()
+	require.True(t, exists)
+	require.InDelta(t, 45.0, time.Until(pollDeadline).Seconds(), 3.0)
 	require.Equal(t, source, task.DurationSource)
 	require.Equal(t, 5.25, task.OutputSeconds)
 	require.Equal(t, 1, billing.calls)
@@ -150,6 +163,21 @@ func testYYWorkerBilledOutput(t *testing.T, source string) {
 	require.NotEqual(t, queueIdempotencyHash(yyVideoProvider, "idem"), queueIdempotencyHash("tidegate", "idem"))
 }
 
+type yyFlakyIDCheckpoint struct {
+	*seedanceWorkerStore
+	confirmedIDWrites int
+}
+
+func (r *yyFlakyIDCheckpoint) SaveClaim(ctx context.Context, task *SeedanceQueueTask, delay time.Duration) error {
+	if task.State == "queued" && task.UpstreamID != "" {
+		r.confirmedIDWrites++
+		if r.confirmedIDWrites == 1 {
+			return driver.ErrBadConn
+		}
+	}
+	return r.seedanceWorkerStore.SaveClaim(ctx, task, delay)
+}
+
 func TestYYVideoWorkerNeverReplaysAmbiguousCreate(t *testing.T) {
 	ctx := context.Background()
 	account := seedanceTestAccount()
@@ -161,6 +189,8 @@ func TestYYVideoWorkerNeverReplaysAmbiguousCreate(t *testing.T) {
 	_, err := worker.advance(ctx, task)
 	require.NoError(t, err)
 	require.Equal(t, "submission_unknown", task.ErrorCode)
+	require.Equal(t, "upstream_http_error", task.SubmissionDiagnostic)
+	require.Equal(t, http.StatusBadGateway, task.SubmissionHTTPStatus)
 	require.Equal(t, "needs_review", task.BillingState)
 	require.Len(t, up.requests, 1)
 	// Database snapshot as of worker death after marking the attempt but before saving its result.
@@ -168,7 +198,19 @@ func TestYYVideoWorkerNeverReplaysAmbiguousCreate(t *testing.T) {
 	_, err = worker.advance(ctx, task)
 	require.NoError(t, err)
 	require.Equal(t, "needs_review", task.BillingState)
+	require.Equal(t, "uncheckpointed_submission", task.SubmissionDiagnostic)
+	require.Zero(t, task.SubmissionHTTPStatus)
 	require.Len(t, up.requests, 1)
+	// After an operator independently verifies the original upstream ID, the
+	// recovered task must poll that same ID, never try to submit again.
+	task.State, task.BillingState, task.UpstreamID = "queued", "pending", "verified-task"
+	up.response = grokMediaContentStatusResponse(`{"id":"verified-task","model":"minimax-h3","status":"in_progress"}`)
+	_, err = worker.advance(ctx, task)
+	require.NoError(t, err)
+	require.Equal(t, "in_progress", task.State)
+	require.Len(t, up.requests, 2)
+	require.Equal(t, http.MethodGet, up.requests[1].Method)
+	require.Equal(t, "/v1/videos/verified-task", up.requests[1].URL.Path)
 	task = &SeedanceQueueTask{Provider: yyVideoProvider, Model: "minimax-h3", State: "completed", BillingState: "pending"}
 	task.acceptYYDuration(86400, "upstream")
 	require.Equal(t, "duration_unverified", task.ErrorCode)

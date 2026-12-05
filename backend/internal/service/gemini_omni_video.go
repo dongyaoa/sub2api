@@ -51,14 +51,14 @@ func parseGeminiOmniVideoRequest(body []byte) (GrokMediaRequestInfo, map[string]
 	}
 	model, prompt := gjson.GetBytes(body, "model"), gjson.GetBytes(body, "prompt")
 	if model.Type != gjson.String || !IsGeminiOmniVideoModel(model.String()) {
-		return fail("model must be a supported Gemini Omni video model")
+		return fail("model must be a supported video model")
 	}
 	if prompt.Type != gjson.String || strings.TrimSpace(prompt.String()) == "" {
 		return fail("prompt is required")
 	}
 	info.Model, info.Prompt = strings.TrimSpace(model.String()), strings.TrimSpace(prompt.String())
 	if n := gjson.GetBytes(body, "n"); n.Exists() && (n.Type != gjson.Number || n.Float() != 1) {
-		return fail("Gemini Omni creates one video per request")
+		return fail("This model creates one video per request")
 	}
 	durationSet := false
 	for _, field := range []string{"duration", "seconds"} {

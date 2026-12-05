@@ -79,4 +79,27 @@ export async function listVideoGenerations(
   return data
 }
 
-export default { list: listVideoGenerations }
+export interface VideoSubmissionDiagnostic {
+  id: string
+  model: string
+  state: string
+  billing_state: string
+  account_id: number
+  created_at: string
+  submission_started: boolean
+  submission_started_at?: string
+  completed_at?: string
+  upstream_id?: string
+  error_code?: string
+  submission_diagnostic?: string
+  submission_http_status?: number
+}
+
+export async function getVideoSubmissionDiagnostic(id: string, signal?: AbortSignal): Promise<VideoSubmissionDiagnostic> {
+  const { data } = await apiClient.get<VideoSubmissionDiagnostic>(
+    '/admin/usage/video-generations/queue/' + encodeURIComponent(id), { signal },
+  )
+  return data
+}
+
+export default { list: listVideoGenerations, getVideoSubmissionDiagnostic }

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>视频生成 · sub2api</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="mast"><div class="mast-inner">
+    <span class="brand"><i aria-hidden="true"></i> sub2api</span>
+    <span class="mast-label">视频生成</span>
+  </div></header>
+  <main class="layout">
+    <section class="compose" aria-labelledby="title">
+      <h1 id="title">生成视频</h1>
+      <form id="generator">
+        <fieldset class="connection"><legend>连接你的站点</legend>
+          <label for="base">sub2api 地址</label>
+          <input type="url" id="base" placeholder="https://你的站点域名" spellcheck="false" autocapitalize="none" required>
+          <label for="key">本站 API Key</label>
+          <div class="secret">
+            <input type="password" id="key" autocomplete="off" spellcheck="false" placeholder="输入所选分组的 Key" required>
+            <button id="toggleKey" type="button" title="显示或隐藏 API Key" aria-label="显示或隐藏 API Key">显示</button>
+          </div>
+        </fieldset>
+        <div id="recover" class="recover">
+          <label for="taskId">查询已有任务</label>
+          <input type="text" id="taskId" autocomplete="off" spellcheck="false" placeholder="粘贴任务 ID，或继续上次的任务">
+          <div class="task-actions">
+            <button type="button" id="resume" class="secondary">查询已有视频</button>
+            <button type="button" id="pause" class="quiet" hidden>暂停查询</button>
+            <button type="button" id="newDraft" class="quiet" hidden>另建新任务</button>
+          </div>
+          <p id="recoveryNote" class="note" role="status" hidden></p>
+        </div>
+        <div class="row two">
+          <div><label for="provider">Key 所属视频分组</label>
+            <select id="provider"><option value="task_video">视频按条（Muse / Magi）</option><option value="second_video">视频按秒</option><option value="seedance_task">Seedance 按条</option></select>
+          </div>
+          <div><label for="model">视频模型</label><select id="model" required></select></div>
+        </div>
+        <label for="prompt">画面描述</label>
+        <textarea id="prompt" rows="4" required placeholder="描述主体、动作和镜头。例如：海浪轻轻拍打岩石，镜头沿着海岸向前移动。"></textarea>
+        <div class="row three">
+          <div><label for="duration">时长</label><select id="duration"></select></div>
+          <div><label for="resolution">分辨率</label><select id="resolution"></select></div>
+          <div><label for="ratio">画幅</label><select id="ratio"></select></div>
+        </div>
+        <div class="references">
+          <div class="section-line"><h2>参考素材</h2><button class="quiet" id="addRef" type="button">＋ 添加素材</button></div>
+          <p id="hint" class="note"></p>
+          <div id="refs"></div>
+        </div>
+        <details class="advanced">
+          <summary>其他 API 参数</summary>
+          <label for="options">JSON 对象（可选）</label>
+          <textarea id="options" rows="3" spellcheck="false" placeholder='例如：{"options":{"generate_audio":false}}'></textarea>
+        </details>
+        <div id="error" class="error" role="alert" hidden></div>
+        <button id="generate" type="submit" class="primary">生成视频</button>
+        <p class="note cost">生成将使用所选 Key，费用按本站分组价卡结算。</p>
+      </form>
+    </section>
+    <section class="output" aria-labelledby="result-heading">
+      <div class="output-head"><h2 id="result-heading">视频预览</h2><span id="phase">等待生成</span></div>
+      <div class="screen">
+        <div id="emptyPreview"><span class="viewfinder" aria-hidden="true"><i></i></span><p>生成完成后在这里播放</p></div>
+        <video id="video" controls playsinline preload="metadata" hidden></video>
+      </div>
+      <div class="playback"><p id="status" role="status" aria-live="polite">尚未提交任务</p>
+        <a id="download" class="download" download hidden>下载视频</a></div>
+      <progress id="progressBar" max="100" value="0" aria-label="任务进度" hidden></progress>
+    </section>
+  </main>
+</body>
+</html>

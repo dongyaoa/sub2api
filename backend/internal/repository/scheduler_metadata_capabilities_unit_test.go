@@ -3,11 +3,53 @@
 package repository
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
+
+func TestYYOfficialVideoAccountRefreshRepairsLegacySchedulerMetadata(t *testing.T) {
+	ctx := context.Background()
+	cache := newSchedulerCacheUnit(t)
+	bucket := service.SchedulerBucket{GroupID: 73, Platform: service.PlatformOpenAI, Mode: service.SchedulerModeSingle}
+	account := service.Account{ID: 42, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+		Status: service.StatusActive, Schedulable: true, GroupIDs: []int64{73}, Credentials: map[string]any{
+			"base_url": "https://video-relay.example/v1", "openai_capabilities": []string{"yy2_official_video"},
+		}}
+	token, err := cache.CaptureBucketWriteToken(ctx, bucket)
+	require.NoError(t, err)
+	_, err = cache.SetSnapshotAndReturnAccountIDs(ctx, bucket, token, []service.Account{account})
+	require.NoError(t, err)
+	// A pre-capability projection can disagree with the full credential for
+	// the same ID. Reproduce that state without changing the full cache row.
+	legacy := buildSchedulerMetadataAccount(account)
+	delete(legacy.Credentials, "openai_capabilities")
+	encoded, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.NoError(t, cache.rdb.Set(ctx, schedulerAccountMetaKey("42"), encoded, 0).Err())
+	getCandidate := func() service.Account {
+		t.Helper()
+		candidates, hit, err := cache.GetSnapshotValues(ctx, bucket)
+		require.NoError(t, err)
+		require.True(t, hit)
+		require.Len(t, candidates, 1)
+		return candidates[0]
+	}
+	stale := getCandidate()
+	require.False(t, stale.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityYY2OfficialVideo))
+	full, err := cache.GetAccount(ctx, account.ID)
+	require.NoError(t, err)
+	require.True(t, full.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityYY2OfficialVideo))
+	// Normal account saves compare and refresh both payloads; they also
+	// invalidate an already-decoded candidate even if the full row is unchanged.
+	require.NoError(t, cache.SetAccount(ctx, &account))
+	fresh := getCandidate()
+	require.True(t, fresh.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityYY2OfficialVideo))
+	require.False(t, fresh.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityYY2CommonVideo))
+}
 
 // buildSchedulerMetadataAccount 是调度候选的唯一投影出口，openAIAccountSkipReason
 // 按 SupportsOpenAIEndpointCapability 判 capability_mismatch。Seedance 分支直接读

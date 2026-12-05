@@ -13,25 +13,23 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func TestMuseVideoUsesGroupProviderBeforeModelName(t *testing.T) {
+func TestMuseVideoUsesAccountOriginBeforeModelName(t *testing.T) {
 	const commonBody = `{"model":"muse-video","prompt":"waves","version":"video.v1","operation":"image_to_video","media_inputs":[{"kind":"image","role":"reference","url":"https://a.example/p.jpg"},{"kind":"image","role":"reference","url":"https://a.example/q.jpg"}],"options":{"future":true}}`
 	const nativeBody = `{"model":"muse-video","prompt":"waves","image":"https://a.example/p.jpg"}`
-	legacyCap := string(service.OpenAIEndpointCapabilityChatCompletions)
-	commonCap := string(service.OpenAIEndpointCapabilityYY2CommonVideo)
-	officialCap := string(service.OpenAIEndpointCapabilityYY2OfficialVideo)
+	const nativeOrigin = "https://media.example/v1"
+	const commonOrigin = "https://api.yy2img.ai/v1"
 	for _, tc := range []struct {
-		name, groupProvider, capability, body string
-		wantStatus                            int
+		name, groupProvider, origin, body string
+		wantStatus                        int
 	}{
-		{"existing group uses original Muse", "", legacyCap, nativeBody, 200},
-		{"common group uses YY video.v1", service.GroupVideoProviderYY2Common, commonCap, commonBody, 200},
-		{"common group cannot use legacy account", service.GroupVideoProviderYY2Common, legacyCap, commonBody, 503},
-		{"legacy group cannot use account opted into common", "", commonCap, nativeBody, 503},
-		{"common group cannot use official credential", service.GroupVideoProviderYY2Common, officialCap, commonBody, 503},
-		{"official group rejects common model", service.GroupVideoProviderYY2Official, officialCap, commonBody, 400},
+		{"original Muse", "", nativeOrigin, nativeBody, 200},
+		{"automatic common Muse", "", commonOrigin, commonBody, 200},
+		{"saved group option does not override native account", service.GroupVideoProviderYY2Official, nativeOrigin, nativeBody, 200},
+		{"saved group option does not override common account", service.GroupVideoProviderYY2Official, commonOrigin, commonBody, 200},
+		{"unrelated video host cannot accept Muse", "", "https://ai-proxy.niaotv.art/v1", nativeBody, 503},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, slots, _, up := newGrokMediaSlotHandlerWithCapabilities(t, false, false, []string{tc.capability}, service.PlatformOpenAI)
+			h, slots, _, up := newGrokMediaSlotHandlerWithOrigin(t, false, false, tc.origin, nil, service.PlatformOpenAI)
 			store := &seedanceHandlerTaskStore{}
 			h.seedanceQueue = store
 			var legacyBody []byte
@@ -46,7 +44,7 @@ func TestMuseVideoUsesGroupProviderBeforeModelName(t *testing.T) {
 			key.Group.VideoProvider = tc.groupProvider
 			price := 0.4
 			card := service.ChannelModelPricing{Models: []string{"muse-video"}, BillingMode: service.BillingModePerRequest, PerRequestPrice: &price}
-			if tc.groupProvider == service.GroupVideoProviderYY2Common {
+			if tc.origin == commonOrigin {
 				card.PerRequestPrice = nil
 				card.Intervals = []service.PricingInterval{{TierLabel: "10s", PerRequestPrice: &price}}
 			}
@@ -57,9 +55,14 @@ func TestMuseVideoUsesGroupProviderBeforeModelName(t *testing.T) {
 			if tc.wantStatus != 200 {
 				require.Zero(t, up.calls)
 				require.Zero(t, store.submits)
+				if tc.wantStatus == http.StatusServiceUnavailable {
+					require.Equal(t, "video_no_eligible_account", gjson.GetBytes(w.Body.Bytes(), "error.code").String())
+					require.Equal(t, gjson.False, gjson.GetBytes(w.Body.Bytes(), "error.submitted").Type)
+					require.NotContains(t, w.Body.String(), "YY2IMG")
+				}
 				return
 			}
-			if tc.groupProvider == "" {
+			if tc.origin == nativeOrigin {
 				require.Zero(t, store.submits)
 				require.Equal(t, 1, up.calls)
 				require.Equal(t, oldID, gjson.Get(w.Body.String(), "id").String())

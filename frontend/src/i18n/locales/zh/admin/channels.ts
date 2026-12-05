@@ -180,7 +180,7 @@ export default {
         inclusive: '（含）',
         addInterval: '添加区间',
         requestTiers: '按次计费层级',
-        yyVideoRequestTiers: '本站按条价档名：{tiers}。每行填写一次成功任务的单价。',
+        videoRequestTiers: '按请求时长或素材分档时，可用档位名：{tiers}。每行填一次成功任务的价格；统一计价时填默认单次价格即可。',
         imageTiers: '图片计费层级（按次）',
         videoTiers: '视频分辨率层级（按秒）',
         addTier: '添加层级',

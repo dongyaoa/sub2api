@@ -202,7 +202,7 @@ func NewHTTPUpstream(cfg *config.Config) service.HTTPUpstream {
 func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
 	applyGrokCLIProxyHeaders(req)
 	if err := s.validateRequestHost(req); err != nil {
-		return nil, err
+		return nil, &service.HTTPUpstreamPreflightError{Stage: "host_validation", Cause: err}
 	}
 	profile := service.HTTPUpstreamProfileDefault
 	if req != nil {
@@ -212,7 +212,7 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 	// 获取或创建对应的客户端，并标记请求占用
 	entry, err := s.acquireClientWithProfile(proxyURL, accountID, accountConcurrency, profile, service.HTTPUpstreamResponseHeaderTimeoutFromContext(req.Context()))
 	if err != nil {
-		return nil, err
+		return nil, &service.HTTPUpstreamPreflightError{Stage: "client_setup", Cause: err}
 	}
 
 	// 执行请求

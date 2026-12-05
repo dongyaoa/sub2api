@@ -134,8 +134,14 @@ func (s *OpenAIGatewayService) VideoStudioPricing(ctx context.Context, apiKey *A
 		return nil, errors.New("video pricing is unavailable")
 	}
 	model = strings.TrimSpace(model)
-	if yyTaskProvider(apiKey) != "" {
-		return s.YYVideoPricing(ctx, apiKey, model)
+	if isManagedVideoModel(model) {
+		endpoint, err := s.videoPricingEndpoint(ctx, apiKey, model)
+		if err != nil {
+			return nil, err
+		}
+		if yyProviderForEndpoint(endpoint) != "" {
+			return s.yyVideoPricingForEndpoint(ctx, apiKey, model, endpoint)
+		}
 	}
 	billingModel, videoModel, err := s.ResolveVideoStudioModels(ctx, apiKey, model)
 	if err != nil {
@@ -204,7 +210,15 @@ func (s *OpenAIGatewayService) VideoStudioPricing(ctx context.Context, apiKey *A
 // video accounts use resolution tiers per second, common accounts use fixed
 // duration or material tiers per successful task.
 func (s *OpenAIGatewayService) YYVideoPricing(ctx context.Context, key *APIKey, model string) (*VideoStudioPricing, error) {
-	provider := yyTaskProvider(key)
+	endpoint, err := s.videoPricingEndpoint(ctx, key, model)
+	if err != nil {
+		return nil, err
+	}
+	return s.yyVideoPricingForEndpoint(ctx, key, model, endpoint)
+}
+
+func (s *OpenAIGatewayService) yyVideoPricingForEndpoint(ctx context.Context, key *APIKey, model string, endpoint OpenAIEndpointCapability) (*VideoStudioPricing, error) {
+	provider := yyProviderForEndpoint(endpoint)
 	if s == nil || provider == "" {
 		return nil, ErrVideoStudioModelNotAllowed
 	}

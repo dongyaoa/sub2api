@@ -186,6 +186,119 @@ func TestToUserSupportedModels_NilAllowedPlatformsKeepsAll(t *testing.T) {
 	require.Len(t, toUserSupportedModels(src, nil), 2)
 }
 
+func TestToUserPricingTimePricing(t *testing.T) {
+	price := 2e-6
+	input := &service.ChannelModelPricing{
+		InputPrice: &price,
+		TimePricing: &service.ChannelTimePricing{
+			Timezone: "Asia/Shanghai", WeekdaysOnly: true,
+			Periods: []service.ChannelTimePricingPeriod{
+				{StartTime: "22:00", EndTime: "00:00", Multiplier: 0.5},
+				{StartTime: "09:00:00", EndTime: "09:00:01", Multiplier: 2},
+				{StartTime: "12:00", EndTime: "13:00", Multiplier: 1},
+			},
+		},
+	}
+	pricing := toUserPricing(input)
+	require.Equal(t, "token", pricing.BillingMode)
+	require.Equal(t, &price, pricing.InputPrice, "the schedule must not adjust base prices")
+	require.NotNil(t, pricing.Intervals)
+	raw, err := json.Marshal(pricing.TimePricing)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"timezone":"Asia/Shanghai", "weekdays_only":true,
+		"periods":[
+			{"start_time":"09:00:00", "end_time":"09:00:01", "multiplier":2},
+			{"start_time":"12:00", "end_time":"13:00", "multiplier":1},
+			{"start_time":"22:00", "end_time":"00:00", "multiplier":0.5}
+		]
+	}`, string(raw))
+}
+
+func TestToUserPricingOmitsUnavailableTimePricing(t *testing.T) {
+	valid := &service.ChannelTimePricing{
+		Timezone: "Asia/Shanghai",
+		Periods:  []service.ChannelTimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
+	}
+	for name, input := range map[string]*service.ChannelModelPricing{
+		"no configuration": {},
+		"empty periods":    {TimePricing: &service.ChannelTimePricing{Timezone: "Asia/Shanghai"}},
+		"invalid timezone": {TimePricing: &service.ChannelTimePricing{Timezone: "UTC+8", Periods: valid.Periods}},
+		"image":            {BillingMode: service.BillingModeImage, TimePricing: valid},
+		"per request":      {BillingMode: service.BillingModePerRequest, TimePricing: valid},
+		"video":            {BillingMode: service.BillingModeVideo, TimePricing: valid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pricing := toUserPricing(input)
+			require.Nil(t, pricing.TimePricing)
+			raw, err := json.Marshal(pricing)
+			require.NoError(t, err)
+			var decoded map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw, &decoded))
+			require.NotContains(t, decoded, "time_pricing")
+		})
+	}
+}
+
+func TestModelSquareCatalogPreservesTimePricing(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	groups := &squareGroupRepo{groups: []service.Group{
+		{ID: 1, Name: "public", Platform: "openai", Status: service.StatusActive},
+	}}
+	price := 2e-6
+	channels := &squareCatalogRepo{channels: []service.Channel{{
+		Name: "timed", Status: service.StatusActive, GroupIDs: []int64{1},
+		ModelPricing: []service.ChannelModelPricing{{
+			Platform: "openai", Models: []string{"deepseek-flash"}, BillingMode: service.BillingModeToken,
+			InputPrice: &price,
+			TimePricing: &service.ChannelTimePricing{
+				Timezone: "Asia/Shanghai", WeekdaysOnly: true,
+				Periods: []service.ChannelTimePricingPeriod{
+					{StartTime: "09:00:00", EndTime: "12:00:00", Multiplier: 0.70},
+					{StartTime: "14:00:00", EndTime: "18:00:00", Multiplier: 0.70},
+				},
+			},
+		}},
+	}}}
+	h := NewAvailableChannelHandler(
+		service.NewChannelService(channels, groups, nil, nil, nil),
+		service.NewAPIKeyService(nil, &squareUserRepo{}, groups, &squareSubscriptionRepo{}, nil, nil, nil),
+		service.NewSettingService(&squareSettingRepo{enabled: "true"}, nil),
+	)
+	for path, list := range map[string]func(*gin.Context){
+		"/model-square/catalog": h.ListModelSquare,
+		"/channels/available":   h.List,
+	} {
+		t.Run(path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodGet, path, nil)
+			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 42})
+			list(c)
+			require.Equal(t, http.StatusOK, w.Code)
+			var response struct {
+				Data []userAvailableChannel `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+			require.Len(t, response.Data, 1)
+			require.Len(t, response.Data[0].Platforms, 1)
+			require.Len(t, response.Data[0].Platforms[0].SupportedModels, 1)
+			require.Equal(t, "deepseek-flash", response.Data[0].Platforms[0].SupportedModels[0].Name)
+			pricing := response.Data[0].Platforms[0].SupportedModels[0].Pricing
+			require.NotNil(t, pricing)
+			require.Equal(t, "token", pricing.BillingMode)
+			require.Equal(t, &price, pricing.InputPrice)
+			require.Equal(t, &modelPlazaTimePricing{
+				Timezone: "Asia/Shanghai", WeekdaysOnly: true,
+				Periods: []modelPlazaTimePricingPeriod{
+					{StartTime: "09:00:00", EndTime: "12:00:00", Multiplier: 0.70},
+					{StartTime: "14:00:00", EndTime: "18:00:00", Multiplier: 0.70},
+				},
+			}, pricing.TimePricing)
+		})
+	}
+}
+
 func TestUserAvailableChannel_FieldWhitelist(t *testing.T) {
 	// 通过序列化 userAvailableChannel 结构体验证响应形状：
 	// 只有 name / description / platforms；不含管理端字段。

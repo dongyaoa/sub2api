@@ -25,6 +25,19 @@ type seedanceHandlerTaskStore struct {
 	submits        int
 }
 
+func (s *seedanceHandlerTaskStore) ReplayEndpoint(_ context.Context, key *service.APIKey, idem string) (service.OpenAIEndpointCapability, error) {
+	if s.task == nil || s.idempotencyKey != idem || s.task.APIKeyID != key.ID {
+		return "", nil
+	}
+	if strings.HasPrefix(s.task.ID, service.YYVideoTaskPrefix) {
+		if service.IsYYCommonVideoModel(s.task.Model) {
+			return service.OpenAIEndpointCapabilityYY2CommonVideo, nil
+		}
+		return service.OpenAIEndpointCapabilityYY2OfficialVideo, nil
+	}
+	return service.OpenAIEndpointCapabilitySeedanceQueue, nil
+}
+
 func (s *seedanceHandlerTaskStore) Replay(_ context.Context, key *service.APIKey, model string, payload []byte, idem string) (*service.SeedanceQueueTask, error) {
 	if s.task == nil || key.ID != s.task.APIKeyID || idem != s.idempotencyKey {
 		return nil, nil
@@ -201,6 +214,33 @@ func TestSeedanceQueueVideoAdmission(t *testing.T) {
 	c, w, _ := seedanceVideoContext(http.MethodPost, "/v1/videos", valid)
 	ark.GrokVideoGeneration(c)
 	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
-	require.Contains(t, w.Body.String(), "seedance_queue_no_eligible_account")
+	require.Equal(t, "video_no_eligible_account", gjson.GetBytes(w.Body.Bytes(), "error.code").String())
+	require.Equal(t, "video_no_eligible_account", gjson.GetBytes(w.Body.Bytes(), "error.type").String())
+	require.Equal(t, gjson.False, gjson.GetBytes(w.Body.Bytes(), "error.submitted").Type)
+	require.NotContains(t, w.Body.String(), "Seedance")
 	require.Zero(t, store.submits)
+}
+
+func TestPublicVideoTaskFailureAndDownloadError(t *testing.T) {
+	const detail = "YY2IMG http://private-host.example upstream account 901 credentials unavailable"
+	id := service.YYVideoTaskPrefix + "test"
+	c, w, key := seedanceVideoContext(http.MethodGet, "/v1/videos/"+id, "")
+	h, _, _, _ := newGrokMediaSlotHandler(t, false, false, service.PlatformOpenAI)
+	store := &seedanceHandlerTaskStore{task: &service.SeedanceQueueTask{ID: id, APIKeyID: key.ID, UserID: key.UserID, GroupID: *key.GroupID,
+		State: "failed", Model: "muse-video", ErrorCode: "yy2img_account_failed", Error: detail}}
+	h.seedanceQueue = store
+	h.GrokVideoStatus(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "failed", gjson.GetBytes(w.Body.Bytes(), "status").String())
+	require.Equal(t, "video_generation_failed", gjson.GetBytes(w.Body.Bytes(), "error.code").String())
+	require.Equal(t, "muse-video", gjson.GetBytes(w.Body.Bytes(), "model").String())
+	require.NotContains(t, w.Body.String(), "YY2IMG")
+	require.NotContains(t, w.Body.String(), "private-host")
+	require.Equal(t, detail, store.task.Error, "operator diagnostics stay available")
+	c, w, _ = seedanceVideoContext(http.MethodGet, "/v1/videos/"+id+"/content", "")
+	h.seedanceQueueError(c, &service.SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: detail})
+	require.Equal(t, http.StatusBadGateway, w.Code)
+	require.Equal(t, "video_service_unavailable", gjson.GetBytes(w.Body.Bytes(), "error.code").String())
+	require.False(t, gjson.GetBytes(w.Body.Bytes(), "error.submitted").Exists())
+	require.NotContains(t, w.Body.String(), "private-host")
 }

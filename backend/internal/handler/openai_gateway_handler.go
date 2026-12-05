@@ -3735,6 +3735,10 @@ func (h *OpenAIGatewayHandler) handleConcurrencyError(c *gin.Context, err error,
 }
 
 func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *service.UpstreamFailoverError, streamStarted bool) {
+	if service.PublicVideoErrorsEnabled(c) && !streamStarted {
+		c.Set("video_failover_error", true)
+		defer c.Set("video_failover_error", false)
+	}
 	if failoverErr == nil {
 		h.handleFailoverExhaustedSimple(c, http.StatusBadGateway, streamStarted)
 		return
@@ -3811,6 +3815,10 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 	if statusCode == http.StatusBadRequest && service.IsOpenAICompatibleModelNotFound400(responseBody) && !streamStarted {
 		upstreamMsg := service.SanitizeUpstreamErrorMessage(service.ExtractUpstreamErrorMessage(responseBody))
 		service.SetOpsUpstreamError(c, statusCode, upstreamMsg, "")
+		if service.PublicVideoErrorsEnabled(c) {
+			c.JSON(statusCode, gin.H{"error": service.PublicVideoError(statusCode, "invalid_argument", "model")})
+			return
+		}
 		service.WriteOpenAIUpstreamClientError(c, statusCode, responseBody, upstreamMsg)
 		return
 	}
@@ -3956,6 +3964,10 @@ func (h *OpenAIGatewayHandler) handleStreamingAwareErrorWithCode(
 	streamStarted bool,
 	countTowardsSLA bool,
 ) {
+	if !streamStarted && c.GetBool("video_failover_error") {
+		c.JSON(status, gin.H{"error": service.PublicVideoError(status, code, message)})
+		return
+	}
 	// body-signal compact 心跳可能已把响应头提交为 200：先停心跳（建立
 	// happens-before，接管 ResponseWriter），并升级为流内错误处理。
 	if service.StopOpenAICompactSSEKeepaliveCommitted(c) {

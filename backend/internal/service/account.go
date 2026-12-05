@@ -1962,12 +1962,8 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if capability == OpenAIEndpointCapabilityGeminiOmniVideo {
 		return SupportsGeminiOmniVideoAccount(a)
 	}
-	switch capability {
-	case OpenAIEndpointCapabilitySeedance, OpenAIEndpointCapabilitySeedanceQueue, OpenAIEndpointCapabilityYY2OfficialVideo, OpenAIEndpointCapabilityYY2CommonVideo:
-		configured, _ := a.openAIEndpointCapabilitySet()
-		baseURL := strings.TrimSpace(a.GetCredential("base_url"))
-		return configured[string(capability)] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
-			baseURL != "" && (capability == OpenAIEndpointCapabilitySeedance || !isOfficialOpenAIModelsBaseURL(baseURL))
+	if reason, checked := a.configuredVideoCapabilityReason(capability); checked {
+		return reason == ""
 	}
 	if capability == "" {
 		return true
@@ -2084,6 +2080,48 @@ func grokMediaEligibilityOverride(extra map[string]any) (bool, bool) {
 	}
 	value, ok := raw.(bool)
 	return value, ok
+}
+
+// These account capabilities require an explicit opt-in. Keep the predicate
+// and its admin-only diagnostic together across both scheduling engines.
+func (a *Account) configuredVideoCapabilityReason(capability OpenAIEndpointCapability) (string, bool) {
+	switch capability {
+	case OpenAIEndpointCapabilitySeedance, OpenAIEndpointCapabilitySeedanceQueue, OpenAIEndpointCapabilityYY2OfficialVideo, OpenAIEndpointCapabilityYY2CommonVideo:
+	default:
+		return "", false
+	}
+	if a == nil || a.Platform != PlatformOpenAI || a.Type != AccountTypeAPIKey {
+		return "video_account_type_mismatch", true
+	}
+	baseURL := strings.TrimSpace(a.GetCredential("base_url"))
+	if baseURL == "" {
+		return "video_base_url_missing", true
+	}
+	if capability != OpenAIEndpointCapabilitySeedance && isOfficialOpenAIModelsBaseURL(baseURL) {
+		return "video_base_url_not_custom", true
+	}
+	// The recognized queue hosts declare their own protocol. Ark's native
+	// contents/generations/tasks endpoint remains independently configured.
+	if capability != OpenAIEndpointCapabilitySeedance {
+		if supported, known := upstreamVideoHostCapability(videoUpstreamHost(a), capability); known {
+			if supported {
+				return "", true
+			}
+			return "video_upstream_protocol_mismatch", true
+		}
+	}
+	configured, _ := a.openAIEndpointCapabilitySet()
+	if !configured[string(capability)] {
+		return "video_endpoint_not_enabled", true
+	}
+	return "", true
+}
+
+func (a *Account) schedulerCapabilityMismatchReason(capability OpenAIEndpointCapability) string {
+	if reason, checked := a.configuredVideoCapabilityReason(capability); checked && reason != "" {
+		return reason
+	}
+	return "capability_mismatch"
 }
 
 func (a *Account) openAIEndpointCapabilitySet() (map[string]bool, bool) {

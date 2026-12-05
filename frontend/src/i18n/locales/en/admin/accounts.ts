@@ -724,7 +724,7 @@ export default {
         imageSizeTiersAtLeastOne: 'Keep at least one tier',
         endpointCapabilities: 'Endpoint capabilities',
         endpointCapabilitiesDesc:
-          'The text endpoint follows the Responses API setting. Embeddings controls /v1/embeddings. Seedance 2.5 video requires a custom base URL that supports the Seedance queue.',
+          'The text endpoint follows the Responses API setting. Embeddings controls /v1/embeddings.',
         capabilityResponses: 'Responses',
         capabilityTextAuto: 'Responses / Chat Completions (Auto)',
         capabilityResponsesAuto: 'Responses (auto probe)',

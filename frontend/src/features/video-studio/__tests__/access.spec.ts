@@ -79,6 +79,16 @@ describe('video studio access', () => {
     expect(catalogs.get(1)).toEqual([{ id: 'muse-video' }])
     expect(catalogs.get(2)).toEqual([])
     expect(catalogs.get(3)).toEqual([])
-    expect(listModels).toHaveBeenCalledTimes(1)
+    expect(listModels).toHaveBeenCalledTimes(3)
+  })
+
+  it('uses the model catalog to distinguish native and multi-reference Muse on normal keys', async () => {
+    const keys = [1, 2].map(id => ({ ...key('openai'), id, key: 'key-' + id, group_id: id } as ApiKey))
+    listModels.mockImplementation(async (value: string) => ({ data: [
+      { id: 'muse-video', studio_compatible: value === 'key-1' }, { id: 'other-model' },
+    ] }))
+    const catalogs = await loadVideoModelCatalogs(keys)
+    expect(catalogs.get(1)).toEqual([{ id: 'muse-video', studio_compatible: true }])
+    expect(catalogs.get(2)).toEqual([])
   })
 })

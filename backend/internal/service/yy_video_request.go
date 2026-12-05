@@ -97,12 +97,12 @@ func yyVideoFields(contentType string, body []byte) (map[string]json.RawMessage,
 	var fields map[string]json.RawMessage
 	if mediaType == "application/json" {
 		if !utf8.Valid(body) || json.Unmarshal(body, &fields) != nil || fields == nil {
-			return nil, errors.New("YY video requires a JSON object")
+			return nil, errors.New("The video request requires a JSON object")
 		}
 		return fields, nil
 	}
 	if mediaType != "multipart/form-data" || params["boundary"] == "" {
-		return nil, errors.New("YY video requires JSON or multipart/form-data")
+		return nil, errors.New("The video request requires JSON or multipart/form-data")
 	}
 	r := multipart.NewReader(bytes.NewReader(body), params["boundary"])
 	var tree any = make(map[string]any)
@@ -112,17 +112,17 @@ func yyVideoFields(contentType string, body []byte) (map[string]json.RawMessage,
 			break
 		}
 		if err != nil {
-			return nil, errors.New("invalid YY video multipart request")
+			return nil, errors.New("invalid video multipart request")
 		}
 		if part.FileName() != "" {
 			_ = part.Close()
-			return nil, errors.New("YY video requires HTTPS URLs for media references")
+			return nil, errors.New("The video request requires HTTPS URLs for media references")
 		}
 		name := part.FormName()
 		data, err := io.ReadAll(part)
 		_ = part.Close()
 		if err != nil || !utf8.Valid(data) {
-			return nil, errors.New("invalid YY video multipart value")
+			return nil, errors.New("invalid video multipart value")
 		}
 		path, err := yyVideoFieldPath(name)
 		if err != nil {
@@ -227,7 +227,7 @@ func yyVideoAliasedSeconds(key string, raw json.RawMessage) (int, error) {
 	}
 	n, err := strconv.Atoi(text)
 	if err != nil {
-		return 0, errors.New("YY duration must be a whole number of seconds")
+		return 0, errors.New("duration must be a whole number of seconds")
 	}
 	return n, nil
 }
@@ -251,7 +251,7 @@ func yyVideoGeometry(fields map[string]json.RawMessage, spec yyVideoSpec) (strin
 		w, e1 := strconv.Atoi(width)
 		h, e2 := strconv.Atoi(height)
 		if !ok || e1 != nil || e2 != nil || w <= 0 || h <= 0 || w > 8192 || h > 8192 {
-			return "", "", errors.New("invalid YY video size")
+			return "", "", errors.New("invalid video size")
 		}
 		sizedTier := yyVideoPixelTier(min(w, h))
 		if sizedTier == "" || (hasRes && res != sizedTier) {
@@ -275,7 +275,7 @@ func yyVideoGeometry(fields map[string]json.RawMessage, spec yyVideoSpec) (strin
 		}
 	}
 	if !slices.Contains(spec.resolutions, res) {
-		return "", "", fmt.Errorf("YY video resolution must be one of %s", strings.Join(spec.resolutions, ", "))
+		return "", "", fmt.Errorf("video resolution must be one of %s", strings.Join(spec.resolutions, ", "))
 	}
 	return res, ratio, nil
 }
@@ -320,7 +320,7 @@ func yyVideoInputs(media []yyVideoMedia, model string, spec yyVideoSpec, info *G
 		switch m.Kind {
 		case "image":
 			if m.Role == "last_frame" {
-				return "", errors.New("YY official-group video models do not support a last frame")
+				return "", errors.New("This video model does not support a last frame")
 			}
 			if m.Role == "first_frame" {
 				firstFrames++
@@ -366,7 +366,7 @@ func parseYYVideoRequest(contentType string, body []byte, catalog map[string]yyV
 	model, err := seedanceQueueString("model", fields["model"])
 	spec, ok := catalog[model]
 	if err != nil || !ok {
-		return info, nil, errors.New("unsupported YY video model for this group")
+		return info, nil, errors.New("unsupported video model for this group")
 	}
 	prompt, err := seedanceQueueString("prompt", fields["prompt"])
 	if err != nil {
@@ -429,7 +429,7 @@ func parseYYVideoRequest(contentType string, body []byte, catalog map[string]yyV
 		}
 	}
 	if model == "kling-v4.0" && gjson.GetBytes(fields["options"], "generate_audio").Type == gjson.False {
-		return info, nil, errors.New("kling-v4.0 official videos always include audio")
+		return info, nil, errors.New("This model always includes audio")
 	}
 	fields["duration_seconds"], _ = json.Marshal(dur)
 	fields["resolution"], _ = json.Marshal(res)

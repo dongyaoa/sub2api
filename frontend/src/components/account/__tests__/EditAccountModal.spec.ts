@@ -1609,7 +1609,7 @@ describe('EditAccountModal', () => {
     checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
     updateAccountMock.mockResolvedValue(account)
     const wrapper = mountModal(account)
-    expect(wrapper.get<HTMLInputElement>(`[data-testid="openai-endpoint-capability-${capability}"]`).element.checked).toBe(true)
+    expect(wrapper.find(`[data-testid="openai-endpoint-capability-${capability}"]`).exists()).toBe(false)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
     expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(['chat_completions', capability])
   })

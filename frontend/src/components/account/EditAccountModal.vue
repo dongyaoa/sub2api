@@ -4374,11 +4374,7 @@ const openAITextEndpointCapabilityLabel = computed(() => {
 })
 const openAIEndpointCapabilityOptions = computed<{ value: OpenAIEndpointCapability; label: string }[]>(() => [
   { value: 'chat_completions', label: openAITextEndpointCapabilityLabel.value },
-  { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') },
-  { value: 'seedance', label: 'Seedance (Ark)' },
-  { value: 'seedance_queue', label: t('admin.accounts.openai.capabilitySeedanceQueue') },
-  { value: 'yy2_official_video', label: t('admin.accounts.openai.capabilityYY2OfficialVideo') },
-  { value: 'yy2_common_video', label: t('admin.accounts.openai.capabilityYY2CommonVideo') }
+  { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') }
 ])
 const openAITextGenerationCapabilityEnabled = computed(() =>
   openAIEndpointCapabilities.value.includes('chat_completions')
@@ -4392,9 +4388,7 @@ const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>): 
   if (raw !== null && typeof raw === 'object') {
     const capabilityMap = raw as Record<string, unknown>
     return normalizeOpenAIEndpointCapabilities(
-      openAIEndpointCapabilityOptions.value
-        .map((option) => option.value)
-        .filter((value) => capabilityMap[value] === true)
+      Object.keys(capabilityMap).filter(value => capabilityMap[value] === true)
     )
   }
   return ['chat_completions', 'embeddings']
@@ -4423,6 +4417,8 @@ const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability, ev
 
 const applyOpenAIEndpointCapabilities = (credentials: Record<string, unknown>) => {
   const capabilities = normalizeOpenAIEndpointCapabilities(openAIEndpointCapabilities.value)
+  const prior = readOpenAIEndpointCapabilities(credentials)
+  if (prior.length === capabilities.length && prior.every(value => capabilities.includes(value))) return
   if (hasDefaultOpenAIEndpointCapabilities(capabilities)) {
     delete credentials.openai_capabilities
     return

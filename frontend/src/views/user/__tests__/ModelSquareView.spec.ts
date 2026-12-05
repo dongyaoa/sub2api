@@ -246,6 +246,55 @@ describe('ModelSquareView independent catalog', () => {
     expect(showError).not.toHaveBeenCalled()
   })
 
+  it('shows the selected group’s channel time pricing for the same DeepSeek model', async () => {
+    const standard = group(5, 'DeepSeek Standard', 'deepseek', 0.6)
+    const premium = group(6, 'DeepSeek Plus', 'deepseek', 0.25)
+    const name = 'deepseek-flash'
+    catalog.groups = [standard, premium]
+    catalog.channels = [standard, premium].map((entry, index) => channel(entry.name, [{
+      platform: 'deepseek',
+      groups: [entry],
+      supported_models: [{
+        name,
+        platform: 'deepseek',
+        pricing: {
+          ...pricing(index ? 0.000004 : 0.00000015),
+          output_price: 0.0000006,
+          cache_write_price: 0,
+          cache_read_price: 0.000000003,
+          time_pricing: {
+            timezone: 'Asia/Shanghai',
+            weekdays_only: true,
+            periods: index
+              ? [{ start_time: '09:00:00', end_time: '12:00:00', multiplier: 1.5 }]
+              : [
+                  { start_time: '09:00:00', end_time: '12:00:00', multiplier: 0.70 },
+                  { start_time: '14:00:00', end_time: '18:00:00', multiplier: 0.70 },
+                ],
+          },
+        },
+      }],
+    }]))
+    const wrapper = await mountView(false)
+
+    const card = cardFor(wrapper, name)
+    const panel = card.get('section.time-pricing-panel')
+    expect(panel.text()).toContain('modelSquare.peakTimePricing')
+    expect(panel.find('details, summary').exists()).toBe(false)
+    expect(panel.findAll('[data-time-price-period]')).toHaveLength(1)
+    expect(panel.findAll('.time-period-window').map((window) => window.text())).toEqual(['09:00–12:00', '14:00–18:00'])
+    expect(panel.findAll('.time-price-value').map((price) => price.text())).toEqual(['$0.105', '$0.42', '$0', '$0.0021'])
+    expect(card.get('.metrics-grid .price').text()).toBe('$0.15')
+
+    await wrapper.get('[data-group-id="6"]').trigger('click')
+    expect(cardFor(wrapper, name).findAll('.time-period-window').map((window) => window.text())).toEqual(['09:00–12:00'])
+    expect(cardFor(wrapper, name).get('[data-time-price-period="0"] .time-price-value').text()).toBe('$6')
+
+    await wrapper.get('input[role="switch"]').setValue(true)
+    expect(cardFor(wrapper, name).get('.metrics-grid .price').text()).toBe('$1')
+    expect(cardFor(wrapper, name).get('[data-time-price-period="0"] .time-price-value').text()).toBe('$1.5')
+  })
+
   it('uses platform and group buttons without search or a platform dropdown', async () => {
     const wrapper = await mountView()
 

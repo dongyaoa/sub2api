@@ -28,12 +28,6 @@ export async function loadVideoModelCatalogs(keys: ApiKey[], signal?: AbortSigna
   const groups = new Map<string, ApiKey[]>()
   const catalogs = new Map<number, VideoModel[]>()
   for (const key of keys) {
-    // These groups require video.v1. The studio's native Muse form cannot
-    // submit that contract even when the shared model id is advertised.
-    if (key.group?.video_provider === 'yy2_common' || key.group?.video_provider === 'yy2_official') {
-      catalogs.set(key.id, [])
-      continue
-    }
     const groupID = key.group_id ?? key.group?.id
     const identity = groupID == null ? `key:${key.id}` : `group:${groupID}`
     const groupKeys = groups.get(identity) || []
@@ -50,7 +44,11 @@ export async function loadVideoModelCatalogs(keys: ApiKey[], signal?: AbortSigna
         try {
           const response = await listVideoModels(key.key, signal)
           if (signal?.aborted) return
-          const models = filterVideoModels(response.data || [])
+          // Older servers omit the model-level flag and expose only their legacy group route.
+          const legacyAutomatic = !key.group?.video_provider
+          const models = filterVideoModels((response.data || []).filter(
+            model => model.studio_compatible ?? legacyAutomatic,
+          ))
           for (const groupKey of groupKeys) catalogs.set(groupKey.id, models)
           break
         } catch {

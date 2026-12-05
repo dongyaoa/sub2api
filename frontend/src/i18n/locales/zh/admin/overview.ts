@@ -848,6 +848,7 @@ export default {
     // Groups Management
     groups: {
       videoProvider: '视频上游',
+      videoProviderAccountHint: '请到「账号管理」编辑绑定此分组的 OpenAI API Key 账号，填写自定义 Base URL，并在「端点能力」中勾选与这里同名的视频线路。',
       videoProviderDefault: '使用默认模型路由',
       videoProviderYY2Official: 'YY2IMG【视频】官网',
       videoProviderYY2Common: 'YY2IMG【视频+图片】通用（视频）',

@@ -5,10 +5,14 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"testing"
 
@@ -111,6 +115,8 @@ func TestYYVideoTransport(t *testing.T) {
 	account := seedanceTestAccount()
 	account.Credentials["base_url"] = "https://yy.example/proxy/v1/"
 	account.Credentials["api_key"] = "yy-unit-credential"
+	account.Credentials[credKeyHeaderOverrideEnabled] = true
+	account.Credentials[credKeyHeaderOverrides] = map[string]any{"idempotency-key": "unsafe-replay", "x-idempotency-key": "unsafe-replay", "x-test-header": "keep"}
 	src := []byte(`{"model":"site-alias","prompt":"clip","options":{"flag":false},"media_inputs":[]}`)
 	up := &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"id":"job-1","status":"queued"}`)}
 	s := &OpenAIGatewayService{httpUpstream: up}
@@ -120,6 +126,10 @@ func TestYYVideoTransport(t *testing.T) {
 	require.Equal(t, "/proxy/v1/videos", up.request.URL.Path)
 	require.Equal(t, "Bearer yy-unit-credential", up.request.Header.Get("Authorization"))
 	require.Empty(t, up.request.Header.Get("Idempotency-Key"))
+	for name := range up.request.Header {
+		require.False(t, strings.EqualFold(name, "idempotency-key") || strings.EqualFold(name, "x-idempotency-key"), "transport must not automatically replay a paid POST")
+	}
+	require.Nil(t, up.request.GetBody)
 	data, err := io.ReadAll(up.request.Body)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"model":"kling-v4.0","prompt":"clip","options":{"flag":false},"media_inputs":[]}`, string(data))
@@ -155,6 +165,92 @@ func TestYYVideoTransport(t *testing.T) {
 	_, err = s.CreateYYVideo(ctx, account, "kling-v4.0", src, "id")
 	require.Error(t, err)
 	require.False(t, IsDefinitiveYYCreateRejection(err))
+}
+
+type yyCreateTestTransport struct {
+	grokMediaContentUpstreamStub
+	send func(*http.Request) (*http.Response, error)
+}
+
+func (t *yyCreateTestTransport) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	return t.send(req)
+}
+
+func TestYYCreateDiagnosticEvidence(t *testing.T) {
+	acct := seedanceTestAccount()
+	create := func(s *OpenAIGatewayService) (string, error) {
+		return s.CreateYYVideo(context.Background(), acct, "kling-v4.0", []byte(`{"model":"kling-v4.0","prompt":"sample"}`), "")
+	}
+	for _, test := range []struct {
+		name       string
+		status     int
+		body       string
+		reason     string
+		definitive bool
+	}{
+		{"missing id", 202, `{"object":"video","data":{"id":"nested-ignored"}}`, "task_id_missing", false},
+		{"numeric id", 200, `{"id":42}`, "task_id_not_string", false},
+		{"unsafe id", 201, `{"id":"../private.test"}`, "task_id_invalid", false},
+		{"invalid json", 202, `<secret html>`, "response_invalid_json", false},
+		{"not an object", 202, `["secret"]`, "response_not_object", false},
+		{"oversize", 200, strings.Repeat("x", (1<<20)+1), "response_too_large", false},
+		{"rate limited", 429, `{"message":"private limiter"}`, "upstream_http_error", false},
+		{"auth", 401, `{"message":"private host details"}`, "upstream_http_error", true},
+		{"server error", 502, `{"message":"private host details"}`, "upstream_http_error", false},
+		{"redirect", 307, `{}`, "upstream_http_error", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			resp := grokMediaContentStatusResponse(test.body)
+			resp.StatusCode = test.status
+			s := &OpenAIGatewayService{httpUpstream: &grokMediaContentUpstreamStub{response: resp}}
+			id, err := create(s)
+			require.Empty(t, id)
+			require.Error(t, err)
+			reason, status := yyCreateDiagnostic(err)
+			require.Equal(t, test.reason, reason)
+			require.Equal(t, test.status, status)
+			require.Equal(t, test.definitive, IsDefinitiveYYCreateRejection(err))
+			require.NotContains(t, err.Error(), "private.test")
+		})
+	}
+	for _, test := range []struct {
+		name         string
+		transportErr error
+		connected    bool
+		reason       string
+		definitive   bool
+	}{
+		{"resolution", &net.DNSError{Name: "private.test", Err: "not found"}, false, "transport_dns", true},
+		{"dial", &net.OpError{Op: "dial", Err: errors.New("private.test")}, false, "transport_dial", true},
+		{"tls", x509.HostnameError{Host: "private.test"}, false, "transport_tls", true},
+		{"host validation", &HTTPUpstreamPreflightError{Stage: "host_validation", Cause: errors.New("private.test")}, false, "preflight_host_validation", true},
+		{"client setup", &HTTPUpstreamPreflightError{Stage: "client_setup", Cause: errors.New("private.test")}, false, "preflight_client_setup", true},
+		{"uncertain timeout before connection", context.DeadlineExceeded, false, "transport_timeout", false},
+		{"timeout on connection", context.DeadlineExceeded, true, "transport_timeout", false},
+		{"later DNS failure", &net.DNSError{Name: "private.test", Err: "not found"}, true, "transport_dns", false},
+		{"unexpected EOF", io.ErrUnexpectedEOF, true, "transport_failure", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			up := &yyCreateTestTransport{send: func(req *http.Request) (*http.Response, error) {
+				if test.connected {
+					httptrace.ContextClientTrace(req.Context()).GotConn(httptrace.GotConnInfo{})
+				}
+				return nil, test.transportErr
+			}}
+			_, err := create(&OpenAIGatewayService{httpUpstream: up})
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "private.test")
+			reason, status := yyCreateDiagnostic(err)
+			require.Equal(t, test.reason, reason)
+			require.Zero(t, status)
+			require.Equal(t, test.definitive, IsDefinitiveYYCreateRejection(err))
+		})
+	}
+	resp := grokMediaContentStatusResponse(`{"id":"job","model":"kling-v4.0","status":"queued"}`)
+	s := &OpenAIGatewayService{httpUpstream: &grokMediaContentUpstreamStub{response: resp}}
+	info, err := s.GetYYVideoStatus(context.Background(), acct, "kling-v4.0", "job")
+	require.NoError(t, err)
+	require.Equal(t, "kling-v4.0", info.Model)
 }
 
 func TestYYVideoDownloadRange(t *testing.T) {

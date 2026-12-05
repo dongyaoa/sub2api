@@ -139,7 +139,7 @@ func writeStoredGrokVideoStatus(c *gin.Context, record *service.VideoTaskRecord)
 		"created_at": record.CreatedAt,
 	}
 	if record.Error != nil {
-		payload["error"] = record.Error
+		payload["error"] = service.PublicVideoTaskError(record.Error)
 	}
 	if record.CompletedAt != nil {
 		payload["completed_at"] = record.CompletedAt

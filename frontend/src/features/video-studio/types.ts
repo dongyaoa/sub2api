@@ -9,6 +9,7 @@ export interface VideoModel {
   id: string
   object?: string
   display_name?: string
+  studio_compatible?: boolean
 }
 
 export interface VideoModelsResponse {

@@ -206,6 +206,26 @@ async function openCodexImportStep(toggleClicks = 0) {
 }
 
 describe('CreateAccountModal OpenAI long-context billing', () => {
+  it('creates an OpenAI video relay as a normal API key account', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('video account')
+    await wrapper.get('input[placeholder="https://api.openai.com"]').setValue('https://relay.example/v1')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-key')
+    expect(wrapper.findAll('[data-testid^="openai-endpoint-capability-"]')).toHaveLength(2)
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock.mock.calls[0]?.[0]).toMatchObject({
+      platform: 'openai',
+      type: 'apikey',
+      credentials: {
+        base_url: 'https://relay.example/v1',
+      },
+    })
+    expect(createAccountMock.mock.calls[0]?.[0]?.credentials).not.toHaveProperty('openai_capabilities')
+  })
+
   beforeEach(() => {
     authIsSimpleMode.value = true
     createAccountMock.mockReset().mockResolvedValue({ id: 42, platform: 'openai', type: 'apikey' })

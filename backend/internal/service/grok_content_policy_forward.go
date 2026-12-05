@@ -21,13 +21,17 @@ func (s *OpenAIGatewayService) grokContentPolicyErrorResponse(resp *http.Respons
 	message := extractUpstreamErrorMessage(body)
 	setOpsUpstreamError(c, resp.StatusCode, message, truncateString(string(body), 2048))
 	appendOpsUpstreamHTTPError(c, account, resp, message)
-	writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {
 		contentType = "application/json"
 	}
 	MarkResponseCommitted(c)
-	c.Data(resp.StatusCode, contentType, body)
+	if PublicVideoErrorsEnabled(c) {
+		c.JSON(resp.StatusCode, gin.H{"error": PublicVideoError(resp.StatusCode, "content_policy_violation", "")})
+	} else {
+		writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+		c.Data(resp.StatusCode, contentType, body)
+	}
 	ctx := context.Background()
 	if c.Request != nil {
 		ctx = c.Request.Context()

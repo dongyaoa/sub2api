@@ -23,6 +23,7 @@ func IsSeedanceQueueModel(model string) bool {
 type SeedanceQueueStatus struct {
 	State         string
 	Error         string
+	Model         string
 	Progress      int
 	ErrorCode     string
 	CreatedAt     int64
@@ -32,10 +33,11 @@ type SeedanceQueueStatus struct {
 
 // SeedanceQueueHTTPError carries a client-safe description of an upstream failure.
 type SeedanceQueueHTTPError struct {
-	StatusCode     int
-	Message        string
-	upstreamStatus int
-	permanent      bool
+	StatusCode       int
+	Message          string
+	upstreamStatus   int
+	permanent        bool
+	diagnosticReason string
 }
 
 func (e *SeedanceQueueHTTPError) Error() string { return e.Message }

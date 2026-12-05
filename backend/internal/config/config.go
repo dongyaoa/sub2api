@@ -788,8 +788,9 @@ type H2CConfig struct {
 }
 
 type CORSConfig struct {
-	AllowedOrigins   []string `mapstructure:"allowed_origins"`
-	AllowCredentials bool     `mapstructure:"allow_credentials"`
+	AllowedOrigins      []string `mapstructure:"allowed_origins"`
+	VideoAllowedOrigins []string `mapstructure:"video_allowed_origins"`
+	AllowCredentials    bool     `mapstructure:"allow_credentials"`
 }
 
 // WebAuthnConfig configures this deployment as a WebAuthn relying party.
@@ -2040,6 +2041,7 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 	cfg.OIDC.ValidateIDTokenExplicit = hasExplicitConfigOrEnv("oidc_connect.validate_id_token", "OIDC_CONNECT_VALIDATE_ID_TOKEN")
 	cfg.Dashboard.KeyPrefix = strings.TrimSpace(cfg.Dashboard.KeyPrefix)
 	cfg.CORS.AllowedOrigins = normalizeStringSlice(cfg.CORS.AllowedOrigins)
+	cfg.CORS.VideoAllowedOrigins = normalizeStringSlice(cfg.CORS.VideoAllowedOrigins)
 	cfg.Security.ResponseHeaders.AdditionalAllowed = normalizeStringSlice(cfg.Security.ResponseHeaders.AdditionalAllowed)
 	cfg.Security.ResponseHeaders.ForceRemove = normalizeStringSlice(cfg.Security.ResponseHeaders.ForceRemove)
 	cfg.Security.CSP.Policy = strings.TrimSpace(cfg.Security.CSP.Policy)
@@ -2194,6 +2196,7 @@ func setDefaults() {
 
 	// CORS
 	viper.SetDefault("cors.allowed_origins", []string{})
+	viper.SetDefault("cors.video_allowed_origins", []string{})
 	viper.SetDefault("cors.allow_credentials", true)
 	viper.SetDefault("mcp.public_url", "")
 

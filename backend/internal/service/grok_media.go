@@ -1540,7 +1540,11 @@ func (s *OpenAIGatewayService) handleGrokMediaErrorResponse(
 			Detail:             upstreamDetail,
 		})
 		MarkResponseCommitted(c)
-		writeGrokMediaErrorResponse(c, http.StatusForbidden, "invalid_request_error", clientMsg, grokUpstreamErrorCode(body))
+		code := grokUpstreamErrorCode(body)
+		if PublicVideoErrorsEnabled(c) {
+			code = "content_policy_violation"
+		}
+		writeGrokMediaErrorResponse(c, http.StatusForbidden, "invalid_request_error", clientMsg, code)
 		return nil, fmt.Errorf("grok content policy rejection: %s", clientMsg)
 	}
 
@@ -1629,6 +1633,10 @@ func writeGrokMediaErrorResponse(c *gin.Context, statusCode int, errType, messag
 	if c == nil || c.Writer == nil || c.Writer.Written() {
 		return
 	}
+	if PublicVideoErrorsEnabled(c) {
+		c.JSON(statusCode, gin.H{"error": PublicVideoError(statusCode, code, message)})
+		return
+	}
 	payload := gin.H{
 		"type":    strings.TrimSpace(errType),
 		"message": sanitizeUpstreamErrorMessage(strings.TrimSpace(message)),
@@ -1642,6 +1650,15 @@ func writeGrokMediaErrorResponse(c *gin.Context, statusCode int, errType, messag
 func writeGrokMediaResponse(c *gin.Context, resp *http.Response, body []byte, filter *responseheaders.CompiledHeaderFilter) {
 	if c == nil || resp == nil {
 		return
+	}
+	if PublicVideoErrorsEnabled(c) {
+		if resp.StatusCode >= 300 {
+			message := grokUpstreamErrorMessage(body)
+			setOpsUpstreamError(c, resp.StatusCode, sanitizeUpstreamErrorMessage(message), "")
+			c.JSON(resp.StatusCode, gin.H{"error": PublicVideoError(resp.StatusCode, grokUpstreamErrorCode(body), message)})
+			return
+		}
+		body = publicVideoStatusBody(body)
 	}
 	writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, filter)
 	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))

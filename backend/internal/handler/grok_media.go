@@ -54,10 +54,29 @@ func (h *OpenAIGatewayHandler) GrokVideoContent(c *gin.Context) {
 
 func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.GrokMediaEndpoint, requestID string) {
 	platform := service.PlatformGrok
-	noAccountCode, noAccountMessage := "grok_media_no_eligible_account", "No eligible Grok media accounts"
+	unifiedVideo := !endpoint.IsSeedance() && (endpoint.IsVideoGenerationRequest() || endpoint.IsVideoLookupRequest())
+	if unifiedVideo {
+		service.UsePublicVideoErrors(c)
+	}
+	forwardAttempted := false
+	noAccount := func() {
+		if unifiedVideo {
+			if forwardAttempted {
+				h.errorResponse(c, http.StatusBadGateway, "video_service_unavailable", "The video service is temporarily unavailable.")
+				return
+			}
+			const code = "video_no_eligible_account"
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": code, "code": code, "message": "Video generation capacity is temporarily unavailable.", "submitted": false}})
+			return
+		}
+		if endpoint.IsSeedance() {
+			h.errorResponse(c, http.StatusServiceUnavailable, "seedance_no_eligible_account", "No eligible Seedance accounts")
+			return
+		}
+		h.errorResponse(c, http.StatusServiceUnavailable, "grok_media_no_eligible_account", "No eligible Grok media accounts")
+	}
 	if endpoint.IsSeedance() {
 		platform = service.PlatformOpenAI
-		noAccountCode, noAccountMessage = "seedance_no_eligible_account", "No eligible Seedance accounts"
 	}
 	streamStarted := false
 	defer h.recoverResponsesPanic(c, &streamStarted)
@@ -141,16 +160,45 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	videoBillingModel := ""
 	var queuePayload []byte
 	videoCreate := endpoint == service.GrokMediaEndpointVideosGenerations
-	yyOfficial := videoCreate && apiKey.Group != nil && apiKey.Group.VideoProvider == service.GroupVideoProviderYY2Official
-	yyCommon := videoCreate && apiKey.Group != nil && apiKey.Group.VideoProvider == service.GroupVideoProviderYY2Common
+	managedVideo := videoCreate && (service.IsYYVideoModel(requestModel) || service.IsYYCommonVideoModel(requestModel) || service.IsSeedanceQueueModel(requestModel) || service.IsMuseVideoModel(requestModel))
+	var videoEndpoint service.OpenAIEndpointCapability
+	if managedVideo {
+		if apiKey.Group == nil || (apiKey.Group.Platform != service.PlatformOpenAI && apiKey.Group.Platform != service.PlatformComposite) ||
+			!apiKey.Group.ModelAllowlist.Allows(requestModel) || !service.GroupAllowsImageGeneration(apiKey.Group) {
+			h.errorResponse(c, http.StatusForbidden, "permission_error", "Video generation is not enabled for this model in the current group.")
+			return
+		}
+		ctx := c.Request.Context()
+		if idem := c.GetHeader("Idempotency-Key"); idem != "" && len(idem) <= 256 && h.seedanceQueue != nil {
+			videoEndpoint, err = h.seedanceQueue.ReplayEndpoint(ctx, apiKey, idem)
+		}
+		if videoEndpoint == "" && err == nil {
+			videoEndpoint, err = h.gatewayService.ResolveVideoEndpoint(ctx, apiKey, requestModel)
+		}
+		if err != nil {
+			if errors.Is(err, service.ErrVideoStudioModelNotAllowed) {
+				h.errorResponse(c, http.StatusForbidden, "permission_error", "Video model is not available for this group.")
+			} else if errors.Is(err, service.ErrNoAvailableAccounts) {
+				reqLog.Warn("video.account_select_failed", zap.Error(err), zap.String("model", requestModel))
+				markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
+				noAccount()
+			} else {
+				h.seedanceQueueError(c, err)
+			}
+			return
+		}
+		c.Request = c.Request.WithContext(service.WithVideoEndpoint(ctx, videoEndpoint))
+	}
+	yyOfficial := videoEndpoint == service.OpenAIEndpointCapabilityYY2OfficialVideo
+	yyCommon := videoEndpoint == service.OpenAIEndpointCapabilityYY2CommonVideo
 	yyCreate := yyOfficial || yyCommon
-	queueCreate := yyCreate || (videoCreate && service.IsSeedanceQueueModel(requestModel))
-	legacyMuse := videoCreate && !queueCreate && service.IsMuseVideoModel(requestModel)
+	queueCreate := yyCreate || videoEndpoint == service.OpenAIEndpointCapabilitySeedanceQueue
+	legacyMuse := videoEndpoint == service.OpenAIEndpointCapabilityMuseVideo
 	omniCreate := videoCreate && !queueCreate && service.IsGeminiOmniVideoModel(requestModel)
 	var queuePricingTier string
 	if queueCreate {
 		if apiKey.Group == nil || (apiKey.Group.Platform != service.PlatformOpenAI && apiKey.Group.Platform != service.PlatformComposite) {
-			h.errorResponse(c, http.StatusForbidden, "permission_error", "This video provider requires an OpenAI or composite group")
+			h.errorResponse(c, http.StatusForbidden, "permission_error", "Video generation is not enabled for this group.")
 			return
 		}
 		if !apiKey.Group.ModelAllowlist.Allows(requestModel) {
@@ -161,24 +209,21 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		switch {
 		case yyCommon:
 			if !service.IsYYCommonVideoModel(requestModel) {
-				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not available on the YY2IMG common video route")
+				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Video model is not available for this group.")
 				return
 			}
 			requestInfo, queuePayload, err = service.ParseYYCommonVideoRequest(contentType, body)
 			if err == nil {
 				queuePricingTier = service.YYCommonVideoPricingTier(requestModel, queuePayload)
 			}
-			noAccountCode, noAccountMessage = "yy_common_video_no_eligible_account", "No eligible YY2IMG common video accounts"
 		case yyOfficial:
 			if !service.IsYYVideoModel(requestModel) {
-				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not available on the YY2IMG official video route")
+				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Video model is not available for this group.")
 				return
 			}
 			requestInfo, queuePayload, err = service.ParseYYVideoRequest(contentType, body)
-			noAccountCode, noAccountMessage = "yy_video_no_eligible_account", "No eligible YY2IMG official video accounts"
 		default:
 			requestInfo, queuePayload, err = service.ParseSeedanceQueueRequest(contentType, body)
-			noAccountCode, noAccountMessage = "seedance_queue_no_eligible_account", "No eligible Seedance async video accounts"
 		}
 		if err != nil {
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -193,7 +238,6 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		}
 		requestModel = requestInfo.Model
 		platform = service.PlatformOpenAI
-		noAccountCode, noAccountMessage = "muse_video_no_eligible_account", "No eligible Muse video API-key accounts"
 	}
 	if omniCreate {
 		requestInfo, err = service.ParseGeminiOmniVideoRequest(body)
@@ -203,7 +247,6 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		}
 		requestModel = requestInfo.Model
 		platform = service.PlatformGemini
-		noAccountCode, noAccountMessage = "gemini_omni_video_no_eligible_account", "No eligible Gemini Omni video API-key accounts"
 	}
 	lookupTask := videoRecord
 	if endpoint.IsVideoLookupRequest() && !endpoint.IsSeedance() {
@@ -472,12 +515,14 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			}
 			reqLog.Warn("grok_media.account_select_failed",
 				zap.Error(err),
+				zap.String("required_capability", string(requiredCapability)),
+				zap.String("routing_model", routingModel),
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
 			if endpoint.IsGenerationRequest() && errors.Is(err, service.ErrNoAvailableAccounts) &&
 				(len(failedAccountIDs) == 0 || (mediaEligibilityRejected && lastFailoverErr == nil)) {
 				markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
-				h.errorResponse(c, http.StatusServiceUnavailable, noAccountCode, noAccountMessage)
+				noAccount()
 				return
 			}
 			if len(failedAccountIDs) == 0 {
@@ -498,7 +543,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		if selection == nil || selection.Account == nil {
 			if endpoint.IsGenerationRequest() {
 				markOpsRoutingCapacityLimited(c)
-				h.errorResponse(c, http.StatusServiceUnavailable, noAccountCode, noAccountMessage)
+				noAccount()
 				return
 			}
 			cls := classifyNoAccountErrorFromGin(c, h.gatewayService, apiKey, requestModel, routingModel, platform)
@@ -546,7 +591,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 				)
 				if switchCount >= maxAccountSwitches {
 					markOpsRoutingCapacityLimited(c)
-					h.errorResponse(c, http.StatusServiceUnavailable, "grok_media_no_eligible_account", "No eligible Grok media accounts")
+					noAccount()
 					return
 				}
 				switchCount++
@@ -588,6 +633,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			return
 		}
 		forwardStart := time.Now()
+		forwardAttempted = true
 		writerSizeBeforeForward := c.Writer.Size()
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			defer releaseAccount()

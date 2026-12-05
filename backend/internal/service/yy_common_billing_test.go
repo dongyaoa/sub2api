@@ -65,9 +65,11 @@ func TestYYCommonVideoSettlementUsesAcceptedTierOnce(t *testing.T) {
 			billing := &openAIRecordUsageBillingRepoStub{}
 			gateway := newOpenAIRecordUsageServiceWithBillingRepoForTest(usage, billing, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
 			account := seedanceTestAccount()
-			account.Credentials["base_url"] = "https://video.example"
-			account.Credentials["openai_capabilities"] = []string{string(OpenAIEndpointCapabilityYY2CommonVideo)}
-			gateway.accountRepo = &openAIRecordUsageAccountRepoStub{account: account}
+			account.Credentials["base_url"] = "https://api.yy2img.ai"
+			delete(account.Credentials, "openai_capabilities")
+			delete(account.Credentials, "model_mapping")
+			account.Status, account.Schedulable, account.GroupIDs = StatusActive, true, []int64{groupID}
+			gateway.accountRepo = schedulerGroupAwareOpenAIAccountRepo{schedulerTestOpenAIAccountRepo{accounts: []Account{*account}}}
 			gateway.resolver = newOpenAIImageChannelPricingResolverForTest(t, groupID, tc.model, tc.price)
 			cache := gateway.resolver.channelService.cache.Load().(*channelCache)
 			card := cache.pricingByGroupModel[channelModelKey{groupID: groupID, model: tc.model}]
@@ -80,8 +82,9 @@ func TestYYCommonVideoSettlementUsesAcceptedTierOnce(t *testing.T) {
 			require.Len(t, quote.Tiers, 1)
 			require.Equal(t, tc.price*2, quote.Tiers[tc.tier].UnitPrice)
 			key.Group.VideoProvider = GroupVideoProviderYY2Official
-			_, err = gateway.VideoStudioPricing(ctx, key, tc.model)
-			require.ErrorIs(t, err, ErrVideoStudioModelNotAllowed)
+			resolved, err := gateway.VideoStudioPricing(ctx, key, tc.model)
+			require.NoError(t, err)
+			require.Equal(t, quote.BillingMode, resolved.BillingMode, "legacy group policy cannot override the account's protocol")
 			key.Group.VideoProvider = GroupVideoProviderYY2Common
 			payload := []byte(fmt.Sprintf(`{"model":%q,"resolution":%q,"duration_seconds":%d,"aspect_ratio":"16:9","prompt":"test"}`, tc.model, tc.resolution, tc.seconds))
 			est, priced := gateway.EstimateInflightReservation(ctx, key, InflightEstimateRequest{Kind: InflightEstimateVideo, Model: tc.model, VideoDurationSeconds: tc.seconds, VideoResolution: tc.resolution, VideoPricingTier: YYCommonVideoPricingTier(tc.model, payload)})

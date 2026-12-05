@@ -44,6 +44,12 @@ func CORS(cfg config.CORSConfig) gin.HandlerFunc {
 	}
 
 	allowedSet := make(map[string]struct{}, len(allowedOrigins))
+	videoOrigins := make(map[string]struct{}, len(cfg.VideoAllowedOrigins))
+	for _, origin := range normalizeOrigins(cfg.VideoAllowedOrigins) {
+		if origin != "" && origin != "*" {
+			videoOrigins[origin] = struct{}{}
+		}
+	}
 	for _, origin := range allowedOrigins {
 		if origin == "" || origin == "*" {
 			continue
@@ -89,6 +95,35 @@ func CORS(cfg config.CORSConfig) gin.HandlerFunc {
 			return
 		}
 		origin := strings.TrimSpace(c.GetHeader("Origin"))
+		_, globallyAllowed := allowedSet[origin]
+		if _, ok := videoOrigins[origin]; ok && !allowAll && !globallyAllowed {
+			path := c.Request.URL.EscapedPath()
+			method := ""
+			switch {
+			case path == "/v1/videos":
+				method = http.MethodPost
+			case path == "/v1/models" || strings.HasPrefix(path, "/v1/videos/"):
+				method = http.MethodGet
+			}
+			want := c.Request.Method
+			if want == http.MethodOptions {
+				want = c.GetHeader("Access-Control-Request-Method")
+			}
+			if method != "" && want == method {
+				c.Header("Access-Control-Allow-Origin", origin)
+				c.Writer.Header().Add("Vary", "Origin")
+				c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, Range, Accept")
+				c.Header("Access-Control-Allow-Methods", method+", OPTIONS")
+				c.Header("Access-Control-Expose-Headers", "Content-Type, Content-Length, Content-Range, X-Request-Id, Retry-After")
+				c.Header("Access-Control-Max-Age", "600")
+				if c.Request.Method == http.MethodOptions {
+					c.AbortWithStatus(http.StatusNoContent)
+					return
+				}
+				c.Next()
+				return
+			}
+		}
 		originAllowed := allowAll
 		if origin != "" && !allowAll {
 			_, originAllowed = allowedSet[origin]

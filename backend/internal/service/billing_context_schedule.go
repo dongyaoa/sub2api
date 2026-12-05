@@ -39,7 +39,8 @@ type TimePricingPeriod struct {
 	Multiplier float64
 }
 
-// TimePricingSchedule 分组+模型生效的分时倍率（仅列出倍率 ≠ 1 的时段，按开始时间升序）。
+// TimePricingSchedule 分组/渠道模型的分时倍率，按开始时间升序。
+// 渠道目录保留显式配置的倍率 1 时段；实收阶梯查询仅列出倍率不为 1 的时段。
 // WeekdaysOnly 为 true 时时段仅周一至周五生效，周末整天按标准价计费。
 type TimePricingSchedule struct {
 	Timezone     string
@@ -133,6 +134,43 @@ func (s *BillingService) ResolveContextPricingSchedule(ctx context.Context, reso
 	applyContextTierLabels(tiers, plan)
 
 	return &ContextPricingSchedule{Basis: ContextPricingBasisWholeRequest, Tiers: tiers, TimePricing: resolvedTimePricingSchedule(resolved)}, nil
+}
+
+// ChannelModelTimePricingSchedule 返回渠道价卡的有效分时配置，供渠道目录展示。
+// 保留所有显式配置的合法时段，包括倍率为 1 的基准/低谷窗口。
+// 不计算当前实付价，也不套用分组倍率。只有该渠道 token 价卡实际用于计费时，
+// 返回的时段才生效；分组价卡覆盖等请求级规则仍由定价解析器决定。
+func ChannelModelTimePricingSchedule(pricing *ChannelModelPricing) *TimePricingSchedule {
+	if pricing == nil || (pricing.BillingMode != "" && pricing.BillingMode != BillingModeToken) {
+		return nil
+	}
+	cfg := pricing.TimePricing
+	if cfg == nil || len(cfg.Periods) == 0 {
+		return nil
+	}
+	if _, err := loadChannelTimePricingLocation(cfg.Timezone); err != nil {
+		return nil
+	}
+	if _, err := parseChannelTimePeriods(cfg.Periods); err != nil {
+		return nil
+	}
+	periods := append([]ChannelTimePricingPeriod(nil), cfg.Periods...)
+	// 校验已保证 HH:mm[:ss] 的补零格式且起点不重叠，字符串排序即时间排序。
+	// 排序副本以保留原始的分钟/秒格式，不改变渠道配置。
+	sort.SliceStable(periods, func(i, j int) bool { return periods[i].StartTime < periods[j].StartTime })
+	out := &TimePricingSchedule{
+		Timezone:     cfg.Timezone,
+		WeekdaysOnly: cfg.WeekdaysOnly,
+		Periods:      make([]TimePricingPeriod, 0, len(periods)),
+	}
+	for _, period := range periods {
+		out.Periods = append(out.Periods, TimePricingPeriod{
+			StartTime:  period.StartTime,
+			EndTime:    period.EndTime,
+			Multiplier: period.Multiplier,
+		})
+	}
+	return out
 }
 
 // resolvedTimePricingSchedule 列出计费会生效的分时倍率时段。

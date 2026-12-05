@@ -180,7 +180,7 @@ export default {
         inclusive: '(inclusive)',
         addInterval: 'Add Interval',
         requestTiers: 'Request Tiers',
-        yyVideoRequestTiers: 'Video task tier labels: {tiers}. Enter the price of one successful task per row.',
+        videoRequestTiers: 'Tier labels for duration or reference-based pricing: {tiers}. Enter a price per successful task, or use the default price for a flat rate.',
         imageTiers: 'Image Tiers (Per Request)',
         videoTiers: 'Video Resolution Tiers (Per Second)',
         addTier: 'Add Tier',

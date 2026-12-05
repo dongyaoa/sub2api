@@ -348,6 +348,34 @@ func TestAdminServiceBulkUpdateAccounts_NormalizesOpenAISettings(t *testing.T) {
 	require.Nil(t, repo.lastBulkUpdate.Extra["openai_responses_mode"])
 }
 
+func TestAdminServiceBulkUpdateAccounts_PersistsVideoEndpointCapabilities(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		submitted []any
+		saved     []string
+	}{
+		{"video only", []any{"yy2_common_video"}, []string{"yy2_common_video"}},
+		{"chat and video", []any{"yy2_official_video", "chat_completions"}, []string{"chat_completions", "yy2_official_video"}},
+		{"default endpoints and optional video", []any{"embeddings", "seedance_queue", "chat_completions"}, []string{"chat_completions", "embeddings", "seedance_queue"}},
+		{"all video endpoints", []any{"yy2_common_video", "seedance", "yy2_official_video", "seedance_queue", "seedance"}, []string{"seedance", "seedance_queue", "yy2_official_video", "yy2_common_video"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{
+				{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
+				{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
+			}}
+			svc := &adminServiceImpl{accountRepo: repo}
+			result, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
+				AccountIDs:  []int64{1, 2},
+				Credentials: map[string]any{openAIEndpointCapabilitiesCredentialKey: tc.submitted},
+			})
+			require.NoError(t, err)
+			require.Equal(t, 2, result.Success)
+			require.Equal(t, tc.saved, repo.lastBulkUpdate.Credentials[openAIEndpointCapabilitiesCredentialKey])
+		})
+	}
+}
+
 func TestAdminServiceBulkUpdateAccounts_AcceptsLongContextAccountTypes(t *testing.T) {
 	for _, accountType := range []string{AccountTypeOAuth, AccountTypeSetupToken, AccountTypeAPIKey} {
 		t.Run(accountType, func(t *testing.T) {

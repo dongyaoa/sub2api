@@ -64,7 +64,7 @@ func (r *seedanceWorkerStore) Create(_ context.Context, task *SeedanceQueueTask)
 	return task, nil
 }
 
-func (r *seedanceWorkerStore) ClaimDue(ctx context.Context, token string, _ time.Duration) (*SeedanceQueueTask, error) {
+func (r *seedanceWorkerStore) ClaimDue(ctx context.Context, token string, _, _ time.Duration) (*SeedanceQueueTask, error) {
 	select {
 	case task := <-r.due:
 		task.LeaseToken = token

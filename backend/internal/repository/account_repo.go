@@ -3203,6 +3203,40 @@ func ollamaCloudUsageSnapshotClearRequested(extra map[string]any) bool {
 	return ok && value == nil
 }
 
+// A bulk edit of the visible text/embedding endpoints must retain each row's
+// video capabilities. Old accounts store these as arrays or boolean objects.
+// Explicit video selections from older clients still replace the full list.
+func bulkAccountCredentialsExpression(patch map[string]any, placeholder string) string {
+	merged := "COALESCE(credentials, '{}'::jsonb) || " + placeholder + "::jsonb"
+	raw, exists := patch["openai_capabilities"]
+	if !exists {
+		return merged
+	}
+	if raw != nil {
+		caps, normalized := raw.([]string)
+		if !normalized {
+			return merged
+		}
+		for _, cap := range caps {
+			if cap != "chat_completions" && cap != "embeddings" {
+				return merged
+			}
+		}
+	}
+	// When the text endpoints are defaulted, the patch contains JSON null.
+	// Materialize that default only for rows with flags that need retaining.
+	return `COALESCE((SELECT jsonb_set((` + merged + `), '{openai_capabilities}',
+		COALESCE(NULLIF(` + placeholder + `::jsonb->'openai_capabilities', 'null'::jsonb),
+			'["chat_completions","embeddings"]'::jsonb) || jsonb_agg(cap ORDER BY ord))
+		FROM unnest(ARRAY['seedance','seedance_queue','yy2_official_video','yy2_common_video'])
+			WITH ORDINALITY AS legacy(cap, ord)
+		WHERE CASE jsonb_typeof(credentials->'openai_capabilities')
+			WHEN 'array' THEN (credentials->'openai_capabilities') ? cap
+			WHEN 'object' THEN credentials->'openai_capabilities'->cap = 'true'::jsonb
+			ELSE false END
+		HAVING COUNT(*) > 0), (` + merged + `))`
+}
+
 func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates service.AccountBulkUpdate) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -3280,7 +3314,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			return 0, err
 		}
 		credentialPlaceholder = "$" + itoa(idx)
-		setClauses = append(setClauses, "credentials = COALESCE(credentials, '{}'::jsonb) || "+credentialPlaceholder+"::jsonb")
+		setClauses = append(setClauses, "credentials = "+bulkAccountCredentialsExpression(updates.Credentials, credentialPlaceholder))
 		args = append(args, payload)
 		idx++
 	}

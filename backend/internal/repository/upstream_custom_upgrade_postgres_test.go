@@ -268,6 +268,36 @@ INSERT INTO intelligence_monitor_plans(id,name,source_type,group_id,local_api_ke
 	require.Equal(t, "gpt-6.1-sol", model, "replay must preserve newly configured monitoring")
 	assertUpgradedCustomMediaBatchBilling(t, ctx, db)
 	assertUpgradedOfficialVideoGroup(t, ctx, db)
+	assertLegacyVideoFlagsSurviveBulkTextEdit(t, ctx, db)
+}
+
+func assertLegacyVideoFlagsSurviveBulkTextEdit(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	_, err := db.ExecContext(ctx, `INSERT INTO accounts(id,name,platform,type,credentials) VALUES
+		(93010,'video array','openai','apikey','{"openai_capabilities":["chat_completions","yy2_common_video"]}'),
+		(93011,'video object','openai','apikey','{"openai_capabilities":{"seedance_queue":true,"yy2_common_video":false}}'),
+		(93012,'no video','openai','apikey','{}')`)
+	require.NoError(t, err)
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	repo := NewAccountRepository(client, db, nil)
+	for _, tc := range []struct {
+		caps any
+		want []string
+	}{
+		{[]string{"embeddings"}, []string{`["embeddings","yy2_common_video"]`, `["embeddings","seedance_queue"]`, `["embeddings"]`}},
+		{nil, []string{`["chat_completions","embeddings","yy2_common_video"]`, `["chat_completions","embeddings","seedance_queue"]`, `null`}},
+	} {
+		changed, err := repo.BulkUpdate(ctx, []int64{93010, 93011, 93012}, service.AccountBulkUpdate{
+			Credentials: map[string]any{"openai_capabilities": tc.caps},
+		})
+		require.NoError(t, err)
+		require.EqualValues(t, 3, changed)
+		for i, want := range tc.want {
+			var caps string
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT credentials->'openai_capabilities' FROM accounts WHERE id=$1`, 93010+i).Scan(&caps))
+			require.JSONEq(t, want, caps)
+		}
+	}
 }
 
 func assertUpgradedOfficialVideoGroup(t *testing.T, ctx context.Context, db *sql.DB) {

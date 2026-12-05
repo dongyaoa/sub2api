@@ -3,21 +3,88 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
+// yyCreateDiagnostic returns bounded, operator-only evidence. Neither provider
+// text, URLs, headers, credentials nor the generation prompt enter these fields.
+func yyCreateDiagnostic(err error) (string, int) {
+	var e *SeedanceQueueHTTPError
+	if errors.As(err, &e) {
+		if e.diagnosticReason != "" {
+			return e.diagnosticReason, e.upstreamStatus
+		}
+		if e.upstreamStatus > 0 {
+			return "upstream_http_error", e.upstreamStatus
+		}
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "transport_canceled", 0
+	case errors.Is(err, context.DeadlineExceeded):
+		return "transport_timeout", 0
+	default:
+		return "transport_failure", 0
+	}
+}
+
+// A typed DNS/dial/certificate error before any connection was acquired
+// cannot have submitted the POST. EOF, read timeouts, resets and failures
+// on previously acquired connections have no such guarantee.
+func yyTransportFailure(err error, connected bool) (reason string, notSent bool) {
+	var preflight *HTTPUpstreamPreflightError
+	if errors.As(err, &preflight) {
+		switch preflight.Stage {
+		case "host_validation":
+			var dns *net.DNSError
+			if errors.As(err, &dns) {
+				return "transport_dns", true
+			}
+			return "preflight_host_validation", true
+		case "client_setup":
+			return "preflight_client_setup", true
+		}
+	}
+	var dns *net.DNSError
+	var op *net.OpError
+	var certificate *tls.CertificateVerificationError
+	var authority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var netErr net.Error
+	switch {
+	case errors.As(err, &dns):
+		return "transport_dns", !connected
+	case errors.As(err, &op) && op.Op == "dial":
+		return "transport_dial", !connected
+	case errors.As(err, &certificate) || errors.As(err, &authority) || errors.As(err, &hostname) || errors.As(err, &invalid):
+		return "transport_tls", !connected
+	case errors.Is(err, context.Canceled):
+		return "transport_canceled", false
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
+		return "transport_timeout", false
+	default:
+		return "transport_failure", false
+	}
+}
+
 func (s *OpenAIGatewayService) yyVideoRequest(ctx context.Context, account *Account, model, id string, payload []byte, content bool, byteRange string) (*http.Response, error) {
 	create := id == "" && !content
 	configError := func(message string) error {
-		return &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: message, permanent: create}
+		return &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: message, permanent: create, diagnosticReason: "configuration_invalid"}
 	}
 	if account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey || (!IsYYVideoModel(model) && !IsYYCommonVideoModel(model)) {
 		return nil, configError("invalid YY video account or model")
@@ -62,6 +129,19 @@ func (s *OpenAIGatewayService) yyVideoRequest(ctx context.Context, account *Acco
 		req.Header.Set("Accept", "video/*, application/octet-stream")
 	}
 	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	var gotConn atomic.Bool
+	if create {
+		// YY does not guarantee idempotency. A header override must not
+		// accidentally enable automatic POST replay in Go's transport.
+		for name := range req.Header {
+			if strings.EqualFold(name, "Idempotency-Key") || strings.EqualFold(name, "X-Idempotency-Key") {
+				delete(req.Header, name)
+			}
+		}
+		req.GetBody = nil
+		trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { gotConn.Store(true) }}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+	}
 	if content && byteRange != "" {
 		req.Header.Set("Range", byteRange)
 	}
@@ -71,6 +151,15 @@ func (s *OpenAIGatewayService) yyVideoRequest(ctx context.Context, account *Acco
 	}
 	resp, err := s.httpUpstream.Do(req, proxy, account.ID, account.Concurrency)
 	if err != nil {
+		if create {
+			reason, notSent := yyTransportFailure(err, gotConn.Load())
+			failure := &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "YY video connection failed", diagnosticReason: reason, permanent: notSent}
+			// Preserve cancellation checks without exposing URLs in transport errors.
+			if ctx.Err() != nil {
+				return nil, errors.Join(failure, ctx.Err())
+			}
+			return nil, failure
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -98,14 +187,25 @@ func (s *OpenAIGatewayService) yyVideoRequest(ctx context.Context, account *Acco
 			msg = seedanceQueueErrorMessage(data, token, msg)
 		}
 	}
-	return nil, &SeedanceQueueHTTPError{StatusCode: code, Message: msg, upstreamStatus: actual}
+	return nil, &SeedanceQueueHTTPError{StatusCode: code, Message: msg, upstreamStatus: actual, diagnosticReason: "upstream_http_error"}
 }
 
 func yyReadVideoObject(resp *http.Response) ([]byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 	data, err := readUpstreamResponseBodyLimited(resp.Body, 1<<20)
-	if err != nil || !gjson.ValidBytes(data) || !gjson.ParseBytes(data).IsObject() {
-		return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid YY video response"}
+	reason := ""
+	switch {
+	case errors.Is(err, ErrUpstreamResponseBodyTooLarge):
+		reason = "response_too_large"
+	case err != nil:
+		reason = "response_read_failed"
+	case !gjson.ValidBytes(data):
+		reason = "response_invalid_json"
+	case !gjson.ParseBytes(data).IsObject():
+		reason = "response_not_object"
+	}
+	if reason != "" {
+		return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid YY video response", diagnosticReason: reason, upstreamStatus: resp.StatusCode}
 	}
 	return data, nil
 }
@@ -121,13 +221,13 @@ func IsDefinitiveYYCreateRejection(err error) bool {
 // task worker persists its attempt before this POST and never replays it.
 func (s *OpenAIGatewayService) CreateYYVideo(ctx context.Context, account *Account, model string, payload []byte, _ string) (string, error) {
 	if !IsYYVideoModel(model) && !IsYYCommonVideoModel(model) {
-		return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid YY video model", permanent: true}
+		return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid YY video model", permanent: true, diagnosticReason: "configuration_invalid"}
 	}
 	if gjson.GetBytes(payload, "model").String() != model {
 		var err error
 		payload, err = sjson.SetBytes(payload, "model", model)
 		if err != nil {
-			return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadRequest, Message: "Invalid YY video model mapping", permanent: true}
+			return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadRequest, Message: "Invalid YY video model mapping", permanent: true, diagnosticReason: "configuration_invalid"}
 		}
 	}
 	resp, err := s.yyVideoRequest(ctx, account, model, "", payload, false, "")
@@ -140,8 +240,17 @@ func (s *OpenAIGatewayService) CreateYYVideo(ctx context.Context, account *Accou
 	}
 	raw := gjson.GetBytes(data, "id")
 	id := strings.TrimSpace(raw.String())
-	if raw.Type != gjson.String || id == "" || validateUpstreamPathSegment("YY video ID", id) != nil {
-		return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "YY video returned an invalid task ID"}
+	reason := ""
+	switch {
+	case !raw.Exists():
+		reason = "task_id_missing"
+	case raw.Type != gjson.String:
+		reason = "task_id_not_string"
+	case id == "" || validateUpstreamPathSegment("YY video ID", id) != nil:
+		reason = "task_id_invalid"
+	}
+	if reason != "" {
+		return "", &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "YY video returned an invalid task ID", diagnosticReason: reason, upstreamStatus: resp.StatusCode}
 	}
 	return id, nil
 }
@@ -166,6 +275,9 @@ func (s *OpenAIGatewayService) GetYYVideoStatus(ctx context.Context, account *Ac
 		Progress:    min(100, max(0, int(gjson.GetBytes(data, "progress").Int()))),
 		CreatedAt:   gjson.GetBytes(data, "created_at").Int(),
 		CompletedAt: gjson.GetBytes(data, "completed_at").Int(),
+	}
+	if returnedModel := gjson.GetBytes(data, "model"); returnedModel.Type == gjson.String {
+		st.Model = returnedModel.String()
 	}
 	switch st.State {
 	case "queued", "in_progress", "completed":

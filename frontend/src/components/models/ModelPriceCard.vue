@@ -12,7 +12,9 @@
           <PlatformIcon :platform="model.platform as GroupPlatform" size="sm" />
           <span>{{ model.platform }}</span>
         </div>
-        <div class="type-badge">{{ billingModeLabel }}</div>
+        <div class="type-badge">
+          {{ billingModeLabel }}<template v-if="timePricing"> · {{ t('modelSquare.timeBasePrice') }}</template>
+        </div>
       </div>
 
       <div class="title-row">
@@ -70,6 +72,31 @@
       </div>
     </div>
 
+    <section v-if="timePricing" class="time-pricing-panel" :aria-label="t('modelSquare.peakTimePricing')">
+      <div class="time-pricing-heading">
+        <h3 class="time-pricing-title">
+          <Icon name="clock" size="xs" aria-hidden="true" />
+          {{ t('modelSquare.peakTimePricing') }}
+        </h3>
+        <span class="time-pricing-note">{{ t(timePricing.weekdays_only ? 'modelSquare.timeWeekdays' : 'modelSquare.timeDaily') }} · {{ timePricing.timezone }}</span>
+      </div>
+      <div v-for="rate in peakRateGroups" :key="rate.id" :data-time-price-period="rate.id" class="time-price-period">
+        <div class="time-price-period-heading">
+          <div class="time-period-windows">
+            <span v-for="window in rate.windows" :key="window" class="time-period-window">{{ window }}</span>
+            <span class="time-period-factor">×{{ rate.multiplier }}</span>
+          </div>
+          <span v-if="timeBaseRows.length" class="time-price-unit" :title="t('modelSquare.timePriceUnit')" aria-hidden="true">/ 1M</span>
+        </div>
+        <dl v-if="timeBaseRows.length" class="time-price-list" :aria-label="t('modelSquare.timePriceUnit')">
+          <div v-for="row in timeBaseRows" :key="row.key" class="time-price-item">
+            <dt class="time-price-label">{{ row.label }}</dt>
+            <dd class="time-price-value">{{ primaryPrice(row.value, row.scale, rate.multiplier) }}</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
     <footer class="card-footer">
       <div class="footer-left">
         <span class="status-dot"></span>
@@ -81,7 +108,7 @@
           type="button"
           class="tier-btn"
           :title="t('modelSquare.tierPricing', { count: pricing.intervals.length })"
-          @click="showIntervals = true"
+          @click="openIntervals"
         >
           <Icon name="chart" size="xs" />
         </button>
@@ -103,7 +130,7 @@
         :aria-label="t('modelSquare.tierDialogTitle', { model: model.name })"
         @click.self="showIntervals = false"
       >
-        <div class="max-h-[min(80vh,680px)] w-full max-w-2xl overflow-hidden rounded-lg bg-white shadow-2xl dark:bg-dark-900">
+        <div class="flex max-h-[min(80vh,680px)] w-full max-w-2xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl dark:bg-dark-900">
           <div class="flex items-center justify-between gap-3 border-b border-gray-200 px-5 py-4 dark:border-dark-700">
             <div class="min-w-0">
               <h2 class="truncate text-base font-semibold text-gray-900 dark:text-white">{{ model.name }}</h2>
@@ -119,7 +146,23 @@
             </button>
           </div>
 
-          <div class="overflow-auto p-5">
+          <div v-if="timePricing" class="border-b border-gray-200 px-5 py-3 dark:border-dark-700">
+            <label class="flex flex-wrap items-center gap-2 text-xs font-medium text-gray-600 dark:text-gray-300">
+              {{ t('modelSquare.timeTierPeriod') }}
+              <select v-model="tierTimePeriod" class="input !w-auto min-w-0 max-w-full !py-1.5 !text-xs">
+                <option value="standard">{{ t('modelSquare.timeBasePrice') }}</option>
+                <option v-for="period in timePricePeriods" :key="period.id" :value="period.id">
+                  {{ t('modelSquare.peakTimePricing') }} · {{ period.window }} · ×{{ period.multiplier }}
+                </option>
+              </select>
+            </label>
+            <p class="mt-2 break-words text-xs text-gray-500 dark:text-gray-400">
+              {{ timePricing.timezone }} · {{ t(timePricing.weekdays_only ? 'modelSquare.timeWeekdays' : 'modelSquare.timeDaily') }}
+              ({{ t('modelSquare.timePriceUnit') }})
+            </p>
+          </div>
+
+          <div class="min-h-0 overflow-auto p-5">
             <table class="w-full min-w-[560px] text-left text-xs">
               <thead class="text-gray-500 dark:text-gray-400">
                 <tr class="border-b border-gray-200 dark:border-dark-700">
@@ -131,13 +174,15 @@
                     <th class="px-2 py-2 font-medium">{{ t('modelSquare.input') }}</th>
                     <th class="px-2 py-2 font-medium">{{ t('modelSquare.output') }}</th>
                     <th class="px-2 py-2 font-medium">{{ t('modelSquare.cacheWrite') }}</th>
+                    <th v-if="showTierCache1h" class="px-2 py-2 font-medium">{{ t('modelSquare.timeCacheWrite1h') }}</th>
+                    <th v-if="showTierCache12h" class="px-2 py-2 font-medium">{{ t('modelSquare.timeCacheWrite12h') }}</th>
                     <th class="px-2 py-2 font-medium">{{ t('modelSquare.cacheRead') }}</th>
                   </template>
                 </tr>
               </thead>
               <tbody>
                 <tr
-                  v-for="(interval, index) in pricing.intervals"
+                  v-for="(interval, index) in tierIntervals"
                   :key="index"
                   class="border-b border-gray-100 last:border-0 dark:border-dark-800"
                 >
@@ -151,10 +196,12 @@
                     </td>
                   </template>
                   <template v-else>
-                    <td class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.input_price, 1_000_000) }}</td>
-                    <td class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.output_price, 1_000_000) }}</td>
-                    <td class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.cache_write_price, 1_000_000) }}</td>
-                    <td class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.cache_read_price, 1_000_000) }}</td>
+                    <td class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.input_price, 1_000_000, tierTimeMultiplier) }}</td>
+                    <td class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.output_price, 1_000_000, tierTimeMultiplier) }}</td>
+                    <td class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.cache_write_price, 1_000_000, tierTimeMultiplier) }}</td>
+                    <td v-if="showTierCache1h" class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.cache_write_1h_price ?? null, 1_000_000, tierTimeMultiplier) }}</td>
+                    <td v-if="showTierCache12h" class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.cache_write_12h_price ?? null, 1_000_000, tierTimeMultiplier) }}</td>
+                    <td class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">{{ primaryPrice(interval.cache_read_price, 1_000_000, tierTimeMultiplier) }}</td>
                   </template>
                 </tr>
               </tbody>
@@ -167,13 +214,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import modelSquareMessages from '@/i18n/modelSquare'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { platformTextClass } from '@/utils/platformColors'
+import { resolveIntervalPrices } from '@/utils/pricing'
 import { formatModelPrice, type EffectiveMultiplier, type ModelPricingVariant, type ModelSquareModel } from '@/utils/modelSquare'
 import {
   BILLING_MODE_IMAGE,
@@ -195,6 +243,13 @@ const { t } = useI18n({ useScope: 'local', messages: modelSquareMessages })
 const { copyToClipboard } = useClipboard()
 const showIntervals = ref(false)
 const pricing = computed(() => props.variant?.pricing ?? null)
+const timePricing = computed(() => {
+  const current = pricing.value
+  return current?.billing_mode === BILLING_MODE_TOKEN && current.time_pricing?.periods.length
+    ? current.time_pricing
+    : null
+})
+const tierTimePeriod = ref('standard')
 // Image and per-second video prices stay at their configured unit prices.
 const showAdjustedPrice = computed(() =>
   props.showMultiplier &&
@@ -354,6 +409,60 @@ const priceRows = computed<PriceRow[]>(() => {
   return rows
 })
 
+type TimePriceRow = Pick<PriceRow, 'key' | 'label' | 'scale'> & { value: number }
+
+const timeBaseRows = computed<TimePriceRow[]>(() => {
+  const current = pricing.value
+  if (!current) return []
+  return [
+    ...priceRows.value,
+    { key: 'cacheWrite1h', label: t('modelSquare.timeCacheWrite1h'), value: current.cache_write_1h_price, scale: 1_000_000 },
+    { key: 'cacheWrite12h', label: t('modelSquare.timeCacheWrite12h'), value: current.cache_write_12h_price, scale: 1_000_000 },
+  ].filter((row): row is TimePriceRow => row.value != null)
+})
+
+const timePricePeriods = computed(() =>
+  (timePricing.value?.periods ?? []).map((period, index) => ({
+    id: String(index),
+    window: `${formatTime(period.start_time)}–${formatTime(period.end_time.replace(/^00(?=:00(?::00)?$)/, '24'))}`,
+    multiplier: period.multiplier,
+  })),
+)
+
+function formatTime(time: string): string {
+  return time.replace(/^(\d{2}:\d{2}):00$/, '$1')
+}
+
+const peakRateGroups = computed(() => {
+  const rates = new Map<number, { id: string; multiplier: number; windows: string[] }>()
+  for (const period of timePricePeriods.value) {
+    const rate = rates.get(period.multiplier)
+    if (rate) rate.windows.push(period.window)
+    else rates.set(period.multiplier, { id: period.id, multiplier: period.multiplier, windows: [period.window] })
+  }
+  return [...rates.values()]
+})
+
+const tierTimeMultiplier = computed(() =>
+  timePricePeriods.value.find((period) => period.id === tierTimePeriod.value)?.multiplier ?? 1,
+)
+const tierIntervals = computed(() => {
+  const current = pricing.value
+  if (!current) return []
+  return timePricing.value
+    ? current.intervals.map((interval) => resolveIntervalPrices(interval, current))
+    : current.intervals
+})
+const showTierCache1h = computed(() => !!timePricing.value && tierIntervals.value.some((interval) => interval.cache_write_1h_price != null))
+const showTierCache12h = computed(() => !!timePricing.value && tierIntervals.value.some((interval) => interval.cache_write_12h_price != null))
+
+function openIntervals() {
+  tierTimePeriod.value = 'standard'
+  showIntervals.value = true
+}
+
+watch(() => props.variant, () => { showIntervals.value = false })
+
 const effectivePricePlatform = computed(() => props.pricePlatform || props.model.platform)
 
 const priceTextClass = computed(() => {
@@ -366,10 +475,10 @@ const multiplierLabel = computed(() => {
   return `${Number(value.toPrecision(8))}`
 })
 
-function primaryPrice(value: number | null, scale: number): string {
+function primaryPrice(value: number | null, scale: number, timeMultiplier = 1): string {
   return formatModelPrice(value, {
     scale,
-    multiplier: showAdjustedPrice.value ? (props.multiplier?.value ?? 1) : 1,
+    multiplier: timeMultiplier * (showAdjustedPrice.value ? (props.multiplier?.value ?? 1) : 1),
     symbol: '$',
   })
 }
@@ -543,11 +652,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleEscape))
 }
 
 .type-badge {
-  flex-shrink: 0;
+  max-width: 100%;
   padding: 7px 10px;
   background: #f5f5f5;
   color: #737373;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .title-row {
@@ -605,6 +715,87 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleEscape))
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   padding: 12px 16px 14px;
+}
+
+.time-pricing-panel {
+  @apply relative z-[1] mx-4 mb-3.5 min-w-0 rounded-[14px] border border-[#f0f0f0] bg-[#fafafa] dark:border-dark-700 dark:bg-dark-800;
+}
+
+.time-pricing-heading {
+  @apply flex min-w-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-3 pb-1.5 pt-2.5;
+}
+
+.time-pricing-title {
+  @apply inline-flex items-center gap-1.5 rounded-full bg-primary-50 px-2 py-1 text-xs font-semibold leading-none text-primary-700 dark:bg-primary-900/25 dark:text-primary-300;
+}
+
+.time-pricing-note {
+  @apply min-w-0 text-[11px] leading-4 text-gray-500 dark:text-gray-400;
+  overflow-wrap: anywhere;
+}
+
+.time-price-period {
+  @apply min-w-0 px-3 pb-2.5 pt-1;
+}
+
+.time-price-period + .time-price-period {
+  @apply border-t border-gray-200/70 pt-2.5 dark:border-dark-700;
+}
+
+.time-price-period-heading {
+  @apply flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1;
+}
+
+.time-period-windows {
+  @apply flex min-w-0 flex-wrap items-center gap-1.5;
+}
+
+.time-period-window {
+  @apply min-w-0 rounded-md bg-white px-1.5 py-0.5 text-[11px] font-medium leading-4 tabular-nums text-gray-700 ring-1 ring-inset ring-gray-200/80 dark:bg-dark-900 dark:text-gray-200 dark:ring-dark-700;
+  overflow-wrap: anywhere;
+}
+
+.time-period-factor {
+  @apply min-w-0 text-[11px] font-medium leading-4 tabular-nums text-gray-500 dark:text-gray-400;
+  overflow-wrap: anywhere;
+}
+
+.time-price-list {
+  @apply mt-2 grid min-w-0 gap-x-2.5 gap-y-2 border-t border-gray-200/70 pt-2 dark:border-dark-700;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 64px), 1fr));
+}
+
+.time-price-item {
+  min-width: 0;
+}
+
+.time-price-label {
+  @apply mb-0.5 text-[11px] leading-4 text-gray-500 dark:text-gray-400;
+  overflow-wrap: anywhere;
+}
+
+.time-price-value {
+  @apply text-[13px] font-bold leading-4 tabular-nums text-gray-900 dark:text-gray-100;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.premium-model-card--adjusted .time-price-value {
+  color: var(--price-brand);
+}
+
+:global(.dark .premium-model-card--adjusted .time-price-value) {
+  color: color-mix(in srgb, var(--price-brand) 45%, #f8fafc);
+}
+
+.time-price-unit {
+  @apply text-[10px] leading-4 text-gray-500 dark:text-gray-400;
+}
+
+@container model-card (max-width: 344px) {
+  .time-price-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .metric-box {

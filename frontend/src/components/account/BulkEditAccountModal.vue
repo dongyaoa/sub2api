@@ -1918,11 +1918,7 @@ const openAIEndpointCapabilityOptions = computed<
   Array<{ value: OpenAIEndpointCapability; label: string }>
 >(() => [
   { value: 'chat_completions', label: openAITextEndpointCapabilityLabel.value },
-  { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') },
-  { value: 'seedance', label: 'Seedance (Ark)' },
-  { value: 'seedance_queue', label: t('admin.accounts.openai.capabilitySeedanceQueue') },
-  { value: 'yy2_official_video', label: t('admin.accounts.openai.capabilityYY2OfficialVideo') },
-  { value: 'yy2_common_video', label: t('admin.accounts.openai.capabilityYY2CommonVideo') }
+  { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') }
 ])
 const openAITextGenerationCapabilityEnabled = computed(() =>
   openAIEndpointCapabilities.value.includes('chat_completions')

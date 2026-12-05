@@ -41,7 +41,7 @@ func yyCommonNormalizeMediaAliases(model string, fields map[string]json.RawMessa
 	found := false
 	for _, field := range []string{"first_frame", "last_frame"} {
 		if _, ok := fields[field]; ok {
-			return errors.New("YY common video does not support frame-control fields")
+			return errors.New("This model does not support frame-control fields")
 		}
 	}
 	refList := func(name string, raw json.RawMessage) ([]string, error) {
@@ -105,16 +105,16 @@ func yyCommonMediaURL(model string, m yyVideoMedia) error {
 	if model == "muse-video" && m.Kind == "image" && strings.HasPrefix(strings.ToLower(m.URL), "data:") {
 		header, data, ok := strings.Cut(m.URL, ",")
 		if !ok || data == "" || !strings.HasSuffix(strings.ToLower(header), ";base64") {
-			return errors.New("Muse images must use a base64 image data URL")
+			return errors.New("Image data URLs must use a base64 image data URL")
 		}
 		mediaType, _, err := mime.ParseMediaType(header[len("data:") : len(header)-len(";base64")])
 		if err != nil || !strings.HasPrefix(strings.ToLower(mediaType), "image/") {
-			return errors.New("invalid Muse image data URL")
+			return errors.New("invalid image data URL")
 		}
 		reader := base64.NewDecoder(base64.StdEncoding, strings.NewReader(data))
 		n, err := io.Copy(io.Discard, reader)
 		if n == 0 || err != nil {
-			return errors.New("invalid Muse base64 image reference")
+			return errors.New("invalid base64 image reference")
 		}
 		return nil
 	}

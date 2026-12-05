@@ -85,7 +85,7 @@ func seedanceQueueFields(contentType string, body []byte) (map[string]json.RawMe
 		}
 		if part.FileName() != "" {
 			_ = part.Close()
-			return nil, errors.New("Seedance reference files must be supplied as HTTP(S) URLs")
+			return nil, errors.New("Reference files must be supplied as HTTP(S) URLs")
 		}
 		data, err := io.ReadAll(part)
 		_ = part.Close()
@@ -261,7 +261,7 @@ func seedanceQueueGeometry(fields map[string]json.RawMessage) (string, string, e
 	if hasRatio {
 		ratio = strings.TrimSpace(ratio)
 		if _, ok := seedanceQueueSizes[ratio]; !ok {
-			return "", "", errors.New("unsupported Seedance aspect ratio")
+			return "", "", errors.New("unsupported aspect ratio")
 		}
 	}
 	res, hasRes, err := seedanceQueueAliases(fields, seedanceQueueString, "resolution")
@@ -300,7 +300,7 @@ func seedanceQueueGeometry(fields map[string]json.RawMessage) (string, string, e
 			}
 		}
 		if sizeRatio == "" {
-			return "", "", fmt.Errorf("%s must be 720P or a supported Seedance output size", name)
+			return "", "", fmt.Errorf("%s must be 720P or a supported video output size", name)
 		}
 		if hasRatio && sizeRatio != ratio {
 			return "", "", errors.New("size and aspect ratio specify conflicting dimensions")
@@ -362,10 +362,10 @@ func ParseSeedanceQueueRequest(contentType string, body []byte) (GrokMediaReques
 		return info, nil, err
 	}
 	if len(videos) > 10 || len(audios) > 10 || len(images)+len(videos)+len(audios) > 30 {
-		return info, nil, errors.New("Seedance allows at most 10 videos, 10 audios and 30 references in total")
+		return info, nil, errors.New("This model allows at most 10 videos, 10 audios and 30 references in total")
 	}
 	if model == "seedance-2.5-pro" && len(audios) > 0 && len(images) == 0 {
-		return info, nil, errors.New("Seedance Pro audio references require an image reference")
+		return info, nil, errors.New("Audio references for this model require an image reference")
 	}
 	minimum := 4
 	if model == "seedance-2.5-pro" && (len(images) > 9 || len(videos) > 0 || len(audios) > 0) {
@@ -375,7 +375,7 @@ func ParseSeedanceQueueRequest(contentType string, body []byte) (GrokMediaReques
 		duration = minimum
 	}
 	if duration < minimum {
-		return info, nil, errors.New("Seedance Pro requires at least 5 seconds for these references")
+		return info, nil, errors.New("This model requires at least 5 seconds for these references")
 	}
 	fields["duration"], _ = json.Marshal(duration)
 	fields["aspect_ratio"], _ = json.Marshal(ratio)

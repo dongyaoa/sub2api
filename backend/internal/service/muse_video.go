@@ -31,6 +31,9 @@ func SupportsMuseVideoAccount(account *Account) bool {
 		strings.TrimSpace(account.GetCredential("base_url")) == "" {
 		return false
 	}
+	if _, known := upstreamVideoHostCapability(videoUpstreamHost(account), OpenAIEndpointCapabilityMuseVideo); known {
+		return false
+	}
 	// Both providers advertise muse-video. A YY2IMG common token speaks
 	// video.v1 and cannot serve native Muse jobs even if bound to both groups.
 	configured, _ := account.openAIEndpointCapabilitySet()

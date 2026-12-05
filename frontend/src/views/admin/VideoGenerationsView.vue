@@ -70,6 +70,7 @@
               </button>
             </div>
           </div>
+          <QueueTaskLookup />
         </div>
       </template>
 
@@ -181,6 +182,7 @@ import DataTable from '@/components/common/DataTable.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
 import DetailSection from '@/components/admin/video-generations/DetailSection.vue'
+import QueueTaskLookup from '@/components/admin/video-generations/QueueTaskLookup.vue'
 import Icon from '@/components/icons/Icon.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'

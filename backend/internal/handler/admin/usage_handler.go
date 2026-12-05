@@ -21,11 +21,12 @@ import (
 
 // UsageHandler handles admin usage-related requests
 type UsageHandler struct {
-	usageService   *service.UsageService
-	apiKeyService  *service.APIKeyService
-	adminService   service.AdminService
-	cleanupService *service.UsageCleanupService
-	videoTasks     *service.VideoTaskService
+	usageService               *service.UsageService
+	apiKeyService              *service.APIKeyService
+	adminService               service.AdminService
+	cleanupService             *service.UsageCleanupService
+	videoTasks                 *service.VideoTaskService
+	videoSubmissionDiagnostics service.VideoSubmissionDiagnosticsReader
 }
 
 // NewUsageHandler creates a new admin usage handler
@@ -50,9 +51,11 @@ func ProvideUsageHandler(
 	adminService service.AdminService,
 	cleanupService *service.UsageCleanupService,
 	videoTasks *service.VideoTaskService,
+	queueStore service.SeedanceQueueTaskStore,
 ) *UsageHandler {
 	h := NewUsageHandler(usageService, apiKeyService, adminService, cleanupService)
 	h.videoTasks = videoTasks
+	h.videoSubmissionDiagnostics = queueStore
 	return h
 }
 

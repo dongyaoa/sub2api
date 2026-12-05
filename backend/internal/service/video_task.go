@@ -506,7 +506,7 @@ func videoTaskToPublic(record *VideoTaskRecord) *VideoTask {
 		Object:           "video.generation.task",
 		Status:           record.Status,
 		HTTPStatus:       record.HTTPStatus,
-		Error:            record.Error,
+		Error:            PublicVideoTaskError(record.Error),
 		CreatedAt:        record.CreatedAt,
 		CompletedAt:      record.CompletedAt,
 		ExpiresAt:        record.ExpiresAt,
