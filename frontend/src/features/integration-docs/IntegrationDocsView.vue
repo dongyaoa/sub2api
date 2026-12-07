@@ -11,7 +11,10 @@
             <p class="mt-1 text-sm leading-6 text-gray-500 dark:text-gray-400">{{ localText('从对话到多媒体，找到你的接入方式。', 'Find your integration guide, from chat to multimedia.') }}</p>
           </div>
         </div>
-        <span class="hidden text-xs text-gray-400 sm:block">{{ localText('接口说明 · 客户端配置 · 调用示例', 'API reference · Client setup · Examples') }}</span>
+        <a v-if="activeCategory.id === 'video'" href="/docs/video-api.md" target="_blank" rel="noopener"
+          class="text-sm font-medium text-primary-600 hover:underline dark:text-primary-400">
+          {{ localText('公开 Markdown 原文', 'Public Markdown guide') }}
+        </a>
       </header>
 
       <nav class="docs-category-tabs" :aria-label="localText('快速切换栏目', 'Switch documentation category')">

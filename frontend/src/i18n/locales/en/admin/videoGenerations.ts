@@ -21,6 +21,8 @@ export default {
       upstreamID: "Upstream task ID",
       errorCode: "Task error code",
       http: "Submission HTTP status",
+      submissionErrorCode: "Upstream submission error code",
+      submissionTraceID: "Upstream submission request ID",
       reason: "Submission diagnostic",
       response: "Upstream submission response",
       legacy: "This version did not record the upstream response.",

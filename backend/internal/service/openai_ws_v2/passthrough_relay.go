@@ -25,6 +25,9 @@ type FrameConn interface {
 }
 
 type Usage struct {
+	// HasPromptCacheReport refers only to counters explicitly declared for this turn,
+	// not to billing estimates or aggregate totals across the socket.
+	HasPromptCacheReport     bool
 	InputTokens              int
 	ImageInputTokens         int
 	OutputTokens             int
@@ -1155,7 +1158,14 @@ func parseUsageAndAccumulate(
 			int64(inputTokens), int64(outputTokens), usageResult.Get("total_tokens").Int(), reasoningTokens,
 		))
 	}
+	cacheReport := false
+	if inputResult.Type == gjson.Number && cachedResult.Type == gjson.Number {
+		prompt, pErr := strconv.ParseInt(inputResult.Raw, 10, 64)
+		read, rErr := strconv.ParseInt(cachedResult.Raw, 10, 64)
+		cacheReport = pErr == nil && rErr == nil && prompt >= read && read >= 0 && prompt <= 1<<53-1
+	}
 	parsedUsage := Usage{
+		HasPromptCacheReport:     cacheReport,
 		InputTokens:              inputTokens,
 		ImageInputTokens:         int(imageInputTokens),
 		OutputTokens:             outputTokens,
@@ -1184,6 +1194,11 @@ func relayUsageHasTokens(usage Usage) bool {
 func mergeRelayUsageNonZero(dst *Usage, src Usage) {
 	if dst == nil {
 		return
+	}
+	if src.HasPromptCacheReport {
+		dst.HasPromptCacheReport = true
+	} else if src.InputTokens > 0 && src.InputTokens != dst.InputTokens {
+		dst.HasPromptCacheReport = false
 	}
 	if src.InputTokens > 0 {
 		dst.InputTokens = src.InputTokens

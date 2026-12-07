@@ -1132,7 +1132,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
 	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, allowPrevResponseRecovery bool) (*OpenAIForwardResult, error) {
-		responseModelObserver := &upstreamResponseModelObserver{}
+		responseModelObserver := &upstreamResponseModelObserver{promptCache: newBusinessPromptCacheObservation(ctx, account)}
 		if lease == nil {
 			return nil, errors.New("upstream websocket lease is nil")
 		}
@@ -1473,6 +1473,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					result.ImageInputSize = imageInputSize
 					result.ImageOutputSizes = imageCounter.Sizes()
 					result.BillingModel = imageBillingModel
+				}
+				if !clientDisconnected {
+					responseModelObserver.promptCache.finishOpenAI(result, nil)
 				}
 				return result, nil
 			}

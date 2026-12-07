@@ -30,47 +30,64 @@ func (h *GatewayHandler) videoStudioModels(c *gin.Context, apiKey *service.APIKe
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	compatible := make(map[string]bool, len(models))
+	features := make(map[string]videoModelFeatures, len(models))
 	for _, model := range models {
-		switch {
-		case service.IsMuseVideoModel(model):
-			if h.openAIGatewayService != nil {
-				protocol, err := h.openAIGatewayService.ResolveVideoEndpoint(c.Request.Context(), apiKey, model)
-				compatible[model] = err == nil && protocol == service.OpenAIEndpointCapabilityMuseVideo
-			}
-		case service.IsYYVideoModel(model) || service.IsYYCommonVideoModel(model) || service.IsSeedanceQueueModel(model):
-			compatible[model] = false
-		default:
-			compatible[model] = true
+		if id := c.Param("model"); id != "" && model != id {
+			continue
 		}
+		var endpoint service.OpenAIEndpointCapability
+		nativeStudio := false
+		switch {
+		case service.IsMuseVideoModel(model) || (service.IsYYVideoModel(model) && service.IsSeedanceQueueModel(model)):
+			// These names have more than one input format. Only advertise
+			// bindings from the same route that would accept this key's POST.
+			if h.openAIGatewayService != nil {
+				endpoint, _ = h.openAIGatewayService.ResolveVideoEndpoint(c.Request.Context(), apiKey, model)
+				nativeStudio = endpoint == service.OpenAIEndpointCapabilityMuseVideo
+			}
+		case service.IsYYVideoModel(model):
+			endpoint = service.OpenAIEndpointCapabilityYY2OfficialVideo
+		case service.IsYYCommonVideoModel(model):
+			endpoint = service.OpenAIEndpointCapabilityYY2CommonVideo
+		case service.IsSeedanceQueueModel(model):
+			endpoint = service.OpenAIEndpointCapabilitySeedanceQueue
+		default:
+			nativeStudio = true
+		}
+		features[model] = videoModelFeatures{Compatible: nativeStudio, Inputs: service.DescribePublicVideoInputs(model, endpoint)}
 	}
-	writeVideoStudioModelsList(c, apiKey.Group.Platform, models, compatible)
+	writeVideoStudioModelsList(c, apiKey.Group.Platform, models, features)
 }
 
-func writeVideoStudioModelsList(c *gin.Context, platform string, models []string, compatible map[string]bool) {
+type videoModelFeatures struct {
+	Compatible bool                             `json:"studio_compatible"`
+	Inputs     *service.PublicVideoCapabilities `json:"video_capabilities,omitempty"`
+}
+
+func writeVideoStudioModelsList(c *gin.Context, platform string, models []string, features map[string]videoModelFeatures) {
 	out := make([]any, 0, len(models))
 	switch platform {
 	case service.PlatformOpenAI:
 		for _, m := range openAIModelListItems(models) {
 			out = append(out, struct {
 				openai.Model
-				Compatible bool `json:"studio_compatible"`
-			}{m, compatible[m.ID]})
+				videoModelFeatures
+			}{m, features[m.ID]})
 		}
 	case service.PlatformGrok:
 		for _, m := range grokModelListItems(models) {
 			out = append(out, struct {
 				grokModelListItem
-				Compatible bool `json:"studio_compatible"`
-			}{m, compatible[m.ID]})
+				videoModelFeatures
+			}{m, features[m.ID]})
 		}
 	default:
 		for _, id := range models {
 			m := claude.Model{ID: id, Type: "model", DisplayName: id, CreatedAt: "2024-01-01T00:00:00Z"}
 			out = append(out, struct {
 				claude.Model
-				Compatible bool `json:"studio_compatible"`
-			}{m, compatible[id]})
+				videoModelFeatures
+			}{m, features[id]})
 		}
 	}
 	writeModelsListResponse(c, out)

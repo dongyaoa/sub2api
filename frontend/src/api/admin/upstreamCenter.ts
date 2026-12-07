@@ -36,6 +36,17 @@ export interface UpstreamModelStatistics {
   timeline: UpstreamHistoryRecord[]
 }
 
+/** Local business requests attributed to one upstream Key group, across models. */
+export interface UpstreamCacheStats {
+  window_minutes: number
+  request_count: number
+  reported_count: number
+  prompt_tokens: number
+  cache_read_tokens: number
+  last_reported_at: string | null
+  as_of?: string | null
+}
+
 export interface UpstreamBalanceSnapshot {
   target_id: number
   wallet_ref: string
@@ -48,6 +59,7 @@ export interface UpstreamBalanceSnapshot {
   day_start?: string | null
   day_end?: string | null
   day_synced_at?: string | null
+  key_day_cache?: { input_tokens: number; cache_creation_tokens: number; cache_read_tokens: number; observed_at: string } | null
   total_used: number | null
   currency: string
   status: 'ok' | 'error' | 'unsupported' | 'pending'
@@ -137,6 +149,7 @@ export interface UpstreamTarget extends Omit<UpstreamTargetInput, 'api_key' | 's
   last_checked_at: string | null
   next_check_at: string | null
   statistics: UpstreamModelStatistics[]
+  cache_stats?: UpstreamCacheStats | null
   balance: UpstreamBalanceSnapshot | null
   finance: UpstreamFinanceSummary
 }

@@ -48,6 +48,35 @@ function openPage(t, replies, saved = {}) {
   return { win, get, calls, submitForm, connect };
 }
 
+test("Flash standalone audio omits operation and uses the user's selected resolution", async t => {
+  for (const [resolution, image] of [["720p", false], ["480p", false], ["720p", true]]) {
+    const page = openPage(t, [json({ id: "fixture", status: "failed" })]);
+    page.connect();
+    const select = (id, value) => {
+      page.get(id).value = value;
+      page.get(id).dispatchEvent(new page.win.Event("change", { bubbles: true }));
+    };
+    select("provider", "second_video");
+    select("model", "seedance-2.5-flash");
+    assert.equal(page.get("resolution").value, "480p");
+    if (resolution !== "480p") select("resolution", resolution);
+    for (const kind of image ? ["audio", "image"] : ["audio"]) {
+      page.get("addRef").click();
+      const row = page.get("refs").lastElementChild;
+      row.querySelector("select").value = kind;
+      row.querySelector("input").value = "https://assets.example.com/" + (kind === "audio" ? "beat.mp3" : "coast.jpg");
+    }
+    page.submitForm();
+    await settle();
+    assert.equal(page.calls.length, 1);
+    const body = JSON.parse(page.calls[0].options.body);
+    assert.equal(body.resolution, resolution);
+    assert.equal(body.media_inputs[0].role, "audio_reference");
+    if (image) assert.equal(body.operation, "image_to_video");
+    else assert.equal(Object.hasOwn(body, "operation"), false);
+  }
+});
+
 test("unconfirmed task prioritizes lookup and restores only the task ID and site after refresh", async t => {
   const first = openPage(t, [json(unknown)]);
   first.connect();
@@ -115,6 +144,20 @@ test("capacity rejection stays editable but a genuinely ambiguous create retries
   assert.equal(page.calls.length, 3);
   assert.equal(page.calls[1].options.headers["Idempotency-Key"], page.calls[2].options.headers["Idempotency-Key"]);
   assert.equal(page.calls[1].options.body, page.calls[2].options.body);
+});
+
+test("a recorded task whose upstream submission was rejected is not shown as unconfirmed", async t => {
+  const page = openPage(t, [json({ id, status: "failed", error: {
+    code: "video_submission_rejected", message: "private-upstream-code"
+  } })]);
+  page.connect();
+  page.submitForm();
+  await settle();
+  assert.equal(page.get("phase").textContent, "创建被拒绝");
+  assert.equal(page.get("taskId").value, id);
+  assert.match(page.get("status").textContent, /未受理/);
+  assert.doesNotMatch(page.get("error").textContent, /private-upstream-code/);
+  assert.equal(page.calls.length, 1);
 });
 
 test("pasting a task ID protects against accidental form submission and Enter queries it", async t => {

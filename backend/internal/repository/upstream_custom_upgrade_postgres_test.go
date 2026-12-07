@@ -179,6 +179,7 @@ VALUES(93001,93001,30,25,'COMPLETED',NOW(),'CUSTOM-UPGRADE',$1::jsonb)`, promoti
 		"271_upstream_account_history_queue.sql", "275_video_task_billing_model.sql", "276_video_task_seed.sql",
 		"277_intelligence_monitor_protocols.sql", "278_upstream_monitor_retention.sql", "279_intelligence_monitor_reasoning_effort.sql",
 		"280_intelligence_pelican_retention.sql", "281_intelligence_monitor_interval_default.sql",
+		"287_upstream_business_cache_usage.sql",
 	} {
 		require.Contains(t, after, name, "all upstream-center migrations must be recorded")
 	}
@@ -269,6 +270,7 @@ INSERT INTO intelligence_monitor_plans(id,name,source_type,group_id,local_api_ke
 	assertUpgradedCustomMediaBatchBilling(t, ctx, db)
 	assertUpgradedOfficialVideoGroup(t, ctx, db)
 	assertLegacyVideoFlagsSurviveBulkTextEdit(t, ctx, db)
+	assertUpgradedRawCacheUsageInserts(t, ctx, db)
 }
 
 func assertLegacyVideoFlagsSurviveBulkTextEdit(t *testing.T, ctx context.Context, db *sql.DB) {

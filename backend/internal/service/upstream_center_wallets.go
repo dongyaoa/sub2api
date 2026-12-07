@@ -74,6 +74,11 @@ func upstreamSupplierWallets(targets []*UpstreamTarget) []*UpstreamBalanceSnapsh
 			wallets = append(wallets, &copy)
 		}
 	}
+	// Supplier cards merge observations by wallet. Cache tokens are scoped
+	// to a single Key and are exposed only on the individual target balance.
+	for _, wallet := range wallets {
+		wallet.KeyDayCache = nil
+	}
 	return wallets
 }
 

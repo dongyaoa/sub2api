@@ -9,7 +9,8 @@
   const phases = {
     idle: "等待生成", restored: "已有任务", draft: "准备新任务", unknown: "提交结果待核对",
     creating: "正在提交", rejected: "未提交", retry: "提交待确认", polling: "查询中",
-    paused: "查询已暂停", fetching: "正在加载成片", completed: "视频已就绪", failed: "任务失败"
+    paused: "查询已暂停", fetching: "正在加载成片", completed: "视频已就绪", failed: "任务失败",
+    declined: "创建被拒绝"
   };
   const timeRange = (min, max) => Array.from({ length: max - min + 1 }, (_, index) => min + index);
   const seedRatios = ["16:9", "9:16", "1:1", "4:3", "21:9"];
@@ -57,7 +58,8 @@
       },
       "seedance-2.5-flash": {
         durations: timeRange(4, 30), resolutions: ["480p", "720p"], ratios: [...seedRatios, "adaptive"],
-        limits: { image: 10, video: 5, audio: 5 }, firstFrame: true
+        limits: { image: 10, video: 5, audio: 5 }, firstFrame: true,
+        hint: "仅音频参考已在 720p 验证，请选择 720p，工作台会省略操作名。仅一段参考视频在 480p 和 720p 的测试均被拒绝；可自行选择 Kling 或 H3 处理参考视频。"
       }
     },
     seedance_task: {
@@ -232,8 +234,10 @@
     let mode = "text_to_video";
     if (counts.image || (name === "magi-2" && media.length)) mode = "image_to_video";
     if (counts.video && name !== "magi-2") mode = "video_to_video";
+    const flashAudioOnly = provider.value === "second_video" && name === "seedance-2.5-flash" &&
+      counts.audio > 0 && !counts.image && !counts.video;
     return { ...extra, version: "video.v1", model: name, prompt, duration_seconds: seconds,
-      resolution, aspect_ratio: ratio, operation: mode, ...(media.length ? { media_inputs: media } : {}) };
+      resolution, aspect_ratio: ratio, ...(!flashAudioOnly ? { operation: mode } : {}), ...(media.length ? { media_inputs: media } : {}) };
   }
 
   function errorText(text = "", severity = "error") {
@@ -340,6 +344,9 @@
       return { message: "暂时无法确认原任务是否已受理，请保留任务 ID 联系站点管理员。", severity: "warning", submitted: true, unknown: true };
     }
     if (capacity) return problem("所选分组或模型暂时没有可用的视频生成资源，请稍后再试或联系站点管理员。", "warning", true);
+    if (has("video_submission_rejected")) {
+      return { ...problem("生成服务拒绝了创建请求，未开始生成。请保留本站任务 ID 供管理员查单。", "warning"), declined: true };
+    }
     if (has("video_pricing_unavailable", "pricing_not_configured")) return problem("当前分组没有可用的模型价档，请联系站点管理员。", "warning", true);
     if (has("content_policy_violation", "safety_blocked", "content_policy_rejection")) return problem("内容审核未通过，请调整提示词或参考素材。", "warning");
     if (has("insufficient_balance", "insufficient_quota") || status === 402) return problem("本站余额或额度不足，请检查当前 Key 的账户额度。", "warning");
@@ -471,7 +478,11 @@
           if (["submission_unknown", "failed", "cancelled", "canceled", "expired", "rejected"].includes(status)) {
             const problem = publicProblem(status === "submission_unknown" ? { code: status } : state.error, 0);
             errorText(problem.message, problem.severity);
-            render(problem.unknown ? "unknown" : "failed", problem.unknown ? "请先查询原任务，或联系站点管理员核对提交记录。" : "请保留任务 ID，以便需要时联系站点管理员。", 0);
+            if (problem.declined) {
+              render("declined", "本站已记录这次提交，生成服务未受理。", 0);
+            } else {
+              render(problem.unknown ? "unknown" : "failed", problem.unknown ? "请先查询原任务，或联系站点管理员核对提交记录。" : "请保留任务 ID，以便需要时联系站点管理员。", 0);
+            }
             return;
           }
           if (!["queued", "pending", "in_queue", "in_progress", "processing", "running", "submitted"].includes(status)) {

@@ -42,7 +42,7 @@ func writeSeedanceQueueVideo(c *gin.Context, task *service.SeedanceQueueTask) {
 		video["progress"] = 100
 	}
 	if task.State == "failed" {
-		safe := service.PublicVideoError(0, task.ErrorCode, task.Error)
+		safe := task.PublicFailure()
 		video["error"] = gin.H{"code": safe.Code, "message": safe.Message}
 	}
 	c.Header("Cache-Control", "no-store")

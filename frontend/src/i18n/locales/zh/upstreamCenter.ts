@@ -1,5 +1,15 @@
 export default {
   upstreamCenter: {
+    cacheMetric: {
+      label: '近 {minutes} 分钟缓存率',
+      remoteDay: '上游 Key 今日缓存率', remoteDayObservation: '按上游账期 · 取数于 {time}',
+      remoteDayHint: '来自 Sub2API 对此 Key 上报的今日用量，包含该 Key 在本站以外的调用。缓存读取 Token ÷ 总输入 Token。',
+      short: { noCalls: '无调用', noReport: '未上报', noInput: '无输入' },
+      scope: '仅统计本站经该上游 Key 分组的业务请求，包含所有模型。按已上报请求的缓存读取 Token ÷ 总输入 Token 计算。',
+      unavailable: '缓存统计暂不可用', noCalls: '窗口内无业务调用', noReport: '窗口内有业务调用，但无请求上报缓存数据', noInput: '已上报缓存数据，但输入 Token 总数为零',
+      tokenTotals: '缓存读取 {read} / 总输入 {total} Token', coverage: '上报缓存数据：{reported} / {total} 次业务请求',
+      lastReport: '最后上报：{time}', asOf: '统计截至：{time}',
+    },
     responsesStreaming: 'Responses（流式）',
     accountProxyHint: '监测、模型获取及消费与余额同步会自动使用绑定账号当前的出口代理，无需重复配置。',
     totalFinance: {

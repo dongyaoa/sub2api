@@ -866,6 +866,26 @@ func TestNewFrontendServer(t *testing.T) {
 	})
 }
 
+func TestPublicVideoGuideMatchesEmbeddedAndLegacyHandlers(t *testing.T) {
+	const path = "/docs/video-api.md"
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "public", "docs", "video-api.md"))
+	require.NoError(t, err)
+	server, err := NewFrontendServer(nil)
+	require.NoError(t, err)
+	for _, handler := range []gin.HandlerFunc{server.Middleware(), ServeEmbeddedFrontend()} {
+		router := gin.New()
+		router.Use(handler)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, source, rec.Body.Bytes())
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, path, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Empty(t, rec.Body.Bytes())
+	}
+}
+
 func TestHasEmbeddedFrontend(t *testing.T) {
 	t.Run("returns_true_when_frontend_embedded", func(t *testing.T) {
 		result := HasEmbeddedFrontend()

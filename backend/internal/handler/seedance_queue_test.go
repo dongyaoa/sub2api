@@ -237,6 +237,19 @@ func TestPublicVideoTaskFailureAndDownloadError(t *testing.T) {
 	require.NotContains(t, w.Body.String(), "YY2IMG")
 	require.NotContains(t, w.Body.String(), "private-host")
 	require.Equal(t, detail, store.task.Error, "operator diagnostics stay available")
+	store.task.SubmissionStarted, store.task.SubmissionHTTPStatus = true, 422
+	store.task.SubmissionDiagnostic = "upstream_http_error"
+	store.task.BillingState = service.VideoTaskBillingNotCharged
+	store.task.SubmissionErrorCode, store.task.SubmissionTraceID = "plugin_request_invalid", "trace-operator-only"
+	c, w, _ = seedanceVideoContext(http.MethodGet, "/v1/videos/"+id, "")
+	h.GrokVideoStatus(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, id, gjson.GetBytes(w.Body.Bytes(), "id").String())
+	require.Equal(t, service.VideoSubmissionRejectedCode, gjson.GetBytes(w.Body.Bytes(), "error.code").String())
+	require.False(t, gjson.GetBytes(w.Body.Bytes(), "error.submitted").Exists())
+	require.NotContains(t, w.Body.String(), "plugin_request_invalid")
+	require.NotContains(t, w.Body.String(), "trace-operator-only")
+	require.NotContains(t, w.Body.String(), "private-host")
 	c, w, _ = seedanceVideoContext(http.MethodGet, "/v1/videos/"+id+"/content", "")
 	h.seedanceQueueError(c, &service.SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: detail})
 	require.Equal(t, http.StatusBadGateway, w.Code)

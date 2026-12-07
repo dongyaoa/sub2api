@@ -28,6 +28,7 @@ type UpstreamCenterService struct {
 	finance          *UpstreamFinanceService
 	storageKeys      *APIKeyService
 	storageCleanupMu sync.Mutex
+	cacheStats       upstreamCacheStatsCache
 	ctx              context.Context
 	cancel           context.CancelFunc
 	startOnce        sync.Once
@@ -91,6 +92,7 @@ func (s *UpstreamCenterService) Overview(ctx context.Context, window string) (*U
 		out.Summary = finance.Summary
 	}
 	byID := map[int64]*UpstreamSupplier{}
+	s.attachUpstreamCacheStats(targets, finance, time.Now())
 	for _, v := range suppliers {
 		v.Targets = []*UpstreamTarget{}
 		v.Wallets = []*UpstreamBalanceSnapshot{}

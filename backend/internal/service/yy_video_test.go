@@ -110,6 +110,120 @@ func TestYYVideoSDKMultipart(t *testing.T) {
 	require.Equal(t, "1280x720", func() string { _, size := YYVideoDimensions(canonical); return size }())
 }
 
+func TestYYFlashStandaloneAudioPreservesAutomaticOperation(t *testing.T) {
+	const flash = "seedance-2.5-flash"
+	audio := yyVideoMedia{Kind: "audio", Role: "audio_reference", URL: "https://cdn.example/ref.mp3"}
+	image := yyVideoMedia{Kind: "image", Role: "reference", URL: "https://cdn.example/ref.png"}
+	frame := image
+	frame.Role = "first_frame"
+	video := yyVideoMedia{Kind: "video", Role: "reference", URL: "https://cdn.example/ref.mp4"}
+	for _, tc := range []struct {
+		name, model                 string
+		media                       []yyVideoMedia
+		resolution, size, operation string
+		wantTier, wantOperation     string
+	}{
+		{"automatic audio", flash, []yyVideoMedia{audio}, "", "", "", "480p", ""},
+		{"confirmed 720p audio", flash, []yyVideoMedia{audio}, "720p", "", "", "720p", ""},
+		{"explicit 480", flash, []yyVideoMedia{audio}, "480p", "", "", "480p", ""},
+		{"requested SDK size", flash, []yyVideoMedia{audio}, "", "640x480", "", "480p", ""},
+		{"explicit operation", flash, []yyVideoMedia{audio}, "", "", "text_to_video", "480p", "text_to_video"},
+		{"no media", flash, nil, "", "", "", "480p", "text_to_video"},
+		{"image and audio", flash, []yyVideoMedia{audio, image}, "", "", "", "480p", "image_to_video"},
+		{"first frame and audio", flash, []yyVideoMedia{frame, audio}, "", "", "", "480p", "image_to_video"},
+		{"video and audio", flash, []yyVideoMedia{audio, video}, "", "", "", "480p", "video_to_video"},
+		{"other audio model", "seedance-2.5", []yyVideoMedia{audio}, "", "", "", "720p", "text_to_video"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := map[string]any{"model": tc.model, "prompt": "A landscape", "media_inputs": tc.media, "options": map[string]any{"generate_audio": false}}
+			if len(tc.media) == 0 {
+				delete(input, "media_inputs")
+			}
+			if tc.resolution != "" {
+				input["resolution"] = tc.resolution
+			}
+			if tc.size != "" {
+				input["size"] = tc.size
+			}
+			if tc.operation != "" {
+				input["operation"] = tc.operation
+			}
+			body, err := json.Marshal(input)
+			require.NoError(t, err)
+			info, canonical, err := ParseYYVideoRequest("application/json", body)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantTier, info.Resolution)
+			up := &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"id":"job"}`)}
+			svc := &OpenAIGatewayService{httpUpstream: up}
+			account := seedanceTestAccount()
+			account.Credentials["base_url"] = "https://api.yy2img.ai"
+			_, err = svc.CreateYYVideo(context.Background(), account, tc.model, canonical, "")
+			require.NoError(t, err)
+			sent, err := io.ReadAll(up.request.Body)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantTier, gjson.GetBytes(sent, "resolution").String())
+			op := gjson.GetBytes(sent, "operation")
+			require.Equal(t, tc.wantOperation != "", op.Exists())
+			require.Equal(t, tc.wantOperation, op.String())
+			require.Equal(t, gjson.False, gjson.GetBytes(sent, "options.generate_audio").Type)
+		})
+	}
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
+	for _, field := range [][2]string{{"model", flash}, {"prompt", "test"}, {"media_inputs[][kind]", audio.Kind}, {"media_inputs[][role]", audio.Role}, {"media_inputs[][url]", audio.URL}} {
+		require.NoError(t, writer.WriteField(field[0], field[1]))
+	}
+	require.NoError(t, writer.Close())
+	info, canonical, err := ParseYYVideoRequest(writer.FormDataContentType(), form.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, "480p", info.Resolution)
+	require.False(t, gjson.GetBytes(canonical, "operation").Exists())
+}
+
+type flashReplayStore struct {
+	SeedanceQueueTaskStore
+	task *SeedanceQueueTask
+}
+
+func (s *flashReplayStore) FindReplay(context.Context, int64, int64, int64, []string) (*SeedanceQueueTask, error) {
+	return s.task, nil
+}
+
+func TestYYFlashAudioIdempotencyAcrossOperationChange(t *testing.T) {
+	const model = "seedance-2.5-flash"
+	const raw = `{"model":"seedance-2.5-flash","prompt":"A coast","media_inputs":[{"kind":"audio","role":"audio_reference","url":"https://cdn.example/sound.mp3"}]}`
+	_, automatic, err := ParseYYVideoRequest("application/json", []byte(raw))
+	require.NoError(t, err)
+	_, explicit, err := ParseYYVideoRequest("application/json", []byte(strings.Replace(raw, `"prompt":`, `"operation":"text_to_video","prompt":`, 1)))
+	require.NoError(t, err)
+	oldHash := seedancePayloadHash(model, explicit)
+	store := &flashReplayStore{task: &SeedanceQueueTask{ID: "video_yy_existing", Provider: yyVideoProvider, PayloadHash: oldHash}}
+	tasks := NewSeedanceQueueTasks(store, nil, nil, nil)
+	defer tasks.Stop()
+	key := &APIKey{ID: 1, UserID: 2, GroupID: i64p(3)}
+	replay := func(body []byte, allowed bool) {
+		t.Helper()
+		task, err := tasks.ReplayYY(context.Background(), key, model, body, "existing-key")
+		if allowed {
+			require.NoError(t, err)
+			require.Same(t, store.task, task)
+		} else {
+			require.ErrorIs(t, err, ErrSeedanceQueueIdempotencyConflict)
+		}
+	}
+	replay(automatic, true)
+	replay(explicit, true)
+	_, changed, err := ParseYYVideoRequest("application/json", []byte(strings.Replace(raw, `"prompt":`, `"resolution":"720p","prompt":`, 1)))
+	require.NoError(t, err)
+	replay(changed, false)
+	store.task.PayloadHash = videoRequestHashes(model, explicit).current
+	replay(explicit, true)
+	replay(automatic, false)
+	store.task.PayloadHash = videoRequestHashes(model, automatic).current
+	replay(automatic, true)
+	replay(explicit, false)
+}
+
 func TestYYVideoTransport(t *testing.T) {
 	ctx := context.Background()
 	account := seedanceTestAccount()

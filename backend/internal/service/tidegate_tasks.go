@@ -59,6 +59,8 @@ type SeedanceQueueTask struct {
 	SubmissionStartedAt                                  *time.Time `json:"-"`
 	SubmissionDiagnostic                                 string     `json:"-"`
 	SubmissionHTTPStatus                                 int        `json:"-"`
+	SubmissionErrorCode                                  string     `json:"-"`
+	SubmissionTraceID                                    string     `json:"-"`
 	LeaseUntil                                           *time.Time `json:"-"`
 	Provider, Resolution, ErrorCode, DurationSource      string
 	PricingTier                                          string
@@ -167,7 +169,7 @@ func (s *SeedanceQueueTasks) replay(ctx context.Context, key *APIKey, model stri
 	if err != nil || task == nil {
 		return nil, err
 	}
-	if task.PayloadHash != seedancePayloadHash(model, payload) {
+	if !videoRequestHashes(model, payload).matches(task.PayloadHash) {
 		return nil, ErrSeedanceQueueIdempotencyConflict
 	}
 	return task, nil
@@ -240,10 +242,11 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 	if quote.BillingModel != billingModel || quote.BillingMode != mode || !tier.Configured {
 		return nil, ErrVideoPricingNotConfigured
 	}
+	hashes := videoRequestHashes(model, payload)
 	task := &SeedanceQueueTask{
 		ID: prefix + uuid.NewString(), UserID: key.UserID, APIKeyID: key.ID,
 		AccountID: account.ID, GroupID: groupID, Model: model, BillingModel: billingModel, UpstreamModel: upstreamModel,
-		Payload: payload, PayloadHash: seedancePayloadHash(model, payload),
+		Payload: payload, PayloadHash: hashes.current,
 		BasePrice: tier.BasePrice, UnitPrice: tier.UnitPrice, RateMultiplier: quote.RateMultiplier,
 		Provider: provider, BillingMode: mode, Resolution: resolution, Seconds: seconds, Size: size,
 		PricingTier: pricingTier,
@@ -262,7 +265,7 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 	if err != nil {
 		return nil, err
 	}
-	if saved.PayloadHash != task.PayloadHash {
+	if !hashes.matches(saved.PayloadHash) {
 		return nil, ErrSeedanceQueueIdempotencyConflict
 	}
 	select {
@@ -493,7 +496,7 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 				reason, status := yyCreateDiagnostic(err)
 				task.logYYSubmissionDiagnostic("create", reason, status)
 				if IsDefinitiveYYCreateRejection(err) {
-					task.fail(err.Error())
+					task.failVideoSubmission(err)
 				} else {
 					task.reviewUnknownYYSubmission()
 				}
@@ -505,7 +508,7 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 		}
 		if err != nil {
 			if firstAttempt && IsPermanentSeedanceQueueError(err) {
-				task.fail(err.Error())
+				task.failVideoSubmission(err)
 				return 0, nil
 			}
 			return 0, err
@@ -571,6 +574,20 @@ func (task *SeedanceQueueTask) logYYSubmissionDiagnostic(phase, reason string, s
 func (task *SeedanceQueueTask) reviewUnknownYYSubmission() {
 	task.fail("Upstream submission could not be confirmed. Ask the operator to check the original task in the upstream task log before submitting again.")
 	task.ErrorCode, task.BillingState = "submission_unknown", videoBillingNeedsReview
+}
+
+func (task *SeedanceQueueTask) failVideoSubmission(err error) {
+	task.fail(err.Error())
+	var httpErr *SeedanceQueueHTTPError
+	if !errors.As(err, &httpErr) || !isDefinitiveVideoHTTPRejection(httpErr.upstreamStatus) {
+		return
+	}
+	task.ErrorCode = VideoSubmissionRejectedCode
+	task.Error = rejectedVideoSubmissionError().Message
+	task.SubmissionDiagnostic = "upstream_http_error"
+	task.SubmissionHTTPStatus = httpErr.upstreamStatus
+	task.SubmissionErrorCode = httpErr.submissionErrorCode
+	task.SubmissionTraceID = httpErr.submissionTraceID
 }
 
 func (task *SeedanceQueueTask) acceptYYDuration(seconds float64, source string) {

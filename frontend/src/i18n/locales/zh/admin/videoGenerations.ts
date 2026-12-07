@@ -21,6 +21,8 @@ export default {
       upstreamID: "上游任务 ID",
       errorCode: "任务错误码",
       http: "上游提交 HTTP 状态",
+      submissionErrorCode: "上游建单错误码",
+      submissionTraceID: "上游建单请求号",
       reason: "提交诊断",
       response: "上游提交响应",
       legacy: "此版本未记录上游响应",

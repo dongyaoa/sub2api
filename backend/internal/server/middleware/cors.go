@@ -104,6 +104,13 @@ func CORS(cfg config.CORSConfig) gin.HandlerFunc {
 				method = http.MethodPost
 			case path == "/v1/models" || strings.HasPrefix(path, "/v1/videos/"):
 				method = http.MethodGet
+			case c.Query("video_studio") == "1" && strings.HasPrefix(path, "/v1/models/"):
+				// A video client can discover the input bindings for one model
+				// using the same key and origin as the video catalogue.
+				id := strings.TrimPrefix(path, "/v1/models/")
+				if id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/%") {
+					method = http.MethodGet
+				}
 			}
 			want := c.Request.Method
 			if want == http.MethodOptions {

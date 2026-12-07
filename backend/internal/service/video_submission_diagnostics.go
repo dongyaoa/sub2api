@@ -21,6 +21,8 @@ type VideoSubmissionDiagnostic struct {
 	ErrorCode            string     `json:"error_code,omitempty"`
 	SubmissionDiagnostic string     `json:"submission_diagnostic,omitempty"`
 	SubmissionHTTPStatus *int       `json:"submission_http_status,omitempty"`
+	SubmissionErrorCode  string     `json:"submission_error_code,omitempty"`
+	SubmissionTraceID    string     `json:"submission_trace_id,omitempty"`
 }
 
 type VideoSubmissionDiagnosticsReader interface {

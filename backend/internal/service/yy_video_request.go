@@ -409,6 +409,10 @@ func parseYYVideoRequest(contentType string, body []byte, catalog map[string]yyV
 	if err != nil {
 		return info, nil, err
 	}
+	// Flash accepts standalone audio through automatic task selection. Forcing
+	// text_to_video prevents that selection. An explicit size or resolution
+	// still determines the output and the price tier.
+	flashAudioOnly := isYYStandaloneFlashAudio(model, media)
 	if raw, explicit := fields["operation"]; explicit {
 		explicitOp, err := seedanceQueueString("operation", raw)
 		if err != nil {
@@ -417,7 +421,7 @@ func parseYYVideoRequest(contentType string, body []byte, catalog map[string]yyV
 		if common && explicitOp != op {
 			return info, nil, fmt.Errorf("%s requires operation %s for these media_inputs", model, op)
 		}
-	} else {
+	} else if !flashAudioOnly {
 		fields["operation"], _ = json.Marshal(op)
 	}
 	if raw, ok := fields["options"]; ok && !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
@@ -438,4 +442,16 @@ func parseYYVideoRequest(contentType string, body []byte, catalog map[string]yyV
 	info.Size = yyVideoSize(res, ratio)
 	payload, err := json.Marshal(fields)
 	return info, payload, err
+}
+
+func isYYStandaloneFlashAudio(model string, media []yyVideoMedia) bool {
+	if model != "seedance-2.5-flash" || len(media) == 0 {
+		return false
+	}
+	for _, input := range media {
+		if input.Kind != "audio" {
+			return false
+		}
+	}
+	return true
 }

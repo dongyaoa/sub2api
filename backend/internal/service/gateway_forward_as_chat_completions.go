@@ -35,6 +35,8 @@ func (s *GatewayService) ForwardAsChatCompletions(
 ) (recentResult *ForwardResult, recentErr error) {
 	finishRecentRequest := beginAccountRecentRequest(ctx, c, s.cache, account, recentRequestModel(body))
 	defer func() { finishRecentRequest(recentResult != nil, recentErr) }()
+	observation := beginBusinessResponseObservation(c, ctx, account)
+	defer func() { observation.finishGateway(recentResult, recentErr) }()
 
 	startTime := time.Now()
 	if err := rejectGeminiAccountOnAnthropicChain(account); err != nil {
@@ -291,7 +293,7 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 	reasoningEffort *string,
 	startTime time.Time,
 ) (*ForwardResult, error) {
-	observer := beginUpstreamResponseModelObservation(c)
+	observer := currentOrNewUpstreamResponseObservation(c)
 	requestID := resp.Header.Get("x-request-id")
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -452,7 +454,7 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 	reasoningEffort *string,
 	startTime time.Time,
 ) (*ForwardResult, error) {
-	observer := beginUpstreamResponseModelObservation(c)
+	observer := currentOrNewUpstreamResponseObservation(c)
 	requestID := resp.Header.Get("x-request-id")
 
 	if s.responseHeaderFilter != nil {

@@ -319,6 +319,11 @@ func (s *OpenAIGatewayService) scanCCStream(
 	emit func(*apicompat.ChatCompletionsChunk),
 ) ccStreamScanState {
 	var st ccStreamScanState
+	observer := upstreamResponseModelObserverFromContext(c)
+	var cacheObservation *upstreamPromptCacheObservation
+	if observer != nil {
+		cacheObservation = observer.promptCache
+	}
 
 	scanner := s.newUpstreamSSEScanner(resp.Body)
 	for scanner.Scan() {
@@ -341,11 +346,11 @@ func (s *OpenAIGatewayService) scanCCStream(
 		// 观察上游 CC chunk 回显的 model / service_tier（计费以回显为准）。
 		// CC chunk 无 type 字段，按 untyped payload 观察（上游约束：只有终止
 		// 事件与无类型 body 报告实际处理档位）。
-		if observer := upstreamResponseModelObserverFromContext(c); observer != nil {
-			observer.ObserveOpenAI([]byte(payload), "")
+		if observer != nil {
+			observer.observeOpenAIModelAndTier([]byte(payload), "")
 		}
 
-		if u := extractCCStreamUsage(payload); u != nil {
+		if u := extractCCStreamUsageObserved(payload, cacheObservation); u != nil {
 			st.Usage = *u
 		}
 

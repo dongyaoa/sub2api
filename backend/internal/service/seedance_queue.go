@@ -33,11 +33,13 @@ type SeedanceQueueStatus struct {
 
 // SeedanceQueueHTTPError carries a client-safe description of an upstream failure.
 type SeedanceQueueHTTPError struct {
-	StatusCode       int
-	Message          string
-	upstreamStatus   int
-	permanent        bool
-	diagnosticReason string
+	StatusCode          int
+	Message             string
+	upstreamStatus      int
+	permanent           bool
+	diagnosticReason    string
+	submissionErrorCode string
+	submissionTraceID   string
 }
 
 func (e *SeedanceQueueHTTPError) Error() string { return e.Message }
@@ -56,8 +58,7 @@ func IsPermanentSeedanceQueueError(err error) bool {
 	if code == 0 {
 		code = queueErr.StatusCode
 	}
-	return code >= 400 && code < 500 && code != http.StatusRequestTimeout &&
-		code != http.StatusTooEarly && code != http.StatusTooManyRequests
+	return isDefinitiveVideoHTTPRejection(code)
 }
 
 func (s *OpenAIGatewayService) seedanceQueueRequest(ctx context.Context, account *Account, operation, model, id string, payload []byte, idem string) (*http.Response, error) {
@@ -136,16 +137,23 @@ func (s *OpenAIGatewayService) seedanceQueueRequest(ctx context.Context, account
 			code = http.StatusBadGateway
 		}
 		message := fmt.Sprintf("Seedance queue returned HTTP %d", resp.StatusCode)
+		var data []byte
+		if operation == "submit" || resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
+			data, _ = readUpstreamResponseBodyLimited(resp.Body, 64<<10)
+		}
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
-			if data, readErr := readUpstreamResponseBodyLimited(resp.Body, 64<<10); readErr == nil {
-				message = seedanceQueueErrorMessage(data, token, message)
-			}
+			message = seedanceQueueErrorMessage(data, token, message)
 		}
 		upstreamStatus := resp.StatusCode
 		if operation != "submit" && (upstreamStatus == http.StatusUnauthorized || upstreamStatus == http.StatusForbidden) {
 			upstreamStatus = 0 // Credential correction can recover an existing job.
 		}
-		return nil, &SeedanceQueueHTTPError{StatusCode: code, Message: message, upstreamStatus: upstreamStatus}
+		failure := &SeedanceQueueHTTPError{StatusCode: code, Message: message, upstreamStatus: upstreamStatus}
+		if operation == "submit" && isDefinitiveVideoHTTPRejection(upstreamStatus) {
+			evidence := videoCreationEvidence(resp.Header, data, token)
+			failure.submissionErrorCode, failure.submissionTraceID = evidence.code, evidence.trace
+		}
+		return nil, failure
 	}
 	return resp, nil
 }

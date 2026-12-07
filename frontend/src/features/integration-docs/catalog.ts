@@ -1,7 +1,7 @@
 import { marked } from 'marked'
 import chatMarkdown from './content/chat.md?raw'
 import imageMarkdown from './content/image.md?raw'
-import videoMarkdown from './content/video.md?raw'
+import videoMarkdown from '../../../public/docs/video-api.md?raw'
 import speechMarkdown from './content/speech.md?raw'
 
 export interface DocSection {

@@ -26,7 +26,7 @@
       </div>
     </div>
 
-    <dl class="mt-2.5 grid grid-cols-2 gap-3">
+    <dl class="mt-2.5 grid grid-cols-3 gap-2">
       <div class="min-w-0">
         <dt class="text-[10px] leading-4 text-gray-500 dark:text-dark-400" :title="t('upstreamCenter.availability7dHint')">{{ t('upstreamCenter.availability7d') }}</dt>
         <dd class="mt-0.5"><strong class="text-base font-semibold leading-5 tabular-nums text-gray-400" :style="{ color: availabilityColor(statistics?.availability_7d) }" data-testid="upstream-availability">{{ availability(statistics?.availability_7d) }}</strong></dd>
@@ -35,6 +35,7 @@
         <dt class="text-[10px] leading-4 text-gray-500 dark:text-dark-400">{{ t('upstreamCenter.latestLatency') }}</dt>
         <dd class="mt-0.5"><strong class="text-base font-semibold leading-5 tabular-nums" :class="latencyColor(statistics?.latest_latency_ms, target.degraded_threshold_ms, target.timeout_seconds, statistics?.status)" data-testid="upstream-latency">{{ latency(statistics?.latest_latency_ms) }}</strong></dd>
       </div>
+      <UpstreamCacheMetric :stats="target.cache_stats" definition class="border-l border-gray-100 pl-2 dark:border-dark-700" />
     </dl>
     <UpstreamHistoryBar class="mt-2.5" :records="statistics?.timeline || []" :last-checked-at="statistics?.last_checked_at" :enabled="target.enabled" :legend="!compact" @select="record => emit('details', target, selectedModel, record)" />
     <p v-if="usageSyncError" class="mt-2 text-[10px] leading-5 text-amber-600 dark:text-amber-400" data-testid="target-usage-sync-notice">{{ upstreamSyncError(usageSyncError, t) }}</p>
@@ -66,6 +67,7 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UpstreamHistoryBar from './UpstreamHistoryBar.vue'
 import UpstreamRateBadge from './UpstreamRateBadge.vue'
+import UpstreamCacheMetric from './UpstreamCacheMetric.vue'
 import UpstreamStatusBadge from './UpstreamStatusBadge.vue'
 import { availability, availabilityColor, dateTime, latency, latencyColor, targetStatus } from './format'
 import { safeWebsite } from './safeWebsite'

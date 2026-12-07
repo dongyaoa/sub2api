@@ -28,8 +28,11 @@
 16. [按秒视频参数](#16-按秒视频参数)
 17. [混合视频分组](#17-混合视频分组)
 18. [无限画布接入](#18-无限画布接入)
+19. [视频操作与参考素材绑定](#19-视频操作与参考素材绑定)
 
 ## 1. 开始调用与鉴权
+
+站内阅读入口为 `/integration-docs?category=video`；可免登录获取客户版 Markdown 原文 `GET /docs/video-api.md`。该公开文件使用前端内容源，不含本仓库管理员部分。模型目录、报价和任务接口使用签发本站 Key 的站点及 Bearer 鉴权。
 
 ### 1.1 基础地址
 
@@ -165,7 +168,7 @@ curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/models?video_studio=1" \
 }
 ```
 
-视频专用目录的 `data[].id` 是调用时填写的模型名。`studio_compatible: true` 表示内置视频工作台已有匹配的参数表单；`false` 的模型仍可通过 API 或兼容客户端调用。例如 H3 可在无限画布中使用。目录只返回调用者可见的信息，具体可购买的档位应查询该模型的报价。
+视频专用目录的 `data[].id` 是调用时填写的模型名。`studio_compatible` 只描述本站内置工作台是否有匹配的表单。值为 `false` 时仍可通过 API 调用；客户端不能据此判断模型是否接受参考图、视频或首帧。
 
 ### 4.2 模型报价
 
@@ -286,7 +289,7 @@ curl --fail-with-body -sS \
 参考帧可直接填写 URL 字符串，也可使用 `{"url":"…"}`、`{"image_url":"…"}` 或 `{"image_url":{"url":"…"}}`。
 
 1. **首尾帧模式**：`first_frame` 可单独使用；`last_frame` 需要 `first_frame`。
-2. **参考模式**：可只传参考图、只传参考视频，或同时传最多 10 张参考图与 3 段参考视频。
+2. **参考模式**：接口可接收参考图、参考视频，或同时传最多 10 张参考图与 3 段参考视频。仅传一段视频的实测中，源片约 2 秒、申请输出 3 秒，任务因编辑时长不符被拒绝。遇到同类错误，先核对源片实际时长，再选与其匹配且模型支持的输出时长；这个 2 秒样本不能证明所有 Omni 模式都要求时长相同。
 3. 首尾帧模式与参考模式互斥，不能同时提交。
 4. `first_frame`、`image`、`input_reference` 同时出现时必须指向同一素材；推荐只传其中一个。
 5. 各数组别名合并并按相同字符串去重；合并后仍不得超限，单个数组也不得超限。
@@ -855,6 +858,8 @@ MIME 类型须与实际文件一致。Base64 会使请求体比原文件增大�
 | 创建时超时或断线，尚未取得 ID | 如原请求使用了 `Idempotency-Key` 且该线路支持重放，用**原 Key、原幂等键、原参数**重试。没有幂等键或无法确认是否受理时，保留时间、模型和 HTTP 请求 ID，先联系平台核对 |
 | 已有任务 ID，轮询超时、刷新页面或下载中断 | 用同一站点和 Key 查询 `GET /v1/videos/{id}`；完成后重新下载 `/content`。HTTP 409 `video_not_ready` 时先查任务状态 |
 | 查询返回 `status: "failed"` 和 `error.code: "submission_unknown"` | 平台已记录任务，但提交结果待核对。保存本站任务 ID 并交给客服核查，等待核对结果再决定是否创建新任务 |
+| 查询返回 HTTP 200，`status: "failed"`，`error.code: "video_submission_rejected"` | HTTP 200 表示本站成功查到记录。远端在生成前已明确拒绝本次提交，不会产生视频，也不扣生成费。请检查模型、素材组合及参数；无需继续轮询 |
+| 已受理后返回 `status: "failed"`，`error.code: "video_generation_failed"` | 任务已开始处理但未成功生成视频。保留任务 ID 向平台查询失败原因，不要根据这个通用码猜测是素材、安全或计价问题 |
 
 例如下面的 HTTP 503 响应明确表示本次请求还未提交。客户端可以用 `error.submitted === false` 判断这种情况：
 
@@ -871,7 +876,7 @@ MIME 类型须与实际文件一致。Base64 会使请求体比原文件增大�
 
 持久化视频任务支持最长 256 字节的 `Idempotency-Key`。创建前生成这个值并随请求一起保存，成功返回后再记录 `id`。重放原请求时网关沿用原任务线路；同一幂等键搭配不同参数会返回 HTTP 409 `idempotency_error`。若要另建任务，换一个幂等键。
 
-调用程序应分别读取 HTTP 状态、`error.type`、可选的 `error.code` 和显式的 `error.submitted`。状态查询本身可以返回 HTTP 200，同时任务的 `status` 是 `failed`。常见公开任务错误包括 `content_policy_violation`、`video_generation_failed` 和 `submission_unknown`。联系平台时提供本站任务 ID、模型名、时间及 `X-Request-Id`；查询和下载使用本站公开响应中的 ID。
+调用程序应分别读取 HTTP 状态、`error.type`、可选的 `error.code` 和显式的 `error.submitted`。状态查询本身可以返回 HTTP 200，同时任务的 `status` 是 `failed`。常见公开任务错误包括 `video_submission_rejected`、`content_policy_violation`、`video_generation_failed` 和 `submission_unknown`。联系平台时提供本站任务 ID、模型名、时间及 `X-Request-Id`；查询和下载使用本站公开响应中的 ID。
 
 ## 13. 兼容性与未支持能力
 
@@ -1049,7 +1054,7 @@ client.videos.download_content(task.id).write_to_file("seedance.mp4")
 ## 16. 按秒视频参数
 
 
-使用可调用目标模型的**本站 API Key**，向 `POST /v1/videos` 提交任务。以下六个模型均支持文生视频、图生视频和参考视频生成。每个模型的时长均取整数，默认画幅均为 `16:9`。
+使用可调用目标模型的**本站 API Key**，向 `POST /v1/videos` 提交任务。本节列出六款模型的文生、图生与参考素材请求格式。其中 Flash 仅一段参考视频的实测组合均被拒绝；如需此输入可主动选择 Kling 或 H3。每个模型的时长均取整数，默认画幅均为 `16:9`。
 
 ### 时长、分辨率与素材数量
 
@@ -1090,7 +1095,7 @@ client.videos.download_content(task.id).write_to_file("seedance.mp4")
 | `version` | string，可选 | 固定为 `video.v1`，省略时本站补入 |
 | `model` | string，必填 | 使用本节列出的完整小写模型 ID，并确认分组已开放该模型及所选档位 |
 | `prompt` | string，必填 | 非空文本。描述主体、动作、镜头或参考素材的用途，仅有空白字符会被拒绝 |
-| `operation` | string，可选 | `text_to_video`、`image_to_video`、`video_to_video`。省略时优先按参考视频判定为 `video_to_video`，其次按图片或首帧判定为 `image_to_video`，其余为 `text_to_video`。音频不单独改变操作类型。显式传入时应与主画面素材一致 |
+| `operation` | string，可选 | 普通请求省略时按参考视频、参考图/首帧、无视觉素材分别选择 `video_to_video`、`image_to_video`、`text_to_video`。**例外：`seedance-2.5-flash` 仅音频参考时应省略此字段并显式选 `720p`**；若传了 `operation`，本站保留客户端原值。 |
 | `duration_seconds` | integer，可选 | 请求的输出秒数。省略时使用模型默认值，范围见本节的模型表 |
 | `resolution` | string，可选 | 模型支持的档位。本站去除前后空格并转为小写，例如 `"2K"` 对应 MiniMax 的 `"2k"`。省略时使用模型默认档位 |
 | `aspect_ratio` | string，可选 | 传模型支持的比例，默认 `"16:9"`。可用 `adaptive` 的模型及条件见本节 |
@@ -1289,6 +1294,12 @@ cors:
 | `seedance-2.5-flash` | 0.216 | 0.264 | — | — | — |
 
 ### 异常任务核对
+
+管理端对提交阶段分别展示 `submission_error_code`（远端错误码）和 `submission_trace_id`（远端提交追踪号）。两者与本站任务 ID、公共 `error.code` 和上游任务 ID 用途不同。仅在收到可信响应且提取到可安全保存的对应字段时才记录；空值、旧记录缺项或只有 HTTP 状态，都不能证明远端是否处理过请求。按相同账号、映射型号、尝试时间和已记录的追踪号查供应商日志，再核对生成与结算记录。
+
+对 Flash 单视频参考，分别记录请求分辨率、是否显式设置 `operation` 和有无远端拒绝证据。对 Seedance 2.5 标准版，单独核对其映射、远端错误码和追踪号；不能从 Flash 四种单视频组合的结果推断标准版原因。仅取得 `video_submission_rejected` 时，可认定该次明确拒绝且未产生生成费用；`submission_unknown` 继续保留原任务等待核对。
+
+按秒线路的 `seedance-2.5` 标准版曾在 720p、请求 4 秒的纯文生创建阶段返回 HTTP 400、`plugin_request_invalid`，该批另六笔出现相同报错。经查是供应商插件对目标主机的配置限制。此组应由供应商按提交追踪号复核并修复配置；不能据相同公开错误码推定其他任务共享这一原因，也无需客户修改提示词。
 
 本节的后台对账入口适用于按秒视频及混合视频任务。用户用创建任务时的本站 Key 和返回的完整 ID，在原站点通过 `GET /v1/videos/{id}` 复查。升级前已保存的任务也用原 ID 查询和下载。支持人员排查时收集本站任务 ID、模型、请求时间和 HTTP 状态，无需用户提供 API Key。
 
@@ -1537,3 +1548,188 @@ python tools/video-playground/serve.py --open
 ```
 
 在页面填写本站地址和本站 API Key，按报价选择参数模板，输入模型、秒数和提示词后点击「生成视频」。已有任务时，粘贴原 ID 并点击「查询已有视频」。暂停只停止本地轮询；刷新同一标签页后可重新输入原 Key 继续查询。「重试原提交」会沿用原请求和幂等键，「另建新任务」则会创建独立任务。
+
+## 19. 视频操作与参考素材绑定
+
+在需要手动选择「文本生成」「图片参考」「视频参考」的客户端，先确认模型与请求形状，再把以下 JSON 作为 `POST /v1/videos` 的请求体。参考图用于引导内容或风格；首帧用于指定起始画面。两种输入的 `kind` 都为 `image`，用 `role` 区分。一个普通图片 URL 本身无法判断用户想使用哪种输入。
+
+### 给外部客户端读取本站视频能力
+
+公开指南的固定地址为 `GET /docs/video-api.md`，不含密钥，也不要求登录。具体模型支持哪些输入随该 Key 的分组授权、可用账号和模型映射而变。使用将实际创建任务的**同一把本站 Key**，只读查询：
+
+```bash
+curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/models/seedance-2.5-flash?video_studio=1" \
+  -H "Authorization: Bearer $SUB2API_API_KEY"
+curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/videos/pricing?model=seedance-2.5-flash" \
+  -H "Authorization: Bearer $SUB2API_API_KEY"
+```
+
+使用 `GET /v1/models?video_studio=1` 列举视频模型。在支持逐模型能力的站点版本中，读取目标模型对象的 `video_capabilities`（列表的 `data[]` 或上述单模型响应）。该字段只描述请求格式；要判断是否可用和计费，仍需使用同一 Key 查询报价。旧站点或协议无法确定时可能没有这个字段。缺失表示应查本指南或联系站点管理员确认，不能解释成不支持图生视频。
+
+| 返回字段 | 用法 |
+| --- | --- |
+| `video_capabilities.request_format` | `video.v1` 使用 `media_inputs` 和 `operation`；`reference_arrays` 使用按类型的 URL 数组；`single_image` 使用原生 Muse 单张首帧格式 |
+| `duration_field`、`resolutions` | 实际请求协议使用的时长字段名与可接受的分辨率。报价中的已配置档位决定本 Key 能购买哪些档 |
+| `inputs` | 支持的输入按 `text`、`reference_image`、`reference_video`、`reference_audio` 和 `first_frame` 返回，含字段路径 `field` 以及适用的 `operation`、`kind`、`role` 和 `max_items`。若某项有 `omit_operation_when_used_alone: true`，仅传此类素材时省略顶层 `operation`；其 `verified_resolutions` 只列该组合已验证出片的档位，不替代模型价卡。|
+| `file_upload` | `false` 时不提交二进制附件，按对应输入要求填写素材地址 |
+| `studio_compatible`（模型对象上的独立字段） | 只表示本站内置工作台是否有表单，不能替代 `video_capabilities.inputs` |
+
+例如按秒协议的 `seedance-2.5-flash` 可以返回以下**能力描述片段**。它描述如何构造普通参考图输入；真正创建任务的 JSON 格式见下方示例。第三方画布是否读这个字段由该客户端决定，也可人工绑定。
+
+```json
+{
+  "field": "media_inputs[].url",
+  "operation": "image_to_video",
+  "kind": "image",
+  "role": "reference",
+  "max_items": 10
+}
+```
+
+### 按模型绑定操作与素材
+
+下表列出 `video.v1` 请求的 `operation`。斜线两边分别是 `media_inputs[]` 对象中的 `kind` 和 `role`，例如 `image/reference` 应写为 `{"kind":"image","role":"reference","url":"https://assets.example.com/ref.jpg"}`。这些 `video.v1` 模型均不支持 `last_frame`。若使用按条 Seedance 队列或原生 Muse 的同名模型，请看表后的单独说明。
+
+| 模型和协议 | 无素材 | 普通参考图 / 首帧 | 带参考视频 | 参考音频 |
+| --- | --- | --- | --- | --- |
+| `seedance-2.0`、`seedance-2.0-fast`，按秒 | `text_to_video` | `image_to_video`，选 `image/reference` 或单张 `image/first_frame`，两者互斥 | `video_to_video`，`video/reference` | `audio/audio_reference` |
+| `seedance-2.5`，按秒 | `text_to_video` | `image_to_video`，`image/reference`；可用一张 `image/first_frame`，计入图片上限 | `video_to_video`，`video/reference` | `audio/audio_reference` |
+| `seedance-2.5-flash`，按秒 | `text_to_video` | `image_to_video`，`image/reference`；可用一张 `image/first_frame`，计入图片上限 | 契约角色为 `video/reference`；仅一段参考视频的四种实测组合均被拒绝，详见下文 | **仅音频时省略 `operation`**，用 `audio/audio_reference` 并明确传 `resolution: "720p"` |
+| `kling-v4.0` | `text_to_video` | `image_to_video`，选 `image/reference` 或一张 `image/first_frame`，两者互斥 | `video_to_video`，`video/reference` | `audio/audio_reference` |
+| `minimax-h3` | `text_to_video` | `image_to_video`，仅 `image/reference`，不支持首帧 | `video_to_video`，`video/reference` | `audio/audio_reference` |
+| `muse-video`，多参考图按条接口 | `text_to_video` | `image_to_video`，仅 `image/reference`，最多 4 张 | 不支持 | 不支持 |
+| `muse-video-60s` | `text_to_video` | `image_to_video`，仅 `image/reference`，最多 8 张 | `video_to_video`，最多一段 `video/reference` | 最多一段 `audio/audio_reference` |
+| `magi-2` | `text_to_video` | `image_to_video`，仅 `image/reference`，不支持首帧 | **`image_to_video`**，条目为 `video/reference`；单独视频参考也使用这个 operation | `audio/reference`；仅音频参考也使用 `image_to_video` |
+
+按秒模型及长时 Muse 同时有图和视频时，使用 `video_to_video`。按秒 Flash 仅音频参考时保留 `operation` 缺省，不自动填 `text_to_video`。Magi 只要有任意参考素材即使用 `image_to_video`。各模型的时长、画幅、数量及 URL 限制见对应章节。
+
+**同名模型的其他协议。** 按次队列的 `seedance-2.5`、`seedance-2.5-pro` 使用 `duration` 与 `images`、`videos`、`audios` URL 数组，省略 `version`、`operation` 和 `media_inputs`；纯文生时可省略三个数组。原生 Muse 使用 `prompt`、`seconds` 和一张可选首帧 `input_reference`，具体见「Muse 视频参数」。Gemini Omni 和 Grok 的多参考、首尾帧及编辑等独立字段分别见其专章，请按当前 Key 的目录与报价选用协议。
+
+### Seedance Flash 普通参考图、首帧、视频与纯音频参考
+
+以下例子使用按秒的 `seedance-2.5-flash`。示例素材域名为占位符，提交时换成服务可读取的真实 HTTPS 文件直链。
+
+**普通参考图。** 请求使用 `image_to_video`，图片角色为 `reference`。如需首帧，把本例唯一图片的 `role` 改为 `first_frame`，其余字段不变。
+
+```json
+{
+  "version": "video.v1",
+  "model": "seedance-2.5-flash",
+  "operation": "image_to_video",
+  "prompt": "借用参考图的海岸色调，镜头从船上的罗盘缓慢移向灯塔。",
+  "duration_seconds": 5,
+  "resolution": "480p",
+  "aspect_ratio": "16:9",
+  "media_inputs": [
+    {"kind": "image", "role": "reference", "url": "https://assets.example.com/coast.jpg"}
+  ]
+}
+```
+
+**参考视频的契约写法和实测限制。** 视频条目使用 `kind: "video"`、`role: "reference"`。仅使用一段参考视频时，测试在 `480p` 和 `720p` 分别尝试了显式 `operation: "video_to_video"` 和省略 `operation`，四种组合均被拒绝。下面的混合素材示例用于说明字段位置，不能作为该组合已经出片的证据。如需要使用参考视频，可主动选择已开放的 `kling-v4.0` 或 `minimax-h3`，查看相应模型报价后再决定是否提交新任务。
+
+```json
+{
+  "version": "video.v1",
+  "model": "seedance-2.5-flash",
+  "operation": "video_to_video",
+  "prompt": "参考视频中的横移动作，保持参考图的海岸配色。",
+  "duration_seconds": 6,
+  "resolution": "720p",
+  "aspect_ratio": "16:9",
+  "media_inputs": [
+    {"kind": "image", "role": "reference", "url": "https://assets.example.com/coast.jpg"},
+    {"kind": "video", "role": "reference", "url": "https://assets.example.com/pan.mp4"},
+    {"kind": "audio", "role": "audio_reference", "url": "https://assets.example.com/sea.mp3"}
+  ]
+}
+```
+
+**仅音频参考（已验证 720p）。** 只传一段公开可读的 HTTPS 音频，不传图片、视频或顶层 `operation`。下列请求形状已取得可下载 MP4：申请 4 秒、明确指定 720p。对同一音频显式设置 `text_to_video` 的请求被拒绝。若客户端原先带了操作名，需要主动移除；网关保留显式值。Flash 省略分辨率时的默认档仍是 480p，纯音频的 480p 出片未获验证。把示例素材替换为可访问的真实音频，使用该 Key 已配置的 720p 价档。
+
+```json
+{
+  "version": "video.v1",
+  "model": "seedance-2.5-flash",
+  "prompt": "让海岸镜头跟随参考音乐的节奏移动。",
+  "duration_seconds": 4,
+  "resolution": "720p",
+  "media_inputs": [
+    {"kind": "audio", "role": "audio_reference", "url": "https://assets.example.com/beat.mp3"}
+  ]
+}
+```
+
+### Magi 文生和混合参考
+
+**纯文生。** 不设置 `media_inputs`。
+
+```json
+{
+  "version": "video.v1",
+  "model": "magi-2",
+  "operation": "text_to_video",
+  "prompt": "一只蓝色纸船沿河顺流而下。",
+  "duration_seconds": 5,
+  "resolution": "1080p",
+  "aspect_ratio": "16:9"
+}
+```
+
+**图、视频和音频参考。** Magi 使用 `image_to_video`，每个素材保留自己的 `kind`。仅图生时保留图片条目；仅视频参考时保留视频条目，`operation` 均无须改动。
+
+```json
+{
+  "version": "video.v1",
+  "model": "magi-2",
+  "operation": "image_to_video",
+  "prompt": "借用参考视频的运镜节奏与参考图的光线，将画面转向远处的灯塔。",
+  "duration_seconds": 5,
+  "resolution": "1080p",
+  "aspect_ratio": "16:9",
+  "media_inputs": [
+    {"kind": "image", "role": "reference", "url": "https://assets.example.com/coast.jpg"},
+    {"kind": "video", "role": "reference", "url": "https://assets.example.com/pan.mp4"},
+    {"kind": "audio", "role": "reference", "url": "https://assets.example.com/sea.mp3"}
+  ]
+}
+```
+
+### H3 普通参考图与 Kling 首帧
+
+**H3 图生视频。** 单图参考的角色为 `reference`。加入参考视频时，再改为 `video_to_video` 并增加 `video/reference` 条目。
+
+```json
+{
+  "version": "video.v1",
+  "model": "minimax-h3",
+  "operation": "image_to_video",
+  "prompt": "参考图片中的光照和纹理，让晨雾逐渐散去。",
+  "duration_seconds": 4,
+  "resolution": "768p",
+  "aspect_ratio": "16:9",
+  "media_inputs": [
+    {"kind": "image", "role": "reference", "url": "https://assets.example.com/scene.jpg"}
+  ]
+}
+```
+
+**Kling 首帧。** 使用 `image/first_frame` 指定起始画面，仅引导风格时改用 `image/reference`。
+
+```json
+{
+  "version": "video.v1",
+  "model": "kling-v4.0",
+  "operation": "image_to_video",
+  "prompt": "从首帧中的灯塔开始，缓慢推近到窗口。",
+  "duration_seconds": 4,
+  "resolution": "720p",
+  "media_inputs": [
+    {"kind": "image", "role": "first_frame", "url": "https://assets.example.com/start.jpg"}
+  ]
+}
+```
+
+### 客户端提示「未确认，尚未提交」
+
+先看客户端的网络记录。有 `POST /v1/videos` 时检查 HTTP 状态、`error.code` 和创建响应的 `id`。收到任务 ID，即用**同一把 Key**查询 `GET /v1/videos/{id}`；不要为了验证参数再次提交。若只看到查询模型和报价的 GET，视频创建请求还没有到达本站，可据上表配置客户端的操作和素材字段，或在支持原始 JSON 的客户端使用对应示例。截图中的提示本身不能确定是否发出 POST。

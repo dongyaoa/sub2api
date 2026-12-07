@@ -34,6 +34,20 @@ beforeEach(() => { vi.resetAllMocks(); history.mockResolvedValue({ items: [recor
 afterEach(() => { wrapper?.unmount(); wrapper = undefined })
 
 describe('upstream history filter lifecycle', () => {
+  it('shows Sub2API’s upstream reporting-day rate without an extra history request, and hides it when no valid summary exists', async () => {
+    const view = render(); await flushPromises()
+    const count = history.mock.calls.length
+    expect(view.find('[data-testid="upstream-key-day-cache"]').exists()).toBe(false)
+    const sample = { input_tokens: 30, cache_creation_tokens: 10, cache_read_tokens: 60, observed_at: '2026-12-07T06:42:00Z' }
+    const withStats = (overrides: Partial<typeof sample>) => ({ ...target(), balance: { key_day_cache: { ...sample, ...overrides } } } as UpstreamTarget)
+    await view.setProps({ target: withStats({}) })
+    expect(view.get('[data-testid="upstream-key-day-cache"]').text()).toContain('60%')
+    await view.setProps({ target: withStats({ cache_read_tokens: 0 }) })
+    expect(view.get('[data-testid="upstream-key-day-cache"]').text()).toContain('0%')
+    await view.setProps({ target: withStats({ input_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0 }) })
+    expect(view.find('[data-testid="upstream-key-day-cache"]').exists()).toBe(false)
+    expect(history).toHaveBeenCalledTimes(count)
+  })
   it('keeps a clicked initial record, then clears it and old rows when the model changes', async () => {
     const view = render(record('model-a'))
     await flushPromises()

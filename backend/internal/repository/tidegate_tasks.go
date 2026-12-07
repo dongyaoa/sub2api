@@ -24,7 +24,8 @@ const seedanceQueueColumns = `
 	payload_hash, payload, reserved_cost, base_price, unit_price, rate_multiplier, seconds, size, state, billing_state, error_message,
 	created_at, completed_at, COALESCE(lease_token, ''), retry_count, submission_started,
 	provider, billing_mode, resolution, output_seconds, duration_source, upstream_progress, upstream_created_at, error_code, pricing_tier,
-	submission_started_at, submission_diagnostic, COALESCE(submission_http_status,0), lease_until`
+	submission_started_at, submission_diagnostic, COALESCE(submission_http_status,0), lease_until,
+	submission_error_code, submission_trace_id`
 
 func scanSeedanceQueueTask(row interface{ Scan(...any) error }) (*service.SeedanceQueueTask, error) {
 	var task service.SeedanceQueueTask
@@ -35,7 +36,8 @@ func scanSeedanceQueueTask(row interface{ Scan(...any) error }) (*service.Seedan
 		&task.CreatedAt, &task.CompletedAt, &task.LeaseToken, &task.RetryCount, &task.SubmissionStarted,
 		&task.Provider, &task.BillingMode, &task.Resolution, &task.OutputSeconds, &task.DurationSource,
 		&task.Progress, &task.UpstreamCreatedAt, &task.ErrorCode, &task.PricingTier,
-		&task.SubmissionStartedAt, &task.SubmissionDiagnostic, &task.SubmissionHTTPStatus, &task.LeaseUntil); err != nil {
+		&task.SubmissionStartedAt, &task.SubmissionDiagnostic, &task.SubmissionHTTPStatus, &task.LeaseUntil,
+		&task.SubmissionErrorCode, &task.SubmissionTraceID); err != nil {
 		return nil, err
 	}
 	return &task, nil
@@ -151,11 +153,13 @@ func (r *seedanceQueueTaskStore) SaveClaim(ctx context.Context, task *service.Se
 			payload=$8, retry_count=$9, next_attempt_at=NOW() + $10::bigint * interval '1 millisecond',
 			lease_token=NULL, lease_until=NULL, output_seconds=$11, duration_source=$12,
 			upstream_progress=$13, upstream_created_at=$14, error_code=$15,
-			submission_diagnostic=$16, submission_http_status=NULLIF($17,0)
+			submission_diagnostic=$16, submission_http_status=NULLIF($17,0),
+			submission_error_code=$18, submission_trace_id=$19
 		WHERE id=$1 AND lease_token=$2 AND lease_until>NOW()`,
 		task.ID, task.LeaseToken, task.State, task.BillingState, task.UpstreamID, task.Error, task.CompletedAt,
 		task.Payload, task.RetryCount, delay.Milliseconds(), task.OutputSeconds, task.DurationSource,
-		task.Progress, task.UpstreamCreatedAt, task.ErrorCode, task.SubmissionDiagnostic, task.SubmissionHTTPStatus)
+		task.Progress, task.UpstreamCreatedAt, task.ErrorCode, task.SubmissionDiagnostic, task.SubmissionHTTPStatus,
+		task.SubmissionErrorCode, task.SubmissionTraceID)
 	return seedanceClaimUpdated(res, err)
 }
 

@@ -177,17 +177,24 @@ func (s *OpenAIGatewayService) yyVideoRequest(ctx context.Context, account *Acco
 	defer func() { _ = resp.Body.Close() }()
 	code, actual := resp.StatusCode, resp.StatusCode
 	msg := fmt.Sprintf("YY video returned HTTP %d", code)
+	var data []byte
+	if create || code == http.StatusBadRequest || code == http.StatusUnprocessableEntity {
+		data, _ = readUpstreamResponseBodyLimited(resp.Body, 64<<10)
+	}
 	if code < 400 || code == http.StatusUnauthorized || code == http.StatusForbidden {
 		code = http.StatusBadGateway
 		if !create {
 			actual = 0
 		}
 	} else if code == http.StatusBadRequest || code == http.StatusUnprocessableEntity {
-		if data, readErr := readUpstreamResponseBodyLimited(resp.Body, 64<<10); readErr == nil {
-			msg = seedanceQueueErrorMessage(data, token, msg)
-		}
+		msg = seedanceQueueErrorMessage(data, token, msg)
 	}
-	return nil, &SeedanceQueueHTTPError{StatusCode: code, Message: msg, upstreamStatus: actual, diagnosticReason: "upstream_http_error"}
+	failure := &SeedanceQueueHTTPError{StatusCode: code, Message: msg, upstreamStatus: actual, diagnosticReason: "upstream_http_error"}
+	if create && isDefinitiveVideoHTTPRejection(actual) {
+		evidence := videoCreationEvidence(resp.Header, data, token)
+		failure.submissionErrorCode, failure.submissionTraceID = evidence.code, evidence.trace
+	}
+	return nil, failure
 }
 
 func yyReadVideoObject(resp *http.Response) ([]byte, error) {

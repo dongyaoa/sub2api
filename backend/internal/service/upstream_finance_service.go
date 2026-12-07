@@ -31,14 +31,15 @@ var (
 )
 
 type UpstreamFinanceService struct {
-	repo        UpstreamFinanceRepository
-	encryptor   SecretEncryptor
-	billing     *BillingService
-	channels    *ChannelService
-	accounts    AccountRepository
-	client      *http.Client
-	now         func() time.Time
-	newAPICache newAPIFinanceCache
+	repo            UpstreamFinanceRepository
+	encryptor       SecretEncryptor
+	billing         *BillingService
+	channels        *ChannelService
+	accounts        AccountRepository
+	client          *http.Client
+	now             func() time.Time
+	newAPICache     newAPIFinanceCache
+	sub2APIDayCache sub2APIKeyDayCache
 }
 
 func NewUpstreamFinanceService(repo UpstreamFinanceRepository, encryptor SecretEncryptor, billing *BillingService, channels *ChannelService, accounts AccountRepository) *UpstreamFinanceService {
@@ -151,11 +152,15 @@ func (s *UpstreamFinanceService) LatestBalance(ctx context.Context, targetID int
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := s.repo.LatestBalance(ctx, targetID, upstreamBalanceIdentity(target))
+	identity := upstreamBalanceIdentity(target)
+	snapshot, err := s.repo.LatestBalance(ctx, targetID, identity)
 	if err != nil {
 		return nil, err
 	}
-	return completeUpstreamBalanceSnapshot(snapshot, target, s.now()), nil
+	now := s.now()
+	result := completeUpstreamBalanceSnapshot(snapshot, target, now)
+	result.KeyDayCache = s.sub2APIDayCache.lookup(target.ID, identity, result, now)
+	return result, nil
 }
 
 func (s *UpstreamFinanceService) SyncBalance(ctx context.Context, targetID int64) (*UpstreamBalanceSnapshot, error) {
@@ -215,9 +220,11 @@ func (s *UpstreamFinanceService) syncBalance(ctx context.Context, targetID int64
 			}
 		}
 	}
-	if err = s.repo.SaveBalance(ctx, target, upstreamBalanceIdentity(target), snapshot, token, s.now().Add(interval)); err != nil {
+	identity := upstreamBalanceIdentity(target)
+	if err = s.repo.SaveBalance(ctx, target, identity, snapshot, token, s.now().Add(interval)); err != nil {
 		return nil, err
 	}
+	s.sub2APIDayCache.remember(target.ID, identity, snapshot.KeyDayCache)
 	result, err := s.LatestBalance(ctx, targetID)
 	if err == nil && force {
 		result.UsageSyncStatus = newAPIUsageSyncStatus(snapshot, s.now())
@@ -318,6 +325,9 @@ func (s *UpstreamFinanceService) fetchSub2APIBalance(ctx context.Context, target
 	completedAt := s.now().UTC()
 	parsed.SyncedAt = &completedAt
 	if timezone.StartOfDay(completedAt).Equal(dayStart) {
+		if parsed.KeyDayCache != nil {
+			parsed.KeyDayCache.ObservedAt = completedAt
+		}
 		// Today's cost comes directly from the upstream key's today summary.
 		// daily_usage now covers all 30 days and must not price today's profit.
 		parsed.DayUsed = parsed.TodayUsed
@@ -329,6 +339,7 @@ func (s *UpstreamFinanceService) fetchSub2APIBalance(ctx context.Context, target
 		// The request may have been served before midnight. Do not label that
 		// unverified prior-day amount as today's usage using a new timestamp.
 		parsed.TodayUsed = nil
+		parsed.KeyDayCache = nil
 	}
 	parsed.Billing = parseUpstreamBillingFromUsage(body)
 	if parsed.Billing != nil {

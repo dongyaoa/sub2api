@@ -22,6 +22,18 @@ function target(): UpstreamTarget {
 }
 
 describe('upstream card headline measurements', () => {
+  it.each([UpstreamGroupRow, UpstreamTargetCard])('updates the same group cache metric from the supplied overview independently of the probe model', async (component) => {
+    const item = target()
+    const cache_stats = { window_minutes: 15, request_count: 8, reported_count: 5, prompt_tokens: 500, cache_read_tokens: 100, last_reported_at: null }
+    const wrapper = mount(component, { props: { target: { ...item, cache_stats }, busy: false, running: false }, global: { stubs } })
+    expect(wrapper.get('[data-testid="upstream-cache-rate"]').text()).toBe('20%')
+    await wrapper.get('.select-trigger').trigger('click')
+    await wrapper.findAll('[role="option"]')[1]!.trigger('click')
+    expect(wrapper.get('[data-testid="upstream-cache-rate"]').text()).toBe('20%')
+    await wrapper.setProps({ target: { ...item, cache_stats: { ...cache_stats, cache_read_tokens: 0 } } })
+    expect(wrapper.get('[data-testid="upstream-cache-rate"]').text()).toBe('0%')
+    wrapper.unmount()
+  })
   it('shows the upstream-reported group before the key multiplier and omits it for an unnamed upstream', async () => {
     const item = target()
     const billing = { source: 'sub2api_billing', group_name: '上游标准组', effective_rate_multiplier: 0.8, status: 'ok', stale: false } as UpstreamBillingSnapshot

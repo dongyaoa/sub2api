@@ -67,6 +67,17 @@ func TestSeedanceQueuePostgresLedger(t *testing.T) {
 		_, err = db.ExecContext(ctx, string(migration))
 		require.NoError(t, err)
 	}
+	_, err = db.ExecContext(ctx, `INSERT INTO seedance_queue_tasks
+		(id,user_id,api_key_id,group_id,account_id,model,billing_model,upstream_model,payload_hash,base_price,unit_price,rate_multiplier,
+		 provider,billing_state,state,submission_started,submission_diagnostic,submission_http_status,error_message)
+		VALUES ('yy-rejected',1,2,3,4,'magi-2','magi-2','magi-2','historical',0.5,0.5,1,'yy2img_common','not_charged','failed',TRUE,'upstream_http_error',422,'error code: InvalidMaterial; trace_id: trace-old-123')`)
+	require.NoError(t, err)
+	migration, err = migrations.FS.ReadFile("288_video_submission_rejection_evidence.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.ExecContext(ctx, string(migration))
+		require.NoError(t, err)
+	}
 	_, err = db.ExecContext(ctx, `CREATE TABLE users(id bigint PRIMARY KEY, balance numeric, deleted_at timestamptz);
 		INSERT INTO users(id,balance) VALUES(31,1.00)`)
 	require.NoError(t, err)
@@ -86,6 +97,11 @@ func TestSeedanceQueuePostgresLedger(t *testing.T) {
 	require.Empty(t, legacy.SubmissionDiagnostic)
 	require.Zero(t, legacy.SubmissionHTTPStatus)
 	diagnostics := stores[0].(service.VideoSubmissionDiagnosticsReader)
+	rejected, err := diagnostics.GetVideoSubmissionDiagnostic(ctx, "yy-rejected")
+	require.NoError(t, err)
+	require.Equal(t, service.VideoSubmissionRejectedCode, rejected.ErrorCode)
+	require.Equal(t, "InvalidMaterial", rejected.SubmissionErrorCode)
+	require.Equal(t, "trace-old-123", rejected.SubmissionTraceID)
 	_, err = diagnostics.GetVideoSubmissionDiagnostic(ctx, legacy.ID)
 	require.ErrorIs(t, err, service.ErrSeedanceQueueTaskNotFound)
 	oldYY, err := diagnostics.GetVideoSubmissionDiagnostic(ctx, "yy-legacy")
@@ -201,6 +217,23 @@ func TestSeedanceQueuePostgresLedger(t *testing.T) {
 	nothing, err = stores[0].ClaimDue(ctx, "no-resubmit", time.Minute, 6*time.Minute)
 	require.NoError(t, err)
 	require.Nil(t, nothing)
+
+	newRejection := newTask("yy-rejected-new", "idempotent-rejection")
+	newRejection.Provider, newRejection.ReservedCost = "yy2img_common", 0
+	_, err = stores[0].Create(ctx, newRejection)
+	require.NoError(t, err)
+	claimedRejection, err := stores[1].ClaimDue(ctx, "rejection-lease", time.Minute, 6*time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, newRejection.ID, claimedRejection.ID)
+	require.NoError(t, stores[1].MarkSubmitting(ctx, claimedRejection))
+	claimedRejection.State, claimedRejection.BillingState, claimedRejection.ErrorCode = "failed", "not_charged", service.VideoSubmissionRejectedCode
+	claimedRejection.SubmissionHTTPStatus, claimedRejection.SubmissionDiagnostic = 400, "upstream_http_error"
+	claimedRejection.SubmissionErrorCode, claimedRejection.SubmissionTraceID = "fail_to_fetch_task", "request-4db7"
+	require.NoError(t, stores[1].SaveClaim(ctx, claimedRejection, 0))
+	written, err := diagnostics.GetVideoSubmissionDiagnostic(ctx, newRejection.ID)
+	require.NoError(t, err)
+	require.Equal(t, "fail_to_fetch_task", written.SubmissionErrorCode)
+	require.Equal(t, "request-4db7", written.SubmissionTraceID)
 
 	// Manual recovery only after the operator verifies the original upstream
 	// ID against the original account, model and submit time. It remains a

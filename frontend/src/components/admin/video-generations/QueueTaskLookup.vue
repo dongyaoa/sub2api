@@ -98,7 +98,7 @@ function labelForCode(category: string, code: string | undefined): string {
 const rows = computed(() => {
   const task = result.value
   if (!task) return []
-  const responseRecorded = Boolean(task.submission_diagnostic || task.submission_http_status)
+  const responseRecorded = Boolean(task.submission_diagnostic || task.submission_http_status || task.submission_error_code || task.submission_trace_id)
   const legacy = !task.submission_started_at &&
     (task.submission_started || task.state === 'failed' || task.state === 'completed')
   return [
@@ -114,6 +114,8 @@ const rows = computed(() => {
     { label: t(prefix + 'upstreamID'), value: task.upstream_id || '—', mono: true },
     ...(task.error_code ? [{ label: t(prefix + 'errorCode'), value: task.error_code, mono: true }] : []),
     ...(task.submission_http_status ? [{ label: t(prefix + 'http'), value: String(task.submission_http_status) }] : []),
+    ...(task.submission_error_code ? [{ label: t(prefix + 'submissionErrorCode'), value: task.submission_error_code, mono: true }] : []),
+    ...(task.submission_trace_id ? [{ label: t(prefix + 'submissionTraceID'), value: task.submission_trace_id, mono: true }] : []),
     ...(task.submission_diagnostic ? [{
       label: t(prefix + 'reason'), value: labelForCode('reasons', task.submission_diagnostic), wide: true,
     }] : []),

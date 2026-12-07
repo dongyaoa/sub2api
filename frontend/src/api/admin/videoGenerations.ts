@@ -93,6 +93,8 @@ export interface VideoSubmissionDiagnostic {
   error_code?: string
   submission_diagnostic?: string
   submission_http_status?: number
+  submission_error_code?: string
+  submission_trace_id?: string
 }
 
 export async function getVideoSubmissionDiagnostic(id: string, signal?: AbortSignal): Promise<VideoSubmissionDiagnostic> {

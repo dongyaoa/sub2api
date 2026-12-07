@@ -51,6 +51,11 @@ func TestAdminVideoSubmissionDiagnostic(t *testing.T) {
 	stub.result.SubmissionDiagnostic = "upstream_http_error"
 	w = get(id)
 	require.Equal(t, int64(503), gjson.GetBytes(w.Body.Bytes(), "data.submission_http_status").Int())
+	stub.result.SubmissionErrorCode = "plugin_request_invalid"
+	stub.result.SubmissionTraceID = "req-admin-only"
+	w = get(id)
+	require.Equal(t, "plugin_request_invalid", gjson.GetBytes(w.Body.Bytes(), "data.submission_error_code").String())
+	require.Equal(t, "req-admin-only", gjson.GetBytes(w.Body.Bytes(), "data.submission_trace_id").String())
 	stub.err = service.ErrSeedanceQueueTaskNotFound
 	require.Equal(t, 404, get(id).Code)
 }

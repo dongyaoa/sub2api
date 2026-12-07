@@ -498,7 +498,8 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if writeClientMessage == nil {
 		return nil, errors.New("client websocket writer is nil")
 	}
-	responseModelObserver := &upstreamResponseModelObserver{}
+	responseModelObserver := &upstreamResponseModelObserver{promptCache: newBusinessPromptCacheObservation(ctx, account)}
+	defer func() { responseModelObserver.promptCache.finishOpenAI(policyResult, policyErr) }()
 
 	body, err := prepareOpenAIWSHTTPBridgeBody(account, payload)
 	if err != nil {

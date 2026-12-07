@@ -58,6 +58,7 @@ func (s *UpstreamFinanceService) overviewFinance(ctx context.Context, suppliers 
 		now := s.now()
 		for id, target := range data.BalanceTargets {
 			data.Balances[id] = completeUpstreamBalanceSnapshot(data.Balances[id], target, now)
+			data.Balances[id].KeyDayCache = s.sub2APIDayCache.lookup(id, upstreamBalanceIdentity(target), data.Balances[id], now)
 		}
 		applyUpstreamDailyProfit(data.Summary, q, sources, now)
 		for id, summary := range data.Suppliers {

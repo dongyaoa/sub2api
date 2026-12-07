@@ -60,6 +60,21 @@ describe('local queue task diagnostics', () => {
     expect(wrapper.text()).toContain('submission_unknown')
   })
 
+  it('distinguishes a rejected submission request ID from an upstream generation task ID', async () => {
+    get.mockResolvedValue({ data: {
+      ...record, billing_state: 'not_charged', error_code: 'video_submission_rejected',
+      submission_http_status: 400, submission_error_code: 'operation_mismatch',
+      submission_trace_id: 'request-test-001'
+    } })
+    const wrapper = page()
+    await submit(wrapper, id)
+    expect(wrapper.text()).toContain('上游建单错误码')
+    expect(wrapper.text()).toContain('operation_mismatch')
+    expect(wrapper.text()).toContain('上游建单请求号')
+    expect(wrapper.text()).toContain('request-test-001')
+    expect(wrapper.text()).not.toContain('此版本未记录上游响应')
+  })
+
   it('keeps uncertainty for a worker interruption before the submission was checkpointed', async () => {
     get.mockResolvedValue({ data: { ...record, submission_diagnostic: 'uncheckpointed_submission' } })
     const wrapper = page()

@@ -161,6 +161,36 @@ describe('Integration docs reading and navigation', () => {
     expect(markdown).not.toContain('Skip login-mode chooser')
   })
 
+  it('links the public video markdown and includes working reference bindings in the export', async () => {
+    const { wrapper } = await openDocs({ path: '/integration-docs', query: { category: 'video' } })
+    expect(wrapper.get('a[href="/docs/video-api.md"]').text()).toContain('Markdown')
+    await wrapper.get('button[aria-label="导出视频生成 Markdown"]').trigger('click')
+    const [blob] = saveAs.mock.calls[0] as [Blob, string]
+    const guide = await readBlob(blob)
+    expect(guide).toBe(docCategories.find(category => category.id === 'video')!.markdown)
+    const section = guide.replace(/\r\n/g, '\n').split('## 视频操作与参考素材绑定\n')[1]!.split('\n## 无限画布接入')[0]!
+    const examples = [...section.matchAll(/```json\s*\n([\s\S]*?)\n```/g)].map(match => JSON.parse(match[1]!)).filter(example => example.model)
+    expect(section).toContain('/v1/models/seedance-2.5-flash?video_studio=1')
+    expect(section).toContain('video_capabilities.request_format')
+    expect(examples).toHaveLength(7)
+    const flash = examples.filter(example => example.model === 'seedance-2.5-flash')
+    expect(flash.map(example => example.operation)).toEqual(['image_to_video', 'video_to_video', undefined])
+    expect(flash[0].media_inputs[0]).toMatchObject({ kind: 'image', role: 'reference' })
+    expect(flash[1].media_inputs.map((part: { kind: string }) => part.kind)).toEqual(['image', 'video', 'audio'])
+    expect(flash[2]).not.toHaveProperty('operation')
+    expect(flash[2]).toMatchObject({ duration_seconds: 4, resolution: '720p',
+      media_inputs: [{ kind: 'audio', role: 'audio_reference', url: expect.stringMatching(/^https:\/\//) }],
+    })
+    expect(section).toContain('四种组合均被拒绝')
+    const magi = examples.filter(example => example.model === 'magi-2')
+    expect(magi.map(example => example.operation)).toEqual(['text_to_video', 'image_to_video'])
+    expect(magi[0]).not.toHaveProperty('media_inputs')
+    expect(magi[1].media_inputs.every((part: { role: string }) => part.role === 'reference')).toBe(true)
+    expect(examples.find(example => example.model === 'minimax-h3').media_inputs[0].role).toBe('reference')
+    expect(examples.find(example => example.model === 'kling-v4.0').media_inputs[0].role).toBe('first_frame')
+    expect(guide).not.toMatch(/yy2img|tidegate|niaotv|sk-[a-z0-9]{16,}/i)
+  })
+
   it('shows empty search feedback and restores the directory after clearing the search', async () => {
     const { wrapper } = await openDocs()
     const input = wrapper.get('input[type="search"]')
