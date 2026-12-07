@@ -344,7 +344,11 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	}
 
 	if endpoint.IsGenerationRequest() {
-		if err := h.billingCacheService.CheckBillingEligibility(c.Request.Context(), apiKey.User, apiKey, apiKey.Group, subscription, service.QuotaPlatform(c.Request.Context(), apiKey)); err != nil {
+		quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+		if quotaPlatform == "" {
+			quotaPlatform = platform
+		}
+		if err := h.billingCacheService.CheckBillingEligibility(c.Request.Context(), apiKey.User, apiKey, apiKey.Group, subscription, quotaPlatform); err != nil {
 			reqLog.Info("grok_media.billing_eligibility_check_failed", zap.Error(err))
 			status, code, message, retryAfter := billingErrorDetails(err)
 			if retryAfter > 0 {
@@ -401,6 +405,9 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	}
 	// Media requests use media pricing, so they are exempt from token profit control.
 	requestCtx := service.WithOpenAIProfitControlSuppressed(c.Request.Context())
+	if apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
+		requestCtx = service.WithResolvedTargetPlatform(service.WithoutCompositeRouteContext(requestCtx), platform)
+	}
 	if endpoint == service.GrokMediaEndpointVideoContent && platform == service.PlatformOpenAI {
 		if lookupTask == nil {
 			h.errorResponse(c, http.StatusServiceUnavailable, "video_task_unavailable", "Video output settings are unavailable. Retry the download.")
@@ -700,9 +707,10 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 						reqLog.Warn("grok_media.pool_mode_same_account_retry",
 							zap.Int64("account_id", account.ID),
 							zap.Int("upstream_status", failoverErr.StatusCode),
-							zap.Int("retry_limit", retryLimit),
+							zap.Int("retry_limit", sameAccountRetryLogLimit(failoverErr, retryLimit)),
 							zap.Int("retry_count", sameAccountRetryCount[account.ID]),
 							zap.Duration("retry_delay", retryDelay),
+							zap.Duration("retry_budget_remaining", sameAccountRetryBudgetRemaining(failoverErr)),
 						)
 						select {
 						case <-requestCtx.Done():

@@ -183,7 +183,7 @@ func TestRecentObserverGeminiHTTP200ErrorPayload(t *testing.T) {
 			case "native-json":
 				_, _ = svc.handleNativeNonStreamingResponse(c, resp, false, account, "")
 			case "claude-json":
-				_, _ = svc.handleNonStreamingResponse(c, resp, "gemini")
+				_, _ = svc.handleNonStreamingResponse(c, resp, "gemini", false)
 			}
 			finish(true, nil)
 			record := takeRecentObserverRecord(t, store)

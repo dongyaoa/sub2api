@@ -50,6 +50,7 @@ export function providerTintClass(provider: string): string {
     deepseek: 'text-teal-600 dark:text-teal-300',
     minimax: 'text-rose-600 dark:text-rose-300',
     opencode_go: 'text-amber-700 dark:text-amber-300',
+    ollama_cloud: 'text-stone-600 dark:text-stone-300',
   }
   return tint[provider] ?? 'text-violet-600 dark:text-violet-300'
 }

@@ -21,7 +21,7 @@ export function renderDocument(markdown: string): DocumentBlock[] {
       RETURN_DOM_FRAGMENT: true
     })
     const content = document.createElement('div')
-    content.appendChild(fragment)
+    if (fragment) content.appendChild(fragment)
     // Apply to sanitized Markdown and HTML links alike; keep local navigation in place.
     for (const link of content.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       try {
