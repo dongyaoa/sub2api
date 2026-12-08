@@ -3,11 +3,6 @@
     <template v-if="show">
       <div v-if="target" class="mb-5 flex flex-wrap items-center justify-between gap-3"><div class="min-w-0"><p class="break-all text-xs text-gray-500 dark:text-dark-400">{{ target.endpoint }}</p><p class="mt-1 text-[11px] text-gray-400">{{ target.api_key_masked }} · {{ t('upstreamCenter.everySeconds', { seconds: target.interval_seconds }) }}</p></div><div class="flex items-center gap-2"><UpstreamStatusBadge :status="targetStatus(target, selectedModel)" /><button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="emit('run', target)"><Icon name="play" size="xs" class="mr-1.5" />{{ t(busy ? 'upstreamCenter.running' : 'upstreamCenter.run') }}</button></div></div>
       <UpstreamWallet v-if="target?.supplier_id" class="mb-5" :wallets="target.balance ? [target.balance] : []" :target-id="target.id" :busy="busy" show-key-usage @sync="emit('sync', $event)" />
-      <div v-if="dailyCache" class="mb-4 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-xs" data-testid="upstream-key-day-cache" :title="t('upstreamCenter.cacheMetric.remoteDayHint')">
-        <span class="font-medium text-gray-700 dark:text-gray-200">{{ t('upstreamCenter.cacheMetric.remoteDay') }}</span>
-        <strong class="font-semibold tabular-nums text-primary-700 dark:text-primary-300">{{ dailyCache.rate }}</strong>
-        <span class="text-[11px] text-gray-500 dark:text-dark-400">{{ t('upstreamCenter.cacheMetric.remoteDayObservation', { time: dateTime(dailyCache.observedAt) }) }}</span>
-      </div>
       <div v-if="target?.supplier_id" class="tabs mb-5 inline-flex"><button type="button" class="tab" :class="tab === 'history' && 'tab-active'" @click="tab = 'history'">{{ t('upstreamCenter.history.title') }}</button><button type="button" class="tab" :class="tab === 'finance' && 'tab-active'" @click="tab = 'finance'">{{ t('upstreamCenter.finance.title') }}</button></div>
       <UpstreamFinancePanel v-if="!target || tab === 'finance'" :supplier="supplier" :target="target" />
       <div v-else class="space-y-5">
@@ -45,13 +40,6 @@ const windows: UpstreamWindow[] = ['24h', '7d', '30d']
 const modelOptions = computed(() => (props.target?.models || []).map(model => ({ value: model, label: model })))
 const windowOptions = computed(() => windows.map(value => ({ value, label: t(`upstreamCenter.ranges.${value}`) })))
 const statistics = computed(() => props.target?.statistics?.find(item => item.model === selectedModel.value))
-const dailyCache = computed(() => {
-  const s = props.target?.balance?.key_day_cache
-  if (!s || ![s.input_tokens, s.cache_creation_tokens, s.cache_read_tokens].every(n => Number.isSafeInteger(n) && n >= 0) || !Number.isFinite(Date.parse(s.observed_at))) return null
-  const prompt = s.input_tokens + s.cache_creation_tokens + s.cache_read_tokens
-  if (!Number.isSafeInteger(prompt) || prompt === 0) return null
-  return { rate: (100 * s.cache_read_tokens / prompt).toLocaleString(undefined, { maximumFractionDigits: 1 }) + '%', observedAt: s.observed_at }
-})
 const metrics = computed(() => [{ key: 'availability', value: availability(statistics.value?.availability) }, { key: 'averageLatency', value: latency(statistics.value?.avg_latency_ms) }, { key: 'p95Latency', value: latency(statistics.value?.p95_latency_ms) }])
 let controller: AbortController | undefined, resetting = false
 async function loadHistory() {

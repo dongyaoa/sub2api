@@ -381,9 +381,9 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			trimmedPayload := strings.TrimSpace(payload)
 			terminal.ObserveDataLine(trimmedPayload)
 			if trimmedPayload != "[DONE]" {
-				observer.observeOpenAIModelAndTier([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
+				observer.ObserveOpenAI([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
 				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
-				if u := extractCCStreamUsageObserved(payload, observer.promptCache); u != nil {
+				if u := extractCCStreamUsage(payload); u != nil {
 					usage = *u
 				}
 				if firstTokenMs == nil && !usageOnlyChunk {
@@ -512,15 +512,10 @@ func isOpenAIChatUsageOnlyStreamChunk(payload string) bool {
 // CC 协议中 usage 仅出现在末尾 chunk（且仅当 include_usage 生效时），
 // 但上游可能在多个 chunk 中重复——总是用最新值。
 func extractCCStreamUsage(payload string) *OpenAIUsage {
-	return extractCCStreamUsageObserved(payload, nil)
-}
-
-func extractCCStreamUsageObserved(payload string, observation *upstreamPromptCacheObservation) *OpenAIUsage {
 	usageResult := gjson.Get(payload, "usage")
 	if !usageResult.Exists() || !usageResult.IsObject() {
 		return nil
 	}
-	observation.openAIUsage(usageResult)
 	u, ok := openAIUsageFromGJSON(usageResult)
 	if !ok {
 		return nil

@@ -535,8 +535,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	finishRecentRequest := beginAccountRecentRequest(ctx, c, s.cache, account, recentRequestModel(body))
 	defer func() { finishRecentRequest(recentResult != nil, recentErr) }()
 
-	observation := beginBusinessResponseObservation(c, ctx, account)
-	defer func() { observation.finishGateway(recentResult, recentErr) }()
+	beginUpstreamResponseModelObservation(c)
 	beginGeminiImageOutputObservation(c)
 	startTime := time.Now()
 
@@ -1110,12 +1109,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	finishRecentRequest := beginAccountRecentRequest(ctx, c, s.cache, account, originalModel)
 	defer func() { finishRecentRequest(recentResult != nil, recentErr) }()
 
-	observation := beginBusinessResponseObservation(c, ctx, account)
-	defer func() {
-		if action == "generateContent" || action == "streamGenerateContent" {
-			observation.finishGateway(recentResult, recentErr)
-		}
-	}()
+	beginUpstreamResponseModelObservation(c)
 	beginGeminiImageOutputObservation(c)
 	startTime := time.Now()
 

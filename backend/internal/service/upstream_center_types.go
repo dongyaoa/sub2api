@@ -77,7 +77,6 @@ type UpstreamTarget struct {
 	CreatedAt                   time.Time                           `json:"created_at"`
 	UpdatedAt                   time.Time                           `json:"updated_at"`
 	Statistics                  []*UpstreamModelStatistics          `json:"statistics"`
-	CacheStats                  *UpstreamCacheStats                 `json:"cache_stats"`
 	Balance                     *UpstreamBalanceSnapshot            `json:"balance"`
 	Finance                     *UpstreamFinanceSummary             `json:"finance"`
 	BindingCredentials          map[int64]UpstreamBindingCredential `json:"-"`

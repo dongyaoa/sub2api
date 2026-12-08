@@ -1,15 +1,5 @@
 export default {
   upstreamCenter: {
-    cacheMetric: {
-      label: 'Cache rate · {minutes} min',
-      remoteDay: 'Upstream Key cache rate today', remoteDayObservation: 'Upstream reporting day · retrieved {time}',
-      remoteDayHint: 'Sub2API’s daily usage for this Key, including calls outside this site. Cache-read tokens divided by total input tokens.',
-      short: { noCalls: 'No calls', noReport: 'Unreported', noInput: 'No input' },
-      scope: 'Business requests from this site through this upstream Key group, across all models. Cache-read tokens divided by total input tokens for requests that reported cache usage.',
-      unavailable: 'Cache statistics are temporarily unavailable', noCalls: 'No business requests in this window', noReport: 'Business requests were recorded, but none reported cache usage', noInput: 'Cache usage was reported, but the total input token count is zero',
-      tokenTotals: 'Cache read: {read} / {total} input tokens', coverage: 'Reported cache usage: {reported} / {total} business requests',
-      lastReport: 'Last reported: {time}', asOf: 'Window ending: {time}',
-    },
     responsesStreaming: 'Responses (streaming)',
     accountProxyHint: 'Checks, model discovery, usage and balance synchronization automatically use the linked account’s current egress proxy. No duplicate setup is needed.',
     totalFinance: {

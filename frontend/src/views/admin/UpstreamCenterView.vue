@@ -78,7 +78,7 @@ import { upstreamCenterAPI, type UpstreamHistoryRecord, type UpstreamOverview, t
 import { actualUpstreamUsed, dateTime, financeSource, money, shortTime, overallTargetStatus } from '@/components/admin/upstream/format'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { useAppStore } from '@/stores/app'
-import { useMonitorRefresh } from '@/composables/useMonitorRefresh'
+import { MONITOR_DIALOG_REFRESH_MS, useMonitorRefresh } from '@/composables/useMonitorRefresh'
 import { reconcileMonitorData } from '@/components/admin/upstream/monitorReconcile'
 import { hasFreshNewapiDailyUsage, isNewapiTarget, upstreamSyncError } from '@/components/admin/upstream/newapi'
 const IntelligenceConcurrencyDialog = defineAsyncComponent(() => import('@/components/admin/upstream/IntelligenceConcurrencyDialog.vue'))
@@ -190,7 +190,10 @@ let disposed = false
 const { loading, refresh: reload } = useMonitorRefresh({
   paused: () => !!ordering.value,
   // Artwork tabs need source/rate metadata less often than the live monitors.
-  intervalMs: () => tab.value === 'suppliers' || tab.value === 'monitors' ? 5000 : 30000,
+  intervalMs: () => {
+    if (intelligenceTargetId.value !== null) return MONITOR_DIALOG_REFRESH_MS
+    return tab.value === 'suppliers' || tab.value === 'monitors' ? 5000 : 30000
+  },
   request: signal => upstreamCenterAPI.overview(window.value, signal),
   apply: result => { overview.value = reconcileMonitorData(overview.value, result); updatedAt.value = new Date().toISOString(); error.value = '' },
   onError: err => { error.value = extractApiErrorMessage(err, t('upstreamCenter.loadFailed')) },

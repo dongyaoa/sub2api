@@ -1,5 +1,12 @@
 <template>
-  <component :is="embedded ? 'section' : BaseDialog" v-bind="embedded ? {} : { show: true, title: t(`${contextMessages}.title`, { name: contextName }), width: manyPlans ? 'full' : 'extra-wide', motion: 'fade', closeOnEscape: !childOpen, showCloseButton: true }" @close="close">
+  <component
+    :is="embedded ? 'section' : BaseDialog"
+    v-bind="embedded ? {} : {
+      show: !closed, title: t(`${contextMessages}.title`, { name: contextName }),
+      width: manyPlans ? 'full' : 'extra-wide', motion: 'fade', unmountAfterLeave: true,
+      closeOnEscape: !childOpen, showCloseButton: true, onClose: close, onAfterLeave: finishClose,
+    }"
+  >
     <div class="group-intelligence-content flex min-h-0 flex-col gap-2" :class="{ 'group-intelligence-embedded': embedded }" data-testid="group-intelligence-content">
       <div class="group-intelligence-heading flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-gray-50/70 px-3 py-1.5 dark:border-dark-700 dark:bg-dark-900/40">
         <div v-if="!embedded" class="flex min-w-0 flex-1 items-center gap-2">
@@ -37,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, provide, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, provide, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -45,13 +52,13 @@ import { intelligenceMonitorAPI, PELICAN_MODEL, type IntelligencePlan, type Inte
 import { upstreamCenterAPI, type UpstreamOverview, type UpstreamTarget } from '@/api/admin/upstreamCenter'
 import type { Account } from '@/types'
 import { useAppStore } from '@/stores/app'
-import { useMonitorRefresh } from '@/composables/useMonitorRefresh'
+import { MONITOR_DIALOG_REFRESH_MS, useMonitorRefresh } from '@/composables/useMonitorRefresh'
 import { extractApiErrorCode, extractApiErrorMessage } from '@/utils/apiError'
 import IntelligencePlanCard from './IntelligencePlanCard.vue'
 import IntelligencePlanDialog from './IntelligencePlanDialog.vue'
 import IntelligenceHistoryDialog from './IntelligenceHistoryDialog.vue'
 import IntelligenceCandyDetailDialog from './IntelligenceCandyDetailDialog.vue'
-import { intelligenceRefreshInterval, isIntelligenceRunActive } from './intelligenceCandy'
+import { isIntelligenceRunActive } from './intelligenceCandy'
 import UpstreamDeleteDialog from './UpstreamDeleteDialog.vue'
 import IntelligencePermanentDeleteDialog from './IntelligencePermanentDeleteDialog.vue'
 import { PELICAN_MODELS, DEFAULT_CLAUDE_PELICAN_MODEL, claudePelicanOptions, pelicanModelLabel } from '@/utils/pelicanModels'
@@ -65,7 +72,7 @@ const emit = defineEmits<{ close: []; changed: []; refreshOverview: []; childOpe
 const { t } = useI18n()
 const app = useAppStore()
 const thumbnailQueue = provideIntelligenceThumbnailQueue()
-const plans = ref<IntelligencePlan[]>([]), loaded = ref(false), error = ref('')
+const plans = shallowRef<IntelligencePlan[]>([]), loaded = ref(false), error = ref('')
 const compactCards = computed(() => !props.embedded && plans.value.length >= 2)
 const manyPlans = computed(() => !props.embedded && plans.value.length >= 3)
 const contextMessages = computed(() => props.account ? 'intelligenceMonitor.accountMonitor' : 'intelligenceMonitor.groupMonitor')
@@ -101,7 +108,7 @@ provide(intelligencePreviewRefreshKey, previewRefresh)
 
 const { loading, refresh } = useMonitorRefresh({
   active: () => !closed.value && props.active,
-  intervalMs: () => intelligenceRefreshInterval(plans.value),
+  intervalMs: () => MONITOR_DIALOG_REFRESH_MS,
   request: signal => props.account
     ? intelligenceMonitorAPI.plansForOAuthAccount(props.account.id, signal)
     : intelligenceMonitorAPI.plans(signal, props.target?.id),
@@ -116,7 +123,9 @@ const { loading, refresh } = useMonitorRefresh({
 function close() {
   if (!live() || childOpen.value) return
   closed.value = true
-  emit('close')
+}
+function finishClose() {
+  if (closed.value) emit('close')
 }
 function manualRefresh() {
   if (!live()) return

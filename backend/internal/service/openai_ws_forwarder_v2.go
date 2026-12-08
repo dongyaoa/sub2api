@@ -39,11 +39,6 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		return nil, wrapOpenAIWSFallback("invalid_state", errors.New("service or account is nil"))
 	}
 	responseModelObserver := &upstreamResponseModelObserver{}
-	// WS retries replace the preceding attempt, including any usage it reported.
-	if parent := upstreamResponseModelObserverFromContext(c); parent != nil && parent.promptCache != nil {
-		*parent.promptCache = upstreamPromptCacheObservation{}
-		responseModelObserver.promptCache = parent.promptCache
-	}
 
 	wsURL, err := s.buildOpenAIResponsesWSURL(account)
 	if err != nil {

@@ -43,8 +43,7 @@ type UpstreamFinanceSummary struct {
 
 type UpstreamBalanceSnapshot struct {
 	// Only populated on a force-sync response; never inferred from wallet status.
-	UsageSyncStatus string                    `json:"usage_sync_status,omitempty"`
-	KeyDayCache     *UpstreamKeyDayCacheStats `json:"key_day_cache,omitempty"`
+	UsageSyncStatus string `json:"usage_sync_status,omitempty"`
 
 	TargetID       int64      `json:"target_id"`
 	WalletRef      string     `json:"wallet_ref"`

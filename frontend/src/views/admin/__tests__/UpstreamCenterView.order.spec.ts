@@ -160,7 +160,9 @@ describe('upstream center manual ordering', () => {
     const original = dialog.element
     const updated = overview(); updated.suppliers[0].targets[1].name = 'Updated group'
     mocks.overview.mockResolvedValue(updated)
-    await vi.advanceTimersByTimeAsync(5000); await flushPromises()
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(mocks.overview).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1); await flushPromises()
     expect(view.getComponent({ name: 'UpstreamIntelligenceDialog' }).element).toBe(original)
     expect(dialog.props('target').name).toBe('Updated group')
     dialog.vm.$emit('close'); await flushPromises()
@@ -171,8 +173,10 @@ describe('upstream center manual ordering', () => {
     expect(mocks.overview).toHaveBeenCalledTimes(3)
     updated.suppliers[0].targets = updated.suppliers[0].targets.slice(0, 1)
     mocks.overview.mockResolvedValue(updated)
-    await vi.advanceTimersByTimeAsync(5000); await flushPromises()
+    await vi.advanceTimersByTimeAsync(60_000); await flushPromises()
     expect(view.findComponent({ name: 'UpstreamIntelligenceDialog' }).exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(mocks.overview).toHaveBeenCalledTimes(5)
   })
   it('closes a group gallery on tab changes and refuses unsupported providers', async () => {
     const view = render(); await flushPromises()

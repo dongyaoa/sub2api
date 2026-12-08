@@ -94,9 +94,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 	clientStream bool,
 	startTime time.Time,
 	opts geminiOpenAIForwardOptions,
-) (result *ForwardResult, err error) {
-	observation := beginBusinessResponseObservation(c, ctx, account)
-	defer func() { observation.finishGateway(result, err) }()
+) (*ForwardResult, error) {
 	var req struct {
 		Model  string `json:"model"`
 		Stream bool   `json:"stream"`
@@ -511,9 +509,6 @@ func (s *GeminiMessagesCompatService) handleOpenAINonStreamingResponseFromGemini
 		return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
 	}
 
-	if observer := upstreamResponseModelObserverFromContext(c); observer != nil {
-		observer.promptCache.gemini(respBody)
-	}
 	responsesResp, usage, err := geminiResponseToResponses(geminiResp, originalModel, respBody, nil)
 	if err != nil {
 		return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
@@ -747,9 +742,6 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 						}
 						grounding.Observe(geminiResp)
 						if u := extractGeminiUsage(rawBytes); u != nil {
-							if observer := upstreamResponseModelObserverFromContext(c); observer != nil {
-								observer.promptCache.gemini(rawBytes)
-							}
 							usage = *u
 						}
 

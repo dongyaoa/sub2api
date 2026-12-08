@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { defineComponent, nextTick, onUnmounted } from 'vue'
 import BaseDialog from '../BaseDialog.vue'
 
 vi.mock('vue-i18n', () => ({
@@ -57,5 +57,35 @@ describe('BaseDialog', () => {
 
     expect(document.body.querySelector<HTMLElement>('.modal-body')?.scrollTop).toBe(0)
     wrapper.unmount()
+  })
+
+  it('fades on first mount and retains the content, focus and scroll lock until the exit finishes', async () => {
+    const disposed = vi.fn()
+    const trigger = document.createElement('button')
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const wrapper = mount(BaseDialog, {
+      props: { show: true, title: 'Monitor', motion: 'fade', unmountAfterLeave: true },
+      slots: { default: defineComponent({ setup() { onUnmounted(disposed); return () => 'Preview' } }) },
+      global: { stubs: { transition: false } }
+    })
+    try {
+      await nextTick()
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(dialog.classList.contains('modal-fade-enter-active')).toBe(true)
+      await wrapper.setProps({ show: false })
+      expect(dialog.classList.contains('modal-fade-leave-active')).toBe(true)
+      expect(document.body.classList.contains('modal-open')).toBe(true)
+      expect(dialog.contains(document.activeElement)).toBe(true)
+      expect(disposed).not.toHaveBeenCalled()
+
+      await vi.waitFor(() => expect(wrapper.emitted('afterLeave')).toHaveLength(1))
+      expect(disposed).toHaveBeenCalledTimes(1)
+      expect(dialog.isConnected).toBe(false)
+      expect(document.activeElement).toBe(trigger)
+      expect(document.body.classList.contains('modal-open')).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

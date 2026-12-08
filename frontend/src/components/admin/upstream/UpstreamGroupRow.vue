@@ -43,7 +43,6 @@
             <span class="text-[10px] text-gray-500 dark:text-dark-400">{{ t('upstreamCenter.latestLatency') }}</span>
             <strong class="text-xl font-semibold tabular-nums tracking-tight" :class="latencyColor(statistics?.latest_latency_ms, target.degraded_threshold_ms, target.timeout_seconds, statistics?.status)" data-testid="upstream-latency">{{ latency(statistics?.latest_latency_ms) }}</strong>
           </div>
-          <UpstreamCacheMetric :stats="target.cache_stats" />
         </div>
         </div>
         <UpstreamHistoryBar :records="statistics?.timeline || []" :last-checked-at="statistics?.last_checked_at" :enabled="target.enabled" @select="record => emit('details', target, selectedModel, record)" />
@@ -94,7 +93,6 @@ import UpstreamHistoryBar from './UpstreamHistoryBar.vue'
 import UpstreamStatusBadge from './UpstreamStatusBadge.vue'
 import UpstreamProviderBadge from './UpstreamProviderBadge.vue'
 import UpstreamRateBadge from './UpstreamRateBadge.vue'
-import UpstreamCacheMetric from './UpstreamCacheMetric.vue'
 import UpstreamFinanceNotice from './UpstreamFinanceNotice.vue'
 import { isNewapiTarget, upstreamSyncError, walletUsageError } from './newapi'
 import { actualProfit, actualUpstreamUsed, profitPendingKey, amount, availability, availabilityColor, compactTokens, dateTime, latency, latencyColor, money, targetStatus } from './format'
@@ -118,7 +116,7 @@ const modelIssues = computed(() => props.target.models.filter(model => ['degrade
 .group-body { display: grid; gap: 16px; min-width: 0; align-items: center; }
 .monitor-panel { @apply min-w-0 rounded-lg bg-gray-50/80 px-3 py-2.5 dark:bg-dark-900/40; }
 .monitor-overview { display: grid; gap: 8px; margin-bottom: 10px; }
-.monitor-measurements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; }
+.monitor-measurements { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
 .monitor-measurement { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .monitor-measurement > span { display: block; }
 .metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-content: center; }
@@ -135,9 +133,9 @@ const modelIssues = computed(() => props.target.models.filter(model => ['degrade
 }
 @container (min-width: 1020px) {
   .group-body { grid-template-columns: minmax(0, 1fr) minmax(360px, 40%); gap: 24px; }
-  .monitor-overview { grid-template-columns: minmax(110px, 1fr) minmax(0, 3fr); align-items: center; column-gap: 20px; }
+  .monitor-overview { grid-template-columns: minmax(110px, 1fr) minmax(0, 2fr); align-items: center; column-gap: 28px; }
   .monitor-model { display: grid; gap: 6px; justify-content: start; }
-  .monitor-measurements { gap: 12px; }
+  .monitor-measurements { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
   .metric-grid { column-gap: 20px; padding-left: 24px; }
 }
 @media (max-width: 639px) { .group-row { padding: 14px 12px; } }

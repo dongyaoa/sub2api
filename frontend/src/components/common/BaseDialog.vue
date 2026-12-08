@@ -1,44 +1,46 @@
 <template>
   <Teleport to="body">
-    <Transition :name="motion === 'fade' ? 'modal-fade' : 'modal'">
-      <div
-        v-if="show"
-        class="modal-overlay"
-        :style="zIndexStyle"
-        :aria-labelledby="dialogId"
-        role="dialog"
-        aria-modal="true"
-        @click.self="handleClose"
-      >
-        <!-- Modal panel -->
-        <div ref="dialogRef" :class="['modal-content', widthClasses]" @click.stop>
-          <!-- Header -->
-          <div class="modal-header">
-            <h3 :id="dialogId" class="modal-title">
-              {{ title }}
-            </h3>
-            <button
-              v-if="showCloseButton"
-              @click="emit('close')"
-              class="-mr-2 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 focus-visible:ring-offset-2 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300 dark:focus-visible:ring-offset-dark-900"
-              aria-label="Close modal"
-            >
-              <Icon name="x" size="md" />
-            </button>
-          </div>
+    <BaseDialogOverlay
+      :show="show"
+      :motion="motion"
+      :unmount-after-leave="unmountAfterLeave"
+      class="modal-overlay"
+      :style="zIndexStyle"
+      :aria-labelledby="dialogId"
+      role="dialog"
+      aria-modal="true"
+      @click.self="handleClose"
+      @after-enter="emit('afterEnter')"
+      @after-leave="afterLeave"
+    >
+      <!-- Modal panel -->
+      <div ref="dialogRef" :class="['modal-content', widthClasses]" @click.stop>
+        <!-- Header -->
+        <div class="modal-header">
+          <h3 :id="dialogId" class="modal-title">
+            {{ title }}
+          </h3>
+          <button
+            v-if="showCloseButton"
+            @click="emit('close')"
+            class="-mr-2 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 focus-visible:ring-offset-2 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300 dark:focus-visible:ring-offset-dark-900"
+            aria-label="Close modal"
+          >
+            <Icon name="x" size="md" />
+          </button>
+        </div>
 
-          <!-- Body -->
-          <div ref="modalBodyRef" class="modal-body">
-            <slot></slot>
-          </div>
+        <!-- Body -->
+        <div ref="modalBodyRef" class="modal-body">
+          <slot></slot>
+        </div>
 
-          <!-- Footer -->
-          <div v-if="$slots.footer" class="modal-footer">
-            <slot name="footer"></slot>
-          </div>
+        <!-- Footer -->
+        <div v-if="$slots.footer" class="modal-footer">
+          <slot name="footer"></slot>
         </div>
       </div>
-    </Transition>
+    </BaseDialogOverlay>
   </Teleport>
 </template>
 
@@ -55,6 +57,7 @@ function syncDialogScrollLock() {
 <script setup lang="ts">
 import { computed, watch, onMounted, onUnmounted, ref, nextTick } from 'vue'
 import Icon from '@/components/icons/Icon.vue'
+import BaseDialogOverlay from './BaseDialogOverlay.vue'
 
 // 生成唯一ID以避免多个对话框时ID冲突
 const dialogId = `modal-title-${++dialogIdCounter}`
@@ -75,10 +78,13 @@ interface Props {
   showCloseButton?: boolean
   zIndex?: number
   motion?: 'scale' | 'fade'
+  unmountAfterLeave?: boolean
 }
 
 interface Emits {
   (e: 'close'): void
+  (e: 'afterEnter'): void
+  (e: 'afterLeave'): void
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -87,7 +93,8 @@ const props = withDefaults(defineProps<Props>(), {
   closeOnClickOutside: false,
   showCloseButton: true,
   zIndex: 50,
-  motion: 'scale'
+  motion: 'scale',
+  unmountAfterLeave: false
 })
 
 const emit = defineEmits<Emits>()
@@ -104,8 +111,13 @@ function releaseDialog() {
   const index = openDialogs.indexOf(dialogId)
   if (index >= 0) openDialogs.splice(index, 1)
   syncDialogScrollLock()
-  if (wasTop && previousActiveElement?.isConnected) previousActiveElement.focus()
+  if (wasTop && previousActiveElement?.isConnected) previousActiveElement.focus({ preventScroll: props.unmountAfterLeave })
   previousActiveElement = null
+}
+
+function afterLeave() {
+  if (props.unmountAfterLeave) releaseDialog()
+  emit('afterLeave')
 }
 
 const widthClasses = computed(() => {
@@ -140,8 +152,10 @@ watch(
   async (isOpen) => {
     if (isOpen) {
       // 保存当前焦点元素
-      previousActiveElement = document.activeElement as HTMLElement
-      if (!openDialogs.includes(dialogId)) openDialogs.push(dialogId)
+      if (!openDialogs.includes(dialogId)) {
+        previousActiveElement = document.activeElement as HTMLElement
+        openDialogs.push(dialogId)
+      }
       // 使用CSS类而不是直接操作style,更易于管理多个对话框
       syncDialogScrollLock()
 
@@ -155,9 +169,9 @@ watch(
         const firstFocusable = dialogRef.value.querySelector<HTMLElement>(
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
         )
-        firstFocusable?.focus()
+        firstFocusable?.focus({ preventScroll: props.unmountAfterLeave })
       }
-    } else {
+    } else if (!props.unmountAfterLeave) {
       releaseDialog()
     }
   },
@@ -174,14 +188,3 @@ onUnmounted(() => {
   releaseDialog()
 })
 </script>
-
-<style scoped>
-.modal-fade-enter-active { transition: opacity 160ms ease-out; }
-.modal-fade-leave-active { transition: opacity 120ms ease-in; }
-.modal-fade-enter-from,
-.modal-fade-leave-to { opacity: 0; }
-@media (prefers-reduced-motion: reduce) {
-  .modal-fade-enter-active,
-  .modal-fade-leave-active { transition-duration: 1ms; }
-}
-</style>

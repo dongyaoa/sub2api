@@ -1,10 +1,11 @@
 import { intelligenceMonitorAPI, type IntelligenceRun } from '@/api/admin/intelligenceMonitor'
+import { intelligencePreviewContent } from './intelligencePreview'
 
 const MAX_IN_FLIGHT = 4
 const MAX_CACHE_ENTRIES = 64
 const MAX_CACHE_BYTES = 8 * 1024 * 1024
 
-type CacheEntry = { runID: number; html: string }
+type CacheEntry = { runID: number; html: string; thumbnail?: string }
 type Consumer = { resolve: (html: string) => void; reject: (error: unknown) => void; cleanup: () => void }
 type RequestEntry = {
   key: string
@@ -25,17 +26,25 @@ let namespace = 0
 
 function abortError() { return new DOMException('The operation was aborted', 'AbortError') }
 
+export function intelligenceArtworkIdentity(run: IntelligenceRun) {
+  return `${run.id}:${run.status}:${run.finished_at || ''}`
+}
+
 function removeCache(key: string) {
   const entry = cache.get(key)
   if (!entry) return
   cache.delete(key)
-  cacheBytes -= entry.html.length * 2
+  cacheBytes -= (entry.html.length + (entry.thumbnail?.length ?? 0)) * 2
 }
 
 function putCache(entry: RequestEntry, html: string) {
   removeCache(entry.key)
   cache.set(entry.key, { runID: entry.run.id, html })
   cacheBytes += html.length * 2
+  trimCache()
+}
+
+function trimCache() {
   while (cache.size > MAX_CACHE_ENTRIES || cacheBytes > MAX_CACHE_BYTES) {
     const oldest = cache.keys().next().value
     if (!oldest) break
@@ -121,7 +130,7 @@ export function loadIntelligenceArtwork(run: IntelligenceRun, signal?: AbortSign
   if (signal?.aborted) return Promise.reject(abortError())
   if (run.status !== 'succeeded') return Promise.reject(new Error('Artwork is not complete'))
   const scope = currentNamespace()
-  const key = `${scope}:${run.id}:${run.status}:${run.finished_at || ''}`
+  const key = `${scope}:${intelligenceArtworkIdentity(run)}`
   const cached = touchCache(key)
   if (cached !== undefined) return Promise.resolve(cached)
 
@@ -145,6 +154,19 @@ export function loadIntelligenceArtwork(run: IntelligenceRun, signal?: AbortSign
     signal?.addEventListener('abort', abort, { once: true })
     drain()
   })
+}
+
+/** Reuse the sanitized thumbnail document when reopening a recently viewed artwork. */
+export function intelligenceThumbnailDocument(identity: string, html: string): string {
+  const entry = cache.get(`${currentNamespace()}:${identity}`)
+  if (entry?.html === html && entry.thumbnail) return entry.thumbnail
+  const thumbnail = intelligencePreviewContent(html, { fit: 'cover' }).document
+  if (entry?.html === html && (entry.html.length + thumbnail.length) * 2 <= MAX_CACHE_BYTES) {
+    entry.thumbnail = thumbnail
+    cacheBytes += thumbnail.length * 2
+    trimCache()
+  }
+  return thumbnail
 }
 
 export function clearIntelligenceArtworkCache(runID?: number) {

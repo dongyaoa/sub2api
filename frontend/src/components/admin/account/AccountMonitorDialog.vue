@@ -1,7 +1,17 @@
 <template>
   <UpstreamIntelligenceDialog v-if="isOAuth" :account="account" :overview="null" @close="emit('close')" />
   <template v-else>
-    <BaseDialog :show="true" :title="t('intelligenceMonitor.apiKeyAccount.title', { name: snapshot?.account_name || account.name })" width="extra-wide" motion="fade" :close-on-escape="!childOpen && !statusEditor && !ensuring" @close="close">
+    <BaseDialog
+      :show="!closed"
+      :title="t('intelligenceMonitor.apiKeyAccount.title', { name: snapshot?.account_name || account.name })"
+      width="extra-wide"
+      motion="fade"
+      unmount-after-leave
+      :close-on-escape="!childOpen && !statusEditor && !ensuring"
+      @close="close"
+      @after-enter="entered = true"
+      @after-leave="emit('close')"
+    >
       <div class="account-monitor-content flex min-h-0 flex-col gap-3" data-testid="account-monitor-content">
         <div class="flex shrink-0 items-center justify-between gap-4">
           <div class="flex min-w-0 items-center gap-2.5">
@@ -14,11 +24,11 @@
         </div>
         <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]" data-testid="account-monitor-viewport" :aria-busy="!loaded && loading">
           <p v-if="error" role="alert" class="mb-3 rounded-xl bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">{{ error }}</p>
-          <div v-if="!loaded && !error" class="space-y-4 motion-safe:animate-pulse" data-testid="account-monitor-loading">
+          <div v-if="(!entered || !loaded) && !error" class="space-y-4 motion-safe:animate-pulse" data-testid="account-monitor-loading">
             <div class="h-48 rounded-xl bg-gray-100 dark:bg-dark-800" />
             <div class="h-80 rounded-xl bg-gray-50 dark:bg-dark-800/60" />
           </div>
-          <div v-if="snapshot?.target" class="space-y-4">
+          <div v-else-if="snapshot?.target" class="space-y-4">
             <AccountUpstreamStatus :target="snapshot.target" :supplier-name="snapshot.supplier?.name" :busy="!!error || ensuring || childOpen" @configure="configureStatus" />
             <div v-if="snapshot.pelican_supported" :inert="!!error || statusEditor">
               <UpstreamIntelligenceDialog :key="snapshot.target.id" ref="pelican" :target="snapshot.target" :overview="overview" embedded :active="!closed && !error && !statusEditor" @child-open="childOpen = $event" @changed="refreshSnapshot" @refresh-overview="refreshSnapshot" />
@@ -41,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Account } from '@/types'
 import { upstreamCenterAPI, type AccountUpstreamMonitor, type UpstreamOverview } from '@/api/admin/upstreamCenter'
@@ -51,14 +61,15 @@ import AccountUpstreamStatus from '@/components/admin/upstream/AccountUpstreamSt
 import UpstreamIntelligenceDialog from '@/components/admin/upstream/UpstreamIntelligenceDialog.vue'
 import UpstreamTargetDialog from '@/components/admin/upstream/UpstreamTargetDialog.vue'
 import { reconcileMonitorData } from '@/components/admin/upstream/monitorReconcile'
-import { useMonitorRefresh } from '@/composables/useMonitorRefresh'
+import { MONITOR_DIALOG_REFRESH_MS, useMonitorRefresh } from '@/composables/useMonitorRefresh'
 import { extractApiErrorCode, extractApiErrorMessage } from '@/utils/apiError'
 
 const props = defineProps<{ account: Pick<Account, 'id' | 'name' | 'platform' | 'type' | 'parent_account_id' | 'extra'> }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const isOAuth = computed(() => props.account.type === 'oauth' && props.account.platform === 'openai')
-const snapshot = ref<AccountUpstreamMonitor | null>(null)
+const snapshot = shallowRef<AccountUpstreamMonitor | null>(null)
+const entered = ref(false)
 const loaded = ref(false), error = ref(''), closed = ref(false), ensuring = ref(false)
 const statusEditor = ref(false), childOpen = ref(false)
 const pelican = ref<InstanceType<typeof UpstreamIntelligenceDialog> | null>(null)
@@ -92,7 +103,7 @@ function showError(cause: unknown) {
 const { loading, refresh: refreshSnapshot } = useMonitorRefresh({
   active: () => !isOAuth.value && !closed.value && !ensuring.value,
   paused: () => statusEditor.value || childOpen.value,
-  intervalMs: () => snapshot.value?.target?.enabled ? 3000 : 5000,
+  intervalMs: () => MONITOR_DIALOG_REFRESH_MS,
   request: signal => upstreamCenterAPI.accountMonitor(props.account.id, signal),
   apply: applySnapshot,
   onError: showError,
@@ -131,7 +142,6 @@ function closeStatusEditor() {
 function close() {
   if (closed.value || ensuring.value || statusEditor.value || childOpen.value) return
   closed.value = true
-  emit('close')
 }
 watch(() => props.account.id, () => {
   ensureController?.abort()

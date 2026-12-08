@@ -1,5 +1,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
+export const MONITOR_DIALOG_REFRESH_MS = 60_000
+
 interface MonitorRefreshOptions<T> {
   request: (signal: AbortSignal) => Promise<T>
   apply: (result: T) => void
@@ -23,7 +25,8 @@ export function useMonitorRefresh<T>(options: MonitorRefreshOptions<T>) {
   function schedule() {
     clearTimer()
     if (!mounted || disposed || !active()) return
-    const delay = Math.min(30000, options.intervalMs() * 2 ** Math.min(failures, 3))
+    const interval = options.intervalMs()
+    const delay = Math.min(Math.max(30_000, interval), interval * 2 ** Math.min(failures, 3))
     timer = setInterval(() => {
       if (options.paused?.() || loading.value) return
       void request(false)

@@ -24,7 +24,7 @@ import type { IntelligenceRun } from '@/api/admin/intelligenceMonitor'
 import { intelligencePreviewContent } from './intelligencePreview'
 import PelicanLoadingScene from './PelicanLoadingScene.vue'
 import { intelligencePanelActiveKey, intelligencePreviewRefreshKey } from './intelligenceMonitorContext'
-import { loadIntelligenceArtwork } from './intelligenceArtworkLoader'
+import { intelligenceArtworkIdentity, intelligenceThumbnailDocument, loadIntelligenceArtwork } from './intelligenceArtworkLoader'
 import { useIntelligenceThumbnailSlot } from './intelligenceThumbnailQueue'
 const props = withDefaults(defineProps<{ run: IntelligenceRun | null; large?: boolean }>(), { large: false })
 const emit = defineEmits<{ open: [] }>()
@@ -60,8 +60,12 @@ const canvasStyle = computed(() => {
   }
 })
 const active = computed(() => Boolean(props.run && ['pending', 'running'].includes(props.run.status)))
-const prepared = computed(() => html.value ? intelligencePreviewContent(html.value, { autoplay: props.large, fit: props.large ? 'contain' : 'cover' }) : null)
-const preview = computed(() => prepared.value?.document || '')
+const preview = computed(() => {
+  if (!html.value) return ''
+  return props.large
+    ? intelligencePreviewContent(html.value, { autoplay: true, fit: 'contain' }).document
+    : intelligenceThumbnailDocument(runIdentity.value, html.value)
+})
 const showFrame = computed(() => admitted.value && !active.value && Boolean(preview.value))
 const fittedViewport = computed(() => {
   if (props.large) return { width: canvasWidth, height: canvasHeight }
@@ -72,7 +76,7 @@ const runIdentity = computed(() => {
   const run = props.run
   // Polls may fill duration/HTTP metadata after the HTML is already loaded.
   // Those fields do not identify a different artwork.
-  return run ? `${run.id}:${run.status}:${run.finished_at || ''}` : ''
+  return run ? intelligenceArtworkIdentity(run) : ''
 })
 function onPreviewMessage(event: MessageEvent) {
   if (!frame.value?.contentWindow || event.source !== frame.value.contentWindow || event.data?.type !== 'intelligence-preview-fitted') return
@@ -108,7 +112,7 @@ watch(panelActive, async active => {
   if (!active) { hovered.value = false; focused.value = false; return }
   if (!admitted.value || !visible.value) return
   await nextTick()
-  measureViewport()
+  if (props.large || !resizeObserver) measureViewport()
   syncPreview()
 })
 let controller: AbortController | undefined, resizeObserver: ResizeObserver | undefined
@@ -208,8 +212,10 @@ watch(refreshRevision, () => {
   }
 })
 function startViewport() {
-  measureViewport()
   window.addEventListener('message', onPreviewMessage)
+  // Measure the detail view immediately. Let the browser batch the initial
+  // layout for gallery thumbnails in its ResizeObserver delivery.
+  if (props.large || typeof ResizeObserver === 'undefined') measureViewport()
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(entries => {
       const entry = entries.find(item => item.target === container.value)

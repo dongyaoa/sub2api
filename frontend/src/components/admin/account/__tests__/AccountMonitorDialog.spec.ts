@@ -27,7 +27,7 @@ vi.mock('../../upstream/UpstreamTargetDialog.vue', () => ({ default: {
 } }))
 
 const baseDialog = {
-  name: 'BaseDialog', props: ['show', 'title', 'width', 'closeOnEscape', 'showCloseButton'], emits: ['close'],
+  name: 'BaseDialog', props: ['show', 'title', 'width', 'closeOnEscape', 'showCloseButton'], emits: ['close', 'afterEnter', 'afterLeave'],
   template: '<div data-testid="account-monitor-dialog"><slot /><slot name="footer" /></div>'
 }
 const account = { id: 42, name: 'Relay account', platform: 'openai', type: 'apikey', extra: {} } as Account
@@ -46,8 +46,10 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 let wrapper: VueWrapper | undefined
-function render(value = account) {
+function render(value = account, enter = true) {
   wrapper = mount(AccountMonitorDialog, { props: { account: value }, global: { stubs: { BaseDialog: baseDialog, Icon: true } } })
+  const dialog = wrapper.findComponent({ name: 'BaseDialog' })
+  if (enter && dialog.exists()) dialog.vm.$emit('afterEnter')
   return wrapper
 }
 beforeEach(() => {
@@ -76,9 +78,13 @@ describe('shared account monitoring dialog', () => {
   })
 
   it('shares the original APIKey target and its overview between health and pelican monitoring', async () => {
-    const view = render(); await flushPromises()
+    const view = render(account, false); await flushPromises()
     expect(mocks.accountMonitor).toHaveBeenCalledWith(42, expect.any(AbortSignal))
     expect(mocks.ensureAccountMonitor).not.toHaveBeenCalled()
+    expect(view.find('[data-testid="account-monitor-loading"]').exists()).toBe(true)
+    expect(view.findComponent({ name: 'UpstreamIntelligenceDialog' }).exists()).toBe(false)
+    view.getComponent({ name: 'BaseDialog' }).vm.$emit('afterEnter')
+    await flushPromises()
     const status = view.getComponent({ name: 'AccountUpstreamStatus' })
     const child = view.getComponent({ name: 'UpstreamIntelligenceDialog' })
     expect(status.props('target')).toEqual(target)
@@ -153,22 +159,29 @@ describe('shared account monitoring dialog', () => {
     expect(view.getComponent({ name: 'UpstreamIntelligenceDialog' }).element).toBe(previousElement)
   })
 
-  it('polls only the lightweight snapshot and suspends polling while hidden or closed', async () => {
+  it.each([true, false])('polls the status snapshot every minute when enabled=%s and suspends while hidden or closed', async (enabled) => {
+    mocks.accountMonitor.mockResolvedValue(snapshot({ target: { ...target, enabled } }))
     const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     const view = render(); await flushPromises()
-    await vi.advanceTimersByTimeAsync(3000)
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(mocks.accountMonitor).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
     expect(mocks.accountMonitor).toHaveBeenCalledTimes(2)
     expect(mocks.childRefresh).not.toHaveBeenCalled()
     visibility.mockReturnValue(true)
     document.dispatchEvent(new Event('visibilitychange'))
-    await vi.advanceTimersByTimeAsync(15000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.accountMonitor).toHaveBeenCalledTimes(2)
     visibility.mockReturnValue(false)
     document.dispatchEvent(new Event('visibilitychange')); await flushPromises()
     expect(mocks.accountMonitor).toHaveBeenCalledTimes(3)
-    view.getComponent({ name: 'BaseDialog' }).vm.$emit('close'); await flushPromises()
-    await vi.advanceTimersByTimeAsync(15000)
+    const parent = view.getComponent({ name: 'BaseDialog' })
+    parent.vm.$emit('close'); await flushPromises()
+    expect(parent.props('show')).toBe(false)
+    expect(view.emitted('close')).toBeUndefined()
+    parent.vm.$emit('afterLeave'); await flushPromises()
     expect(view.emitted('close')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.accountMonitor).toHaveBeenCalledTimes(3)
   })
 
@@ -191,7 +204,7 @@ describe('shared account monitoring dialog', () => {
     expect(parent.props('closeOnEscape')).toBe(false)
     parent.vm.$emit('close'); await flushPromises()
     expect(view.emitted('close')).toBeUndefined()
-    await vi.advanceTimersByTimeAsync(6000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.accountMonitor).toHaveBeenCalledTimes(1)
     child.vm.$emit('childOpen', false); await flushPromises()
     view.getComponent({ name: 'AccountUpstreamStatus' }).vm.$emit('configure'); await flushPromises()
@@ -202,7 +215,7 @@ describe('shared account monitoring dialog', () => {
     expect(child.props('active')).toBe(false)
     parent.vm.$emit('close'); await flushPromises()
     expect(view.emitted('close')).toBeUndefined()
-    await vi.advanceTimersByTimeAsync(6000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.accountMonitor).toHaveBeenCalledTimes(1)
     editor.vm.$emit('saved'); await flushPromises()
     expect(view.find('[data-testid="status-editor"]').exists()).toBe(false)

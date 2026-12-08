@@ -110,10 +110,9 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	promptCacheKey string,
 	defaultMappedModel string,
 	compatPromptCacheTenantIsolated bool,
-) (cacheResult *OpenAIForwardResult, cacheErr error) {
+) (*OpenAIForwardResult, error) {
 	rememberOpenCodeInboundBody(c, body)
-	observation := beginBusinessResponseObservation(c, ctx, account)
-	defer func() { observation.finishOpenAI(cacheResult, cacheErr) }()
+	beginUpstreamResponseModelObservation(c)
 	ClearActualOpenAIUpstreamEndpoint(c)
 	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
 		SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")

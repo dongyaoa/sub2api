@@ -11,18 +11,6 @@ const (
 	BillingTypeSubscription int8 = 1 // 订阅套餐
 )
 
-// UpstreamPromptCacheInsertValues preserves the distinction between an unreported
-// sample, a reported miss, and a request outside the business-traffic scope.
-func (u *UsageLog) UpstreamPromptCacheInsertValues() (business, prompt, read any) {
-	if !u.promptCache.business {
-		return nil, nil, nil
-	}
-	if !u.promptCache.reported {
-		return true, nil, nil
-	}
-	return true, u.promptCache.prompt, u.promptCache.read
-}
-
 type RequestType int16
 
 const (
@@ -163,9 +151,6 @@ type UsageLog struct {
 	OutputTokens        int
 	CacheCreationTokens int
 	CacheReadTokens     int
-
-	// Write-only diagnostics for the upstream center. Never expose raw counters in billing DTOs.
-	promptCache upstreamPromptCacheSample
 
 	CacheCreation5mTokens  int `gorm:"column:cache_creation_5m_tokens"`
 	CacheCreation1hTokens  int `gorm:"column:cache_creation_1h_tokens"`

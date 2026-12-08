@@ -1,4 +1,5 @@
 import { inject, onBeforeUnmount, onMounted, provide, ref, watch, type InjectionKey, type Ref } from 'vue'
+import { dialogEnteringKey } from '@/components/common/BaseDialogOverlay.vue'
 
 type Job = () => void
 interface ThumbnailQueue {
@@ -74,15 +75,18 @@ export function provideIntelligenceThumbnailQueue(): ThumbnailQueue {
 
 export function useIntelligenceThumbnailSlot(container: Ref<HTMLElement | null>, eligible: () => boolean, large: boolean) {
   const queue = inject(queueKey, null)
+  const dialogEntering = inject(dialogEnteringKey, null)
   const managed = large ? null : queue
   const visible = ref(false), admitted = ref(!managed)
   let release: ReturnType<typeof setTimeout> | undefined
   let stopObserving: Job | undefined
+  // Parsing the first sandboxed artwork can take longer than the entire fade.
+  const ready = () => !dialogEntering?.value && eligible()
   const admit = () => {
-    if (visible.value && eligible() && !managed?.scrolling.value) admitted.value = true
+    if (visible.value && ready() && !managed?.scrolling.value) admitted.value = true
   }
   if (managed) {
-    watch([visible, eligible, managed.scrolling], ([inView, active, scrolling]) => {
+    watch([visible, ready, managed.scrolling], ([inView, active, scrolling]) => {
       managed.cancel(admit)
       if (!inView || !active) {
         // Keep the live frame when a thumbnail only briefly crosses an edge.

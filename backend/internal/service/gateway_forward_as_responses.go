@@ -37,8 +37,6 @@ func (s *GatewayService) ForwardAsResponses(
 ) (recentResult *ForwardResult, recentErr error) {
 	finishRecentRequest := beginAccountRecentRequest(ctx, c, s.cache, account, recentRequestModel(body))
 	defer func() { finishRecentRequest(recentResult != nil, recentErr) }()
-	observation := beginBusinessResponseObservation(c, ctx, account)
-	defer func() { observation.finishGateway(recentResult, recentErr) }()
 
 	startTime := time.Now()
 	if err := rejectGeminiAccountOnAnthropicChain(account); err != nil {
@@ -490,7 +488,7 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 	startTime time.Time,
 	clientToolMapping apicompat.ResponsesClientToolMapping,
 ) (*ForwardResult, error) {
-	observer := currentOrNewUpstreamResponseObservation(c)
+	observer := beginUpstreamResponseModelObservation(c)
 	requestID := resp.Header.Get("x-request-id")
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -668,7 +666,7 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	startTime time.Time,
 	clientToolMapping apicompat.ResponsesClientToolMapping,
 ) (*ForwardResult, error) {
-	observer := currentOrNewUpstreamResponseObservation(c)
+	observer := beginUpstreamResponseModelObservation(c)
 	requestID := resp.Header.Get("x-request-id")
 
 	if s.responseHeaderFilter != nil {

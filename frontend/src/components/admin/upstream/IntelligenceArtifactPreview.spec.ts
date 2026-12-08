@@ -7,6 +7,7 @@ import PelicanLoadingScene from './PelicanLoadingScene.vue'
 import { intelligencePanelActiveKey, intelligencePreviewRefreshKey } from './intelligenceMonitorContext'
 import { clearIntelligenceArtworkCache } from './intelligenceArtworkLoader'
 import { provideIntelligenceThumbnailQueue } from './intelligenceThumbnailQueue'
+import * as preview from './intelligencePreview'
 
 const detail = vi.hoisted(() => vi.fn())
 vi.mock('@/api/admin/intelligenceMonitor', () => ({ intelligenceMonitorAPI: { detail } }))
@@ -26,6 +27,32 @@ beforeEach(() => { vi.resetAllMocks(); clearIntelligenceArtworkCache(); vi.stubG
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.unstubAllGlobals() })
 
 describe('intelligence artifact preview states', () => {
+  it('reuses the sanitized thumbnail on reopen and rebuilds it after artwork invalidation', async () => {
+    const prepare = vi.spyOn(preview, 'intelligencePreviewContent')
+    const artwork = run(103, 'succeeded')
+    detail.mockResolvedValue({ ...artwork, html: '<svg><title>first</title></svg>' })
+    try {
+      const first = render(artwork)
+      await flushPromises()
+      const originalDocument = first.get('iframe').attributes('srcdoc')
+      first.unmount()
+      const reopened = render(artwork)
+      await flushPromises()
+      expect(reopened.get('iframe').attributes('srcdoc')).toBe(originalDocument)
+      expect(prepare).toHaveBeenCalledTimes(1)
+      expect(detail).toHaveBeenCalledTimes(1)
+      reopened.unmount()
+      clearIntelligenceArtworkCache(artwork.id)
+      detail.mockResolvedValue({ ...artwork, html: '<svg><title>replacement</title></svg>' })
+      const updated = render(artwork)
+      await flushPromises()
+      expect(updated.get('iframe').attributes('srcdoc')).toContain('replacement')
+      expect(prepare).toHaveBeenCalledTimes(2)
+    } finally {
+      prepare.mockRestore()
+    }
+  })
+
   it('retries a detail canceled by token rotation without leaving the preview empty', async () => {
     localStorage.setItem('auth_token', 'before-preview-refresh')
     detail.mockImplementationOnce(async () => {

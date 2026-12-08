@@ -40,7 +40,7 @@ vi.mock('./UpstreamDeleteDialog.vue', () => ({ default: {
 vi.mock('./IntelligenceCandyDetailDialog.vue', () => ({ default: { name: 'IntelligenceCandyDetailDialog', props: ['run'], emits: ['close'], template: '<div data-testid="candy-detail" />' } }))
 
 const baseDialog = {
-  name: 'BaseDialog', props: { show: Boolean, title: String, width: String, closeOnEscape: Boolean, showCloseButton: Boolean }, emits: ['close'],
+  name: 'BaseDialog', props: { show: Boolean, title: String, width: String, closeOnEscape: Boolean, showCloseButton: Boolean }, emits: ['close', 'afterLeave'],
   template: '<div data-testid="group-dialog"><slot /></div>',
 }
 const target = { id: 11, name: 'Premium', provider: 'openai', endpoint: 'https://relay.example/v1' } as UpstreamTarget
@@ -110,12 +110,12 @@ describe('embedded account upstream intelligence monitor', () => {
   it('does not start a retained inactive monitor until activated', async () => {
     mocks.plans.mockResolvedValue({ items: [plan()] })
     const view = render({ embedded: true, active: false }); await flushPromises()
-    await vi.advanceTimersByTimeAsync(10000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.plans).not.toHaveBeenCalled()
     await view.setProps({ active: true }); await flushPromises()
     expect(mocks.plans).toHaveBeenCalledTimes(1)
     expect(cards(view)[0]!.attributes('data-active')).toBe('true')
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.plans).toHaveBeenCalledTimes(2)
   })
 
@@ -125,7 +125,7 @@ describe('embedded account upstream intelligence monitor', () => {
     const original = cards(view)[0]!.element
     const pending = deferred<{ items: IntelligencePlan[] }>()
     mocks.plans.mockReturnValueOnce(pending.promise)
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(60_000)
     const signal = mocks.plans.mock.calls.at(-1)![0] as AbortSignal
     await view.setProps({ active: false }); await flushPromises()
     expect(signal.aborted).toBe(true)
@@ -141,7 +141,7 @@ describe('embedded account upstream intelligence monitor', () => {
     expect(mocks.update).not.toHaveBeenCalled()
     expect(view.find('[data-testid="plan-editor"]').exists()).toBe(false)
     pending.resolve({ items: [plan(9)] }); await flushPromises()
-    await vi.advanceTimersByTimeAsync(20000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.plans).toHaveBeenCalledTimes(2)
     expect(cards(view)[0]!.props('plan').id).toBe(1)
     mocks.plans.mockResolvedValue({ items: [plan(1, { name: 'Updated from upstream center', candy_enabled: true })] })
@@ -247,7 +247,7 @@ describe('upstream group intelligence dialog', () => {
     parent.vm.$emit('close'); expect(view.emitted('close')).toBeUndefined()
     const completed = { ...candy, status: 'succeeded', correct: true, answer: '21' } as IntelligenceRun
     mocks.plans.mockResolvedValue({ items: [plan(1, { candy_enabled: true, candy_latest_run: completed })] })
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.plans).toHaveBeenCalledTimes(2)
     expect(child.props('run')).toEqual(completed)
     child.vm.$emit('close'); await flushPromises()
@@ -347,7 +347,7 @@ describe('upstream group intelligence dialog', () => {
     const empty = view.get('[data-testid="group-intelligence-empty"]').element
     const response = deferred<{ items: IntelligencePlan[] }>()
     mocks.plans.mockReturnValueOnce(response.promise)
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(view.get('[data-testid="group-intelligence-empty"]').element).toBe(empty)
     expect(view.get('[data-testid="group-intelligence-create"]').attributes('disabled')).toBeDefined()
     await view.get('[data-testid="group-intelligence-create"]').trigger('click')
@@ -406,21 +406,23 @@ describe('upstream group intelligence dialog', () => {
     expect(view.emitted('changed')).toBeUndefined()
   })
 
-  it('polls once per dialog, at one second for active work and five seconds when idle, preserving unchanged cards', async () => {
+  it('polls each dialog once per minute during active and idle work, preserving unchanged cards', async () => {
     const running = { id: 91, status: 'running' } as IntelligenceRun
     mocks.plans.mockImplementation(() => Promise.resolve({ items: [plan(1, { latest_run: { ...running } }), plan(2)] }))
     const view = render()
     await flushPromises()
     const original = cards(view)[0]!.props('plan')
     const element = cards(view)[0]!.element
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(mocks.plans).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
     expect(mocks.plans).toHaveBeenCalledTimes(2)
     expect(cards(view)[0]!.props('plan')).toBe(original)
     expect(cards(view)[0]!.element).toBe(element)
     mocks.plans.mockResolvedValue({ items: [plan(1, { latest_run: { ...running, status: 'succeeded' } }), plan(2)] })
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.plans).toHaveBeenCalledTimes(3)
-    await vi.advanceTimersByTimeAsync(4999)
+    await vi.advanceTimersByTimeAsync(59_999)
     expect(mocks.plans).toHaveBeenCalledTimes(3)
     await vi.advanceTimersByTimeAsync(1)
     expect(mocks.plans).toHaveBeenCalledTimes(4)
@@ -506,6 +508,9 @@ describe('upstream group intelligence dialog', () => {
     expect(cards(view)[0]!.attributes('data-active')).toBe('true')
     parent.vm.$emit('close')
     await flushPromises()
+    expect(parent.props('show')).toBe(false)
+    expect(view.emitted('close')).toBeUndefined()
+    parent.vm.$emit('afterLeave')
     expect(view.emitted('close')).toHaveLength(1)
   })
 
@@ -553,7 +558,7 @@ describe('upstream group intelligence dialog', () => {
     response.resolve({ items: [plan()] })
     await flushPromises()
     if (event === 'close') expect(cards(view)).toHaveLength(0)
-    await vi.advanceTimersByTimeAsync(20000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.plans).toHaveBeenCalledTimes(1)
     expect(mocks.showError).not.toHaveBeenCalled()
   })
@@ -654,7 +659,7 @@ describe('account pelican monitoring dialog', () => {
     const finished = { ...running, status: 'succeeded' } as IntelligenceRun
     const current = oauthPlan({ source_name: 'Renamed account', latest_run: finished, recent_runs: [finished], oauth_account_status: { status: 'weekly_limited', monitoring_paused: true, groups: [{ id: 3, name: 'New group' }] } })
     mocks.plansForOAuthAccount.mockResolvedValue({ items: [current] })
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(cards(view)[0]!.element).toBe(element)
     expect(cards(view)[0]!.props('plan')).toEqual(current)
     expect(view.getComponent({ name: 'IntelligenceHistoryDialog' }).props('plan')).toEqual(current)
@@ -700,7 +705,7 @@ describe('account pelican monitoring dialog', () => {
     old.resolve({ items: [] }); await flushPromises()
     expect(cards(view)).toHaveLength(1)
     view.getComponent({ name: 'BaseDialog' }).vm.$emit('close'); await flushPromises()
-    await vi.advanceTimersByTimeAsync(20000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.plansForOAuthAccount).toHaveBeenCalledTimes(2)
   })
 })

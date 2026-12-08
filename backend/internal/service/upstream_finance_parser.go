@@ -91,7 +91,6 @@ func parseUpstreamUsage(body []byte) (*UpstreamBalanceSnapshot, error) {
 	if snapshot.Kind == "wallet" && snapshot.Balance == nil {
 		return nil, errors.New("invalid wallet balance")
 	}
-	snapshot.KeyDayCache = sub2APIKeyDayCacheStats(today)
 	return snapshot, nil
 }
 
