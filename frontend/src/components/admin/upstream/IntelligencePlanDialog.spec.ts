@@ -689,7 +689,7 @@ describe('intelligence plan choices and interval validation', () => {
     expect(mocks.update).toHaveBeenLastCalledWith(plan.id, expect.objectContaining({ api_mode: 'messages', model: 'claude-upstream-5.5' }))
     await selectOption(view, '#intelligence-api-mode', 'Responses')
     expect(view.get('#intelligence-model').text()).toContain('GPT-6 Astra')
-    for (const [label, model] of [['GPT-6.2 Astra', 'gpt-6.2-astra'], ['GPT-6.2 Sol', 'gpt-6.2-sol']]) {
+    for (const [label, model] of [['GPT-6.2 Astra', 'gpt-6.2-astra'], ['GPT-6.2 Sol', 'gpt-6.2-sol'], ['GPT-6.3 Astra', 'gpt-6.3-astra']]) {
       await selectOption(view, '#intelligence-model', label!)
       await view.get('form').trigger('submit'); await flushPromises()
       expect(mocks.update).toHaveBeenLastCalledWith(plan.id, expect.objectContaining({ model, api_mode: 'responses' }))

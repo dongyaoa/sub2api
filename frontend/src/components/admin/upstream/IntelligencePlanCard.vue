@@ -53,7 +53,14 @@
     </aside>
     <section class="plan-works flex min-w-0 flex-col px-3 py-2.5">
       <IntelligenceCandyBar v-if="plan.candy_enabled" class="plan-candy" :plan="plan" :busy="busy" :compact="compact" @run="emit('candyRun')" @select="run => emit('candySelect', run)" />
-      <div class="plan-works-heading mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2"><div class="flex items-center gap-2"><span class="text-xs font-medium text-gray-700 dark:text-gray-200">{{ t('intelligenceMonitor.recentWorks') }}</span><span class="text-[10px] text-gray-400">{{ t('intelligenceMonitor.newestFirst') }}</span></div><button type="button" class="text-[11px] text-primary-600 dark:text-primary-400" @click="emit('history')">{{ t('intelligenceMonitor.history') }}<span class="ml-1 text-gray-400">{{ completedWorks.length }}/{{ PELICAN_ARTWORK_LIMIT }}</span></button></div>
+      <div class="plan-works-heading mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-medium text-gray-700 dark:text-gray-200">{{ t('intelligenceMonitor.recentWorks') }}</span>
+          <span v-if="previewLimit" class="text-[10px] text-gray-400">{{ works.length }}/{{ previewLimit }}</span>
+          <span class="text-[10px] text-gray-400">{{ t('intelligenceMonitor.newestFirst') }}</span>
+        </div>
+        <button type="button" class="text-[11px] text-primary-600 dark:text-primary-400" @click="emit('history')">{{ t('intelligenceMonitor.history') }}<span v-if="!previewLimit" class="ml-1 text-gray-400">{{ completedWorks.length }}/{{ PELICAN_ARTWORK_LIMIT }}</span></button>
+      </div>
       <div v-if="works.length" ref="worksScroller" v-memo="[works, locale]" class="plan-works-scroller flex min-h-0 flex-1 snap-x items-stretch gap-3 overflow-x-auto" :aria-label="t('intelligenceMonitor.recentWorks')">
         <div v-for="(work, index) in works" :key="work.id" class="flex w-48 max-w-full shrink-0 snap-start flex-col overflow-hidden rounded-xl border sm:w-[12.5rem]" :class="index === 0 ? 'border-primary-200 dark:border-primary-600/40' : 'border-gray-100 dark:border-dark-700'">
           <IntelligenceArtifactPreview class="plan-preview" :run="work" @open="emit('history', work.id)" />
@@ -86,7 +93,7 @@ import { intelligenceRateLabel } from './intelligencePreview'
 import { intelligenceDurationLabel } from './intelligenceDuration'
 import { intelligencePanelActiveKey } from './intelligenceMonitorContext'
 import { dateTime } from './format'
-const props = withDefaults(defineProps<{ plan: IntelligencePlan; overview: UpstreamOverview | null; busy: boolean; visible?: boolean; compact?: boolean }>(), { visible: true, compact: false })
+const props = withDefaults(defineProps<{ plan: IntelligencePlan; overview: UpstreamOverview | null; busy: boolean; visible?: boolean; compact?: boolean; previewLimit?: number }>(), { visible: true, compact: false })
 const emit = defineEmits<{ run: []; candyRun: []; candySelect: [run: IntelligenceRun]; toggle: []; edit: []; archive: []; history: [runID?: number] }>()
 const { t, locale } = useI18n()
 const panelActive = inject(intelligencePanelActiveKey, ref(true))
@@ -147,7 +154,10 @@ watch([() => props.plan.enabled, active, nextRunTime, cardActive, monitoringPaus
 }, { immediate: true })
 onBeforeUnmount(stopCountdown)
 const completedWorks = computed(() => retainedPelicanArtworks(props.plan))
-const works = computed(() => active.value && props.plan.latest_run ? [props.plan.latest_run, ...completedWorks.value] : completedWorks.value)
+const works = computed(() => {
+  const recent = active.value && props.plan.latest_run ? [props.plan.latest_run, ...completedWorks.value] : completedWorks.value
+  return props.previewLimit === undefined ? recent : recent.slice(0, props.previewLimit)
+})
 watch(() => props.plan.latest_run?.id, async () => {
   if (!active.value) return
   await nextTick()

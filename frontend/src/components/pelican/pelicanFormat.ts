@@ -10,7 +10,7 @@ export interface PelicanGalleryModel {
   auto: Set<number>
   completed: number
 }
-const modelDots = ['var(--pelican-model-primary)', '#0ea5e9', '#8b5cf6', '#f59e0b']
+const modelDots = ['var(--pelican-model-primary)', '#0ea5e9', '#8b5cf6', '#f59e0b', '#ec4899']
 export const pelicanModelDot = (index: number) => modelDots[index % modelDots.length] ?? modelDots[0]
 export function pelicanEffortLabel(effort?: string) {
   if (!effort) return '—'

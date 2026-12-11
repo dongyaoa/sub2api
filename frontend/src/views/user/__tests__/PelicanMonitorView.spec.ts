@@ -109,6 +109,7 @@ describe('read-only user pelican page', () => {
     state.list.mockResolvedValue(snapshot([
       { ...group, model: 'gpt-6.2-sol', latest_run: { ...run, model: 'gpt-6.2-sol' } },
       { ...group, id: 3, model: 'gpt-6.2-astra', latest_run: { ...run, id: 9, model: 'gpt-6.2-astra' } },
+      { ...group, id: 4, model: 'gpt-6.3-astra', latest_run: { ...run, id: 10, plan_id: 4, model: 'gpt-6.3-astra' } },
     ]))
     const view = render(); await flushPromises()
     const toolbar = view.get('[role="search"]')
@@ -117,6 +118,10 @@ describe('read-only user pelican page', () => {
     await view.get('input').setValue('gpt-6.2-sol')
     expect(view.findAll('[data-testid="pelican-group"]').filter(card => card.isVisible())).toHaveLength(1)
     expect(view.get('[data-testid="pelican-plan-model"]').text()).toContain('GPT-6.2 Sol')
+    await view.get('input').setValue('gpt-6.3-astra')
+    const visible = view.findAll<HTMLElement>('[data-testid="pelican-group"]').filter(card => card.element.style.display !== 'none')
+    expect(visible).toHaveLength(1)
+    expect(visible[0]!.get('[data-testid="pelican-plan-model"]').text()).toContain('GPT-6.3 Astra')
   })
 
   it('removes a deleted or hidden artwork on the next live update and closes its enlarged view', async () => {

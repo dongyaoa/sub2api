@@ -8,6 +8,7 @@ import (
 const (
 	IntelligenceMonitorAstra62Model    = "gpt-6.2-astra"
 	IntelligenceMonitorSol62Model      = "gpt-6.2-sol"
+	IntelligenceMonitorAstra63Model    = "gpt-6.3-astra"
 	IntelligenceMonitorClaudeDefault   = "claude-opus-5-5"
 	IntelligenceMonitorAPIModeMessages = "messages"
 )
@@ -37,7 +38,7 @@ func intelligenceMonitorModel(model string) string {
 
 func intelligenceMonitorModelProvider(model string) string {
 	switch model {
-	case IntelligenceMonitorModel, IntelligenceMonitorSolModel, IntelligenceMonitorAstra62Model, IntelligenceMonitorSol62Model:
+	case IntelligenceMonitorModel, IntelligenceMonitorSolModel, IntelligenceMonitorAstra62Model, IntelligenceMonitorSol62Model, IntelligenceMonitorAstra63Model:
 		return MonitorProviderOpenAI
 	}
 	// Keep the original Claude wire ID, including dated or provider-specific variants.

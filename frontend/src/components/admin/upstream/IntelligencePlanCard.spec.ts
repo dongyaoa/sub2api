@@ -282,6 +282,22 @@ describe('intelligence plan card result selection', () => {
     view.unmount()
   })
 
+  it('caps dialog previews at five including the active run and opens the selected artwork', async () => {
+    const recent = Array.from({ length: 10 }, (_, index) => run(10 - index))
+    const view = render(plan({ recent_runs: recent, latest_run: recent[0] }))
+    await view.setProps({ previewLimit: 5 })
+    const previewIDs = () => view.findAllComponents(preview).map(child => child.props('run').id)
+    expect(previewIDs()).toEqual([10, 9, 8, 7, 6])
+    for (const status of ['pending', 'running', 'succeeded'] as const) {
+      await view.setProps({ plan: plan({ recent_runs: recent, latest_run: run(11, status) }) })
+      expect(previewIDs()).toEqual([11, 10, 9, 8, 7])
+      expect(view.text()).toContain('5/5')
+    }
+    await view.findAll('.test-preview')[4]!.trigger('click')
+    expect(view.emitted('history')).toEqual([[7]])
+    view.unmount()
+  })
+
   it('allows quick permanent removal of an active OAuth monitor and labels its model', async () => {
     const view = render(plan({ source_type: 'openai_oauth', model: 'gpt-6.1-sol', latest_run: run(12, 'running') }))
     expect(view.get('[data-testid="intelligence-plan-model"]').text()).toContain('GPT-6.1 Sol')

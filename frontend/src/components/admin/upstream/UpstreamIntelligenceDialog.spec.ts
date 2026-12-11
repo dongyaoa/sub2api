@@ -15,7 +15,7 @@ vi.mock('@/stores/app', () => ({ useAppStore: () => mocks }))
 vi.mock('@/api/admin/intelligenceMonitor', () => ({ intelligenceMonitorAPI: mocks, PELICAN_MODEL: 'gpt-6-astra', PELICAN_REASONING: 'high' }))
 vi.mock('@/api/admin/upstreamCenter', () => ({ upstreamCenterAPI: { purge: mocks.purge } }))
 vi.mock('./IntelligencePlanCard.vue', () => ({ default: {
-  name: 'IntelligencePlanCard', props: ['plan', 'overview', 'busy', 'visible', 'compact'], emits: ['run', 'candyRun', 'candySelect', 'toggle', 'edit', 'history', 'archive'],
+  name: 'IntelligencePlanCard', props: ['plan', 'overview', 'busy', 'visible', 'compact', 'previewLimit'], emits: ['run', 'candyRun', 'candySelect', 'toggle', 'edit', 'history', 'archive'],
   setup(props: { visible: boolean }) {
     const panelActive = inject(intelligencePanelActiveKey, ref(true))
     const active = computed(() => panelActive.value && props.visible)
@@ -74,6 +74,7 @@ describe('embedded account upstream intelligence monitor', () => {
     const view = render({ embedded: true }); await flushPromises()
     expect(cards(view)).toHaveLength(2)
     expect(cards(view).every(card => card.props('compact') === false)).toBe(true)
+    expect(cards(view).map(card => card.props('previewLimit'))).toEqual([5, 5])
     expect(view.findComponent({ name: 'BaseDialog' }).exists()).toBe(false)
   })
 
@@ -188,6 +189,7 @@ describe('upstream group intelligence dialog', () => {
     const view = render(); await flushPromises()
     const originalCards = cards(view).map(card => card.element)
     expect(cards(view).map(card => card.props('compact'))).toEqual([true, true])
+    expect(cards(view).map(card => card.props('previewLimit'))).toEqual([5, 5])
 
     const updated = { ...sol, name: 'Updated Sol plan' }
     mocks.plans.mockResolvedValue({ items: [{ ...astra }, updated] })
@@ -277,7 +279,7 @@ describe('upstream group intelligence dialog', () => {
     expect(mocks.run).not.toHaveBeenCalled()
   })
 
-  it('offers the remaining GPT models until all four have plans', async () => {
+  it('offers the remaining GPT models until each has a plan', async () => {
     mocks.plans.mockResolvedValue({ items: [plan(1, { model: 'gpt-6-astra' })] })
     const view = render(); await flushPromises()
     expect(cards(view)[0]!.props('compact')).toBe(false)
@@ -290,7 +292,7 @@ describe('upstream group intelligence dialog', () => {
     expect(cards(view)).toHaveLength(2)
     expect(cards(view).map(card => card.props('compact'))).toEqual([true, true])
     const items = [plan(1, { model: 'gpt-6-astra' }), plan(2, { model: 'gpt-6.1-sol' })]
-    for (const model of ['gpt-6.2-astra', 'gpt-6.2-sol']) {
+    for (const model of ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra']) {
       await view.get('[data-testid="group-intelligence-add-model"]').trigger('click')
       const nextEditor = view.getComponent({ name: 'IntelligencePlanDialog' })
       expect(nextEditor.props('initialModel')).toBe(model)
@@ -601,6 +603,7 @@ describe('account pelican monitoring dialog', () => {
     expect(mocks.plansForOAuthAccount).toHaveBeenCalledWith(42, expect.any(AbortSignal))
     expect(mocks.plans).not.toHaveBeenCalled()
     expect(cards(view).map(card => card.props('plan').id)).toEqual([7, 8])
+    expect(cards(view).map(card => card.props('previewLimit'))).toEqual([5, 5])
     expect(cards(view).every(card => card.props('compact'))).toBe(true)
     expect(view.text()).toContain('intelligenceMonitor.accountMonitor.sharedHint')
     expect(view.find('[data-testid="group-intelligence-create"]').exists()).toBe(false)

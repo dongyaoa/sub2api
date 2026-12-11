@@ -24,7 +24,7 @@
         <p v-if="error" role="alert" class="mb-3 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">{{ error }}</p>
         <div v-if="!loaded && !error" class="min-h-[220px] animate-pulse rounded-2xl border border-gray-100 bg-gray-50 motion-reduce:animate-none dark:border-dark-700 dark:bg-dark-800" data-testid="group-intelligence-loading" />
         <div v-if="plans.length" class="group-intelligence-plans grid min-w-0 grid-cols-1 gap-2">
-          <IntelligencePlanCard v-for="plan in plans" :key="plan.id" :plan="plan" :overview="overview" :busy="busy.has(plan.id)" :visible="!childOpen" :compact="compactCards" @run="run(plan)" @candy-run="runCandy(plan)" @candy-select="openCandy" @toggle="toggle(plan)" @edit="openEditor(plan)" @history="runID => openHistory(plan, runID)" @archive="openArchive(plan)" />
+          <IntelligencePlanCard v-for="plan in plans" :key="plan.id" :plan="plan" :overview="overview" :busy="busy.has(plan.id)" :visible="!childOpen" :compact="compactCards" :preview-limit="previewLimit" @run="run(plan)" @candy-run="runCandy(plan)" @candy-select="openCandy" @toggle="toggle(plan)" @edit="openEditor(plan)" @history="runID => openHistory(plan, runID)" @archive="openArchive(plan)" />
         </div>
         <div v-else-if="loaded && !error" class="flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed border-gray-200 px-6 py-6 text-center dark:border-dark-700" data-testid="group-intelligence-empty">
           <div class="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-50 text-primary-500 dark:bg-primary-500/10"><Icon name="lightbulb" size="xl" /></div>
@@ -33,7 +33,7 @@
           <button type="button" class="btn btn-primary btn-sm mt-4" :disabled="loading" data-testid="group-intelligence-create" @click="openEditor()"><Icon name="plus" size="sm" class="mr-1.5" />{{ t('intelligenceMonitor.groupMonitor.create') }}</button>
         </div>
       </div>
-      <div class="flex shrink-0 flex-wrap justify-between gap-2 text-[10px] leading-5 text-gray-400 dark:text-dark-400"><span>{{ t(`${contextMessages}.sharedHint`) }}</span><span>{{ t('intelligenceMonitor.retention') }}</span></div>
+      <div class="flex shrink-0 flex-wrap justify-between gap-2 text-[10px] leading-5 text-gray-400 dark:text-dark-400"><span>{{ t(`${contextMessages}.sharedHint`) }}</span><span>{{ t('intelligenceMonitor.dialogPreviewHint', { count: previewLimit }) }}</span></div>
     </div>
   </component>
   <IntelligencePlanDialog v-if="editor" :show="true" :plan="editing" :overview="overview" :upstream-target-id="account ? undefined : target?.id" :oauth-only="!!account" :oauth-account-id="account?.id" :initial-model="creatingModel" :monitored-plans="plans" @close="closeEditor" @saved="saved" />
@@ -71,6 +71,7 @@ const props = withDefaults(defineProps<{ target?: UpstreamTarget; account?: Pick
 const emit = defineEmits<{ close: []; changed: []; refreshOverview: []; childOpen: [open: boolean] }>()
 const { t } = useI18n()
 const app = useAppStore()
+const previewLimit = 5
 const thumbnailQueue = provideIntelligenceThumbnailQueue()
 const plans = shallowRef<IntelligencePlan[]>([]), loaded = ref(false), error = ref('')
 const compactCards = computed(() => !props.embedded && plans.value.length >= 2)

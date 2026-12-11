@@ -16,7 +16,7 @@ import (
 )
 
 func TestIntelligenceModelsSaveDefaultsValidationAndSnapshot(t *testing.T) {
-	for _, model := range []string{"", IntelligenceMonitorModel, IntelligenceMonitorSolModel, IntelligenceMonitorAstra62Model, IntelligenceMonitorSol62Model, "arbitrary-model"} {
+	for _, model := range []string{"", IntelligenceMonitorModel, IntelligenceMonitorSolModel, IntelligenceMonitorAstra62Model, IntelligenceMonitorSol62Model, IntelligenceMonitorAstra63Model, "arbitrary-model"} {
 		t.Run(model, func(t *testing.T) {
 			repo := &intelligenceTestRepository{}
 			svc := NewIntelligenceMonitorService(repo, upstreamTestEncryptor{}, nil, nil, nil, nil, nil)
@@ -51,7 +51,7 @@ func TestIntelligenceModelsSaveDefaultsValidationAndSnapshot(t *testing.T) {
 }
 
 func TestIntelligenceModelsHTTPUsesSnapshotForPelicanCandyAndLocal(t *testing.T) {
-	for _, model := range []string{IntelligenceMonitorAstra62Model, IntelligenceMonitorSol62Model, IntelligenceMonitorSolModel} {
+	for _, model := range []string{IntelligenceMonitorAstra62Model, IntelligenceMonitorSol62Model, IntelligenceMonitorSolModel, IntelligenceMonitorAstra63Model} {
 		for _, source := range []string{"external", "local_group"} {
 			effort := "xhigh"
 			if source == "local_group" {

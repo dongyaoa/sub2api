@@ -12,7 +12,7 @@ func TestIntelligenceModelsPostgresNewProtocolAndPublicArtwork(t *testing.T) {
 	db, ctx, repo := publicPelicanTestDB(t)
 	// Real upgrades may already have public plans and saved artwork.
 	legacy := publicPelicanInsertRun(t, ctx, db, 101, "pelican", "local_group", 1, "succeeded")
-	migration, err := migrations.FS.ReadFile("277_intelligence_monitor_protocols.sql")
+	migration, err := migrations.FS.ReadFile("290_intelligence_monitor_astra_63.sql")
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, string(migration))
 	require.NoError(t, err)
@@ -30,7 +30,8 @@ func TestIntelligenceModelsPostgresNewProtocolAndPublicArtwork(t *testing.T) {
 	cfg := service.DefaultIntelligencePublicDisplay()
 	cfg.Enabled, cfg.PlanIDs = true, []int64{101}
 	runs := map[string]int64{service.IntelligenceMonitorModel: legacy}
-	for _, model := range []string{service.IntelligenceMonitorAstra62Model, service.IntelligenceMonitorSol62Model} {
+	models := []string{service.IntelligenceMonitorAstra62Model, service.IntelligenceMonitorSol62Model, service.IntelligenceMonitorAstra63Model}
+	for _, model := range models {
 		p := &service.IntelligenceMonitorPlan{Name: model, Model: model, SourceType: "local_group", GroupID: &groupID, APIMode: "responses", CreatedBy: 1, IntervalSeconds: 300, TimeoutSeconds: 600}
 		require.NoError(t, repo.SavePlan(ctx, p))
 		runID := publicPelicanInsertRun(t, ctx, db, p.ID, "pelican", "local_group", groupID, "succeeded")
@@ -54,7 +55,7 @@ func TestIntelligenceModelsPostgresNewProtocolAndPublicArtwork(t *testing.T) {
 		require.ErrorIs(t, err, service.ErrIntelligenceNotFound)
 	}
 
-	// Keep just the original plan published. Its two sibling models still
+	// Keep just the original plan published. Its sibling models still
 	// belong to the same authorized group, but their artwork is now private.
 	cfg.PlanIDs = []int64{101}
 	require.NoError(t, repo.SavePublicDisplay(ctx, cfg))
@@ -64,7 +65,7 @@ func TestIntelligenceModelsPostgresNewProtocolAndPublicArtwork(t *testing.T) {
 	require.Equal(t, int64(101), page.Items[0].ID)
 	require.Equal(t, groupID, page.Items[0].GroupID)
 	require.Equal(t, legacy, page.Items[0].LatestRun.ID)
-	for _, model := range []string{service.IntelligenceMonitorAstra62Model, service.IntelligenceMonitorSol62Model} {
+	for _, model := range models {
 		_, err = repo.GetPublicPelicanRun(ctx, runs[model], []int64{groupID})
 		require.ErrorIs(t, err, service.ErrIntelligenceNotFound)
 	}
