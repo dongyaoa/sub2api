@@ -1173,7 +1173,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			)
 		}
 
-		responseID := ""
+		ids := newResponsesIDTracker(account, lease.HandshakeHeader("x-request-id"))
 		usage := OpenAIUsage{}
 		imageCounter := newOpenAIImageOutputCounter()
 		var firstTokenMs *int
@@ -1216,11 +1216,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				upstreamMessage = normalized
 			}
 
-			eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(upstreamMessage)
+			eventType := strings.TrimSpace(gjson.GetBytes(upstreamMessage, "type").String())
 			responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
-			if responseID == "" && eventResponseID != "" {
-				responseID = eventResponseID
-			}
+			upstreamMessage, _ = ids.Normalize(upstreamMessage, eventType)
 			if eventType != "" {
 				eventCount++
 				if firstEventType == "" {
@@ -1295,7 +1293,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 						errMessage,
 						truncateOpenAIWSLogValue(turnPreviousResponseID, openAIWSIDValueMaxLen),
 						normalizeOpenAIWSLogValue(turnPreviousResponseIDKind),
-						truncateOpenAIWSLogValue(responseID, openAIWSIDValueMaxLen),
+						truncateOpenAIWSLogValue(ids.id, openAIWSIDValueMaxLen),
 						turnStoreDisabled,
 						turnPromptCacheKey != "",
 					)
@@ -1312,7 +1310,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 						errMessage,
 						truncateOpenAIWSLogValue(turnPreviousResponseID, openAIWSIDValueMaxLen),
 						normalizeOpenAIWSLogValue(turnPreviousResponseIDKind),
-						truncateOpenAIWSLogValue(responseID, openAIWSIDValueMaxLen),
+						truncateOpenAIWSLogValue(ids.id, openAIWSIDValueMaxLen),
 						turnStoreDisabled,
 						turnPromptCacheKey != "",
 					)
@@ -1430,7 +1428,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 						account.ID,
 						turn,
 						truncateOpenAIWSLogValue(lease.ConnID(), openAIWSIDValueMaxLen),
-						truncateOpenAIWSLogValue(responseID, openAIWSIDValueMaxLen),
+						truncateOpenAIWSLogValue(ids.id, openAIWSIDValueMaxLen),
 						time.Since(turnStart).Milliseconds(),
 						eventCount,
 						tokenEventCount,
@@ -1443,7 +1441,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				}
 				imageCount := imageCounter.Count()
 				result := &OpenAIForwardResult{
-					RequestID:                     responseID,
+					RequestID:                     ids.id,
 					Usage:                         usage,
 					Model:                         originalModel,
 					UpstreamModel:                 mappedModel,

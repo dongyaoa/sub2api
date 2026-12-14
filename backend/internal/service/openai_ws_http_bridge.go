@@ -741,7 +741,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		s.updateGrokUsageFromResponse(withGrokTeamRateLimitModel(ctx, resolveGrokWSUpstreamModel(account, body, originalModel)), account, resp.Header, resp.StatusCode)
 	}
 
-	responseID := ""
+	ids := newResponsesIDTracker(account, resp.Header.Get("x-request-id"))
 	usage := OpenAIUsage{}
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
@@ -780,7 +780,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	resultWithUsage := func() *OpenAIForwardResult {
 		imageCount := imageCounter.Count()
 		result := &OpenAIForwardResult{
-			RequestID:                     responseID,
+			RequestID:                     ids.id,
 			Usage:                         usage,
 			Model:                         originalModel,
 			UpstreamModel:                 mappedModel,
@@ -836,7 +836,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if clientDisconnected {
 			return nil
 		}
-		clientMessage := buildOpenAIWSHTTPBridgeFailedEvent(responseID, originalModel, createdAtStamper.Value(), bareErrorPayload, bareErrorMessage)
+		clientMessage := buildOpenAIWSHTTPBridgeFailedEvent(ids.id, originalModel, createdAtStamper.Value(), bareErrorPayload, bareErrorMessage)
 		if rewritten, changed := sanitizeOpenAICapacityShedErrorCodeForClient(clientMessage); changed {
 			clientMessage = rewritten
 		}
@@ -883,11 +883,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if normalized, changed := normalizeCompletedImageGenerationStatus(upstreamMessage); changed {
 			upstreamMessage = normalized
 		}
-		eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(upstreamMessage)
+		eventType := strings.TrimSpace(gjson.GetBytes(upstreamMessage, "type").String())
 		responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
-		if responseID == "" && eventResponseID != "" {
-			responseID = eventResponseID
-		}
+		upstreamMessage, _ = ids.Normalize(upstreamMessage, eventType)
 		if eventType != "" {
 			eventCount++
 			if firstEventType == "" {
@@ -1089,7 +1087,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				"ingress_ws_http_bridge_turn_completed account_id=%d turn=%d response_id=%s payload_bytes=%d duration_ms=%d events=%d token_events=%d terminal_events=%d first_event=%s last_event=%s first_token_ms=%d client_disconnected=%v",
 				account.ID,
 				turn,
-				truncateOpenAIWSLogValue(responseID, openAIWSIDValueMaxLen),
+				truncateOpenAIWSLogValue(ids.id, openAIWSIDValueMaxLen),
 				payloadBytes,
 				time.Since(turnStart).Milliseconds(),
 				eventCount,

@@ -368,7 +368,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	usage := &OpenAIUsage{}
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
-	responseID := ""
+	ids := newResponsesIDTracker(account, lease.HandshakeHeader("x-request-id"))
 	var finalResponse []byte
 	wroteDownstream := false
 	needModelReplace := originalModel != mappedModel
@@ -419,8 +419,8 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	}
 	resultWithUsage := func() *OpenAIForwardResult {
 		return &OpenAIForwardResult{
-			RequestID:                     responseID,
-			ResponseID:                    responseID,
+			RequestID:                     ids.id,
+			ResponseID:                    ids.id,
 			Usage:                         *usage,
 			Model:                         originalModel,
 			UpstreamModel:                 mappedModel,
@@ -613,7 +613,7 @@ readLoop:
 			message = normalized
 		}
 
-		eventType, eventResponseID, responseField := parseOpenAIWSEventEnvelope(message)
+		eventType := strings.TrimSpace(gjson.GetBytes(message, "type").String())
 		if eventType == "" {
 			continue
 		}
@@ -624,9 +624,7 @@ readLoop:
 		}
 		lastEventType = eventType
 
-		if responseID == "" && eventResponseID != "" {
-			responseID = eventResponseID
-		}
+		message, _ = ids.Normalize(message, eventType)
 
 		isTokenEvent := isOpenAIWSTokenEvent(eventType)
 		if isTokenEvent {
@@ -703,7 +701,7 @@ readLoop:
 					connID,
 					truncateOpenAIWSLogValue(previousResponseID, openAIWSIDValueMaxLen),
 					normalizeOpenAIWSLogValue(previousResponseIDKind),
-					truncateOpenAIWSLogValue(responseID, openAIWSIDValueMaxLen),
+					truncateOpenAIWSLogValue(ids.id, openAIWSIDValueMaxLen),
 					eventCount,
 					reqStream,
 					storeDisabled,
@@ -768,7 +766,7 @@ readLoop:
 				emitStreamMessage(message, isTerminalEvent)
 			}
 		} else {
-			if responseField.Exists() && responseField.Type == gjson.JSON {
+			if responseField := gjson.GetBytes(message, "response"); responseField.Exists() && responseField.Type == gjson.JSON {
 				finalResponse = []byte(responseField.Raw)
 			}
 		}
@@ -814,8 +812,8 @@ readLoop:
 		}
 		finalResponse = s.correctToolCallsInResponseBody(finalResponse)
 		populateOpenAIUsageFromResponseJSON(finalResponse, usage)
-		if responseID == "" {
-			responseID = strings.TrimSpace(gjson.GetBytes(finalResponse, "id").String())
+		if ids.id == "" {
+			ids.id = responseIDString(gjson.GetBytes(finalResponse, "id"))
 		}
 
 		c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient(finalResponse))
@@ -823,6 +821,7 @@ readLoop:
 		flushStreamWriter(true)
 	}
 
+	responseID := ids.id
 	if responseID != "" && stateStore != nil {
 		ttl := s.openAIWSResponseStickyTTL()
 		logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, stateStore.BindResponseAccount(ctx, groupID, responseID, account.ID, ttl))

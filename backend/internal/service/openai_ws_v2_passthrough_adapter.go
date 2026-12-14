@@ -365,6 +365,7 @@ type openAIWSPassthroughFirstOutputFrameConn struct {
 	inner             openaiwsv2.FrameConn
 	resolveDeadline   func(payload []byte) openAIWSPassthroughFirstOutputDeadline
 	activeReadTimeout time.Duration
+	ids               responsesIDTracker
 
 	mu              sync.Mutex
 	state           openAIWSPassthroughFirstOutputDeadlineState
@@ -430,6 +431,14 @@ func (c *openAIWSPassthroughFirstOutputFrameConn) ReadFrame(ctx context.Context)
 		select {
 		case result := <-readResultCh:
 			if result.err == nil {
+				if result.msgType == coderws.MessageText {
+					eventType := strings.TrimSpace(gjson.GetBytes(result.payload, "type").String())
+					result.payload, _ = c.ids.Normalize(result.payload, eventType)
+					// One upstream connection serves successive, non-overlapping turns.
+					if eventType == "error" || isOpenAIWSTerminalEvent(eventType) {
+						c.ids.id = ""
+					}
+				}
 				c.observeUpstreamActivity(result.msgType, result.payload)
 			}
 			return result.msgType, result.payload, result.err
@@ -949,6 +958,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	}
 	relayUpstreamFrameConn := &openAIWSPassthroughFirstOutputFrameConn{
 		inner:             upstreamFrameConn,
+		ids:               newResponsesIDTracker(account, handshakeHeaders.Get("x-request-id")),
 		activeReadTimeout: s.openAIWSPassthroughIdleTimeout(),
 		deadlineChanged:   make(chan struct{}, 1),
 		resolveDeadline: func(payload []byte) openAIWSPassthroughFirstOutputDeadline {
