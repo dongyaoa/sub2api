@@ -16,7 +16,7 @@ type intelligenceAnthropicStream struct {
 	stopReason string
 }
 
-func (s *intelligenceAnthropicStream) consume(event string, payload gjson.Result, output *strings.Builder) (terminal bool, message string) {
+func (s *intelligenceAnthropicStream) consume(event string, payload gjson.Result, appendText func(string)) (terminal bool, message string) {
 	const invalid = "generation stream contained invalid content blocks"
 	switch event {
 	case "message_start":
@@ -37,7 +37,7 @@ func (s *intelligenceAnthropicStream) consume(event string, payload gjson.Result
 			}
 			s.blockOpen, s.textBlock = true, kind.Str == "text"
 			if s.textBlock {
-				output.WriteString(payload.Get("content_block.text").String())
+				appendText(payload.Get("content_block.text").String())
 			}
 		case "content_block_delta":
 			if !s.blockOpen {
@@ -48,7 +48,7 @@ func (s *intelligenceAnthropicStream) consume(event string, payload gjson.Result
 				if text.Type != gjson.String {
 					return true, invalid
 				}
-				output.WriteString(text.Str)
+				appendText(text.Str)
 			}
 		case "content_block_stop":
 			if !s.blockOpen {

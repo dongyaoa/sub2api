@@ -32,16 +32,20 @@ var (
 // ImageTaskMetadata contains the small, display-safe subset of the original
 // request needed to rebuild image-studio history without storing source images.
 type ImageTaskMetadata struct {
-	GroupID     int64  `json:"group_id,omitempty"`
-	GroupName   string `json:"group_name,omitempty"`
-	Operation   string `json:"operation,omitempty"`
-	Model       string `json:"model,omitempty"`
-	Prompt      string `json:"prompt,omitempty"`
-	Quantity    int    `json:"quantity,omitempty"`
-	Size        string `json:"size,omitempty"`
-	Quality     string `json:"quality,omitempty"`
-	AspectRatio string `json:"aspect_ratio,omitempty"`
-	Resolution  string `json:"resolution,omitempty"`
+	GroupID       int64  `json:"group_id,omitempty"`
+	GroupName     string `json:"group_name,omitempty"`
+	Operation     string `json:"operation,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Prompt        string `json:"prompt,omitempty"`
+	Quantity      int    `json:"quantity,omitempty"`
+	Size          string `json:"size,omitempty"`
+	Quality       string `json:"quality,omitempty"`
+	AspectRatio   string `json:"aspect_ratio,omitempty"`
+	Resolution    string `json:"resolution,omitempty"`
+	Layer         bool   `json:"layer,omitempty"`
+	LayerMaxCount int    `json:"layer_max_count,omitempty"`
+	Task          string `json:"task,omitempty"`
+	MaskEdit      bool   `json:"mask_edit,omitempty"`
 }
 
 // ImageTaskRecord is the private Redis representation of an asynchronous image
@@ -300,7 +304,13 @@ func (s *ImageTaskService) Complete(ctx context.Context, id string, statusCode i
 	if !json.Valid(result) {
 		return s.Fail(ctx, id, http.StatusBadGateway, imageTaskErrorJSON("api_error", "upstream returned a non-JSON image response"))
 	}
-	if uploader, _ := s.current(); uploader != nil {
+	uploader, enabled := s.current()
+	if s.resolve != nil && (!enabled || uploader == nil) {
+		// The binding can be disabled while a large generation is in flight.
+		// Never fall back to persisting the provider response in Redis.
+		return s.Fail(ctx, id, http.StatusServiceUnavailable, imageTaskErrorJSON("api_error", "image storage is unavailable"))
+	}
+	if uploader != nil {
 		rewritten, err := uploader.Rewrite(ctx, id, result)
 		if err != nil {
 			// 转存失败不回退存 base64，避免大 blob 撑爆 Redis：直接把任务标记为失败。
@@ -375,13 +385,19 @@ func firstImageTaskURL(result json.RawMessage) string {
 	}
 	var response struct {
 		Data []struct {
-			URL string `json:"url"`
+			URL      string `json:"url"`
+			MimeType string `json:"mime_type"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(result, &response) != nil || len(response.Data) == 0 {
 		return ""
 	}
-	return strings.TrimSpace(response.Data[0].URL)
+	for _, item := range response.Data {
+		if item.MimeType != "image/svg+xml" {
+			return strings.TrimSpace(item.URL)
+		}
+	}
+	return ""
 }
 
 func imageTaskErrorJSON(errorType, message string) json.RawMessage {

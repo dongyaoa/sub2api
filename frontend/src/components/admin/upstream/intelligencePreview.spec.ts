@@ -228,6 +228,49 @@ describe('intelligence preview isolation', () => {
     expect(doc.querySelector('meta')?.getAttribute('content')).not.toContain('nonce-')
   })
 
+  it('draws both SVG wings and advances the animation when inline code uses compact comparisons and path strings', () => {
+    const source = `
+      const rider = document.getElementById('body');
+      for (let i=0;i<2;i++) {
+        rider.insertAdjacentHTML('beforeend', '<path class="wing" d="M0 0L20 10" transform="translate(0 '+i*4+')" />');
+      }
+      function animate(t) {
+        document.getElementById('head').setAttribute('transform', 'rotate(' + t + ')');
+        requestAnimationFrame(animate);
+      }
+      requestAnimationFrame(animate);
+    `
+    const doc = parsePreview(intelligencePreviewDocument(`<svg><defs><g id="head"/></defs><g id="body"><use href="#head"/></g></svg><script>${source}</script>`))
+    expect(doc.body.querySelector('script')?.textContent).toBe(source)
+    expect(doc.querySelector('#body use')?.getAttribute('href')).toBe('#head')
+    const dom = new JSDOM(doc.body.outerHTML, { runScripts: 'outside-only' })
+    try {
+      const { window } = dom
+      let frame!: FrameRequestCallback
+      window.requestAnimationFrame = callback => { frame = callback; return 1 }
+      window.eval(window.document.querySelector('script')!.textContent!)
+      expect(window.document.querySelectorAll('#body path.wing')).toHaveLength(2)
+      for (const t of [16, 32]) {
+        frame(t)
+        expect(window.document.getElementById('head')?.getAttribute('transform')).toBe(`rotate(${t})`)
+      }
+    } finally { dom.window.close() }
+  })
+
+  it('keeps source tied to surviving HTML scripts and limits the SVG ID exception to head and body', () => {
+    const doc = parsePreview(intelligencePreviewDocument(`<div id="head"></div><input id="body" name="head">
+      <svg><g id="title"/><script>0</script></svg>
+      <script src="/external.js">discardExternal()</script>
+      <script type="application/json">discardJSON()</script>
+      <template><script>discardTemplate()</script></template>
+      <script async onload="discardHandler()">if(x<0) draw()</script>
+      <script type="module">const wing = '<path/>'</script>`))
+    expect(doc.querySelector('div[id], input[id], input[name], svg g[id], [onload], [async]')).toBeNull()
+    expect(Array.from(doc.body.querySelectorAll('script'), script => [script.getAttribute('type'), script.textContent])).toEqual([
+      [null, '0'], [null, 'if(x<0) draw()'], ['module', "const wing = '<path/>'"]
+    ])
+  })
+
   it('satisfies the inherited host nonce policy without authorizing external script sources', () => {
     const hostScript = document.createElement('script')
     hostScript.setAttribute('nonce', 'host-page-nonce')

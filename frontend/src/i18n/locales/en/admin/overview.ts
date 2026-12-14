@@ -115,6 +115,8 @@ export default {
         publicBaseUrlPlaceholder: 'Leave empty to return presigned links',
         presignExpiryHours: 'Presigned link TTL (hours, max 168)',
         historyRetentionDays: 'Creation history retention (days)',
+        maxDownload: 'Maximum download per image (MiB)',
+        maxDownloadHint: '8K layers can exceed 32 MiB. New configurations default to 128 MiB. Consider memory and concurrency when adjusting this limit.',
         historyRetentionHint: 'Defaults to 7 days. Configure an R2 lifecycle rule separately to delete objects after the same period.',
         saved: 'Async image object storage saved'
       },

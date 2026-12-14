@@ -85,7 +85,14 @@ export async function generateExternalImages(
 export function buildImageEditForm(files: File | readonly File[], payload: GenerateImageRequest): FormData {
   const form = new FormData()
   const sourceFiles = Array.isArray(files) ? files : [files]
-  sourceFiles.forEach((file) => form.append('image', file, file.name))
+  if (payload.mask_edit && (sourceFiles.length !== 2 || payload.image_urls?.length)) {
+    throw new Error('Mask editing requires one base image and one mask')
+  }
+  sourceFiles.forEach((file, index) => form.append(payload.mask_edit && index === 1 ? 'mask' : 'image', file, file.name))
+  payload.image_urls?.forEach(url => form.append('image_url', url))
+  if (payload.layer) form.append('layer', 'true')
+  if (payload.layer_max_count != null) form.append('layer_max_count', String(payload.layer_max_count))
+  if (payload.task) form.append('task', payload.task)
   form.append('model', payload.model)
   form.append('prompt', payload.prompt)
   form.append('n', String(payload.n))
@@ -215,12 +222,19 @@ export async function deleteImageTask(apiKey: string, taskId: string, signal?: A
   if (!response.ok) throw await parseImageStudioError(response)
 }
 
-export function extractTaskImageData(task: ImageTask): Array<{ url: string; revisedPrompt?: string }> {
+export interface StudioImage {
+  url: string
+  mimeType?: string
+  revisedPrompt?: string
+}
+
+export function extractTaskImageData(task: ImageTask): StudioImage[] {
   const result = task.result
   const data = Array.isArray(result?.data) ? result.data : []
   const images = data.flatMap((item) => {
-    const url = item?.url?.trim() || (item?.b64_json ? `data:image/png;base64,${item.b64_json}` : '')
-    return url ? [{ url, revisedPrompt: item.revised_prompt?.trim() || undefined }] : []
+    const mimeType = item?.mime_type?.toLowerCase() || undefined
+    const url = item?.url?.trim() || (item?.b64_json ? `data:${mimeType || 'image/png'};base64,${item.b64_json}` : '')
+    return url ? [{ url, mimeType, revisedPrompt: item.revised_prompt?.trim() || undefined }] : []
   })
   if (images.length > 0) return images
   const fallback = task.image_url?.trim() || result?.image_url?.trim()

@@ -53,12 +53,17 @@ func NewS3ImageStorage(ctx context.Context, cfg *config.ImageStorageConfig) (*S3
 // Save 上传图片字节，返回可访问 URL：配了 public_base_url 则返回公开直链，否则返回 presigned 临时链接。
 func (s *S3ImageStorage) Save(ctx context.Context, key, contentType string, data []byte) (string, error) {
 	finish := servertiming.ObserveDependency(ctx, "s3")
-	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+	input := &s3.PutObjectInput{
 		Bucket:      &s.bucket,
 		Key:         &key,
 		Body:        bytes.NewReader(data),
 		ContentType: &contentType,
-	})
+	}
+	if contentType == "image/svg+xml" {
+		disposition := "attachment"
+		input.ContentDisposition = &disposition
+	}
+	_, err := s.client.PutObject(ctx, input)
 	finish()
 	if err != nil {
 		return "", fmt.Errorf("S3 PutObject: %w", err)

@@ -29,6 +29,10 @@ export function intelligencePreviewContent(html: string, options: { autoplay?: b
   // after sanitization, so merely removing its initial href is insufficient.
   template.content.querySelectorAll('a, form').forEach(node => node.replaceWith(...Array.from(node.childNodes)))
   template.content.querySelectorAll('base, meta, link, iframe, frame, frameset, object, embed, area, template').forEach(node => node.remove())
+  // DOMPurify can mistake i<10 or a quoted SVG path in JavaScript for markup.
+  // Keep approved HTML script text separately, keyed by the actual inert node.
+  // Only that node can recover its source if it survives the in-place pass.
+  const inlineScripts = new WeakMap<HTMLScriptElement, string>()
   template.content.querySelectorAll('script').forEach(node => {
     const type = (node.getAttribute('type') || '').trim().toLowerCase()
     if (node.hasAttribute('src') || !['', 'text/javascript', 'application/javascript', 'module'].includes(type)) {
@@ -39,9 +43,15 @@ export function intelligencePreviewContent(html: string, options: { autoplay?: b
     // async flags, legacy for/event handlers or arbitrary generated attributes.
     for (const attr of Array.from(node.attributes)) if (attr.name !== 'type') node.removeAttribute(attr.name)
     if (type) node.setAttribute('type', type)
+    if (node instanceof HTMLScriptElement) {
+      inlineScripts.set(node, node.textContent ?? '')
+      node.textContent = ''
+    }
   })
+  const svgParts = new Map<SVGElement, string>()
   template.content.querySelectorAll('*').forEach(node => {
     const tag = node.localName.toLowerCase()
+    if (node instanceof SVGElement && (node.id === 'head' || node.id === 'body')) svgParts.set(node, node.id)
     if (ANIMATION_TAGS.has(tag) && ACTIVE_ATTRIBUTES.test(node.getAttribute('attributeName') || '')) {
       node.remove()
       return
@@ -61,7 +71,7 @@ export function intelligencePreviewContent(html: string, options: { autoplay?: b
     FORBID_TAGS: ['a', 'area', 'base', 'meta', 'link', 'iframe', 'frame', 'frameset', 'object', 'embed', 'form', 'template'],
     FORBID_ATTR: ['action', 'formaction', 'target', 'ping', 'srcdoc', 'srcset'],
     WHOLE_DOCUMENT: true,
-    RETURN_DOM: true,
+    IN_PLACE: true,
   })
   const doc = document.implementation.createHTMLDocument('')
   const safeRoot = content as HTMLElement
@@ -89,13 +99,19 @@ export function intelligencePreviewContent(html: string, options: { autoplay?: b
     for (const attr of Array.from(safeBody.attributes)) doc.body.setAttribute(attr.name, attr.value)
     doc.body.append(...Array.from(safeBody.childNodes))
   }
-  for (const node of Array.from(doc.querySelectorAll('script'))) {
+  for (const node of Array.from(doc.querySelectorAll<HTMLScriptElement | SVGScriptElement>('script'))) {
     if (node === runtime) continue
     const script = doc.createElement('script')
     if (nonce) script.setAttribute('nonce', nonce)
     if (node.getAttribute('type') === 'module') script.type = 'module'
-    script.textContent = node.textContent
+    script.textContent = node instanceof HTMLScriptElement ? inlineScripts.get(node) ?? '' : node.textContent
     node.replaceWith(script)
+  }
+  // These two common SVG part names overlap document properties. Preserve
+  // local <use> and animation targets only on surviving SVG nodes in the
+  // detached artwork, keeping DOMPurify's name checks for everything else.
+  for (const [part, id] of svgParts) {
+    if (doc.contains(part)) part.id = id
   }
   // The outer shell contains only our own markup and relay. Never place remote
   // content directly in it, otherwise the child could remove its navigation guard.

@@ -2,6 +2,9 @@ import { isVideoGenerationModel, isVideo15Model } from '@/features/video-studio/
 import type {
   GenerateImageRequest,
   ImageAspectRatio,
+  ImageCapabilities,
+  ImageMode,
+  ImageTaskOptions,
   ImageModel,
   ImageQuality,
   ImageResolutionTier,
@@ -39,7 +42,7 @@ const OPENAI_RESOLUTIONS_WITH_4K: ImageResolutionTier[] = ['1K', '2K', '4K']
 const GROK_RESOLUTIONS: ImageResolutionTier[] = ['1K', '2K']
 const GEMINI_RESOLUTIONS: ImageResolutionTier[] = ['1K', '2K', '4K']
 
-const OPENAI_2K_SIZES: Record<ImageAspectRatio, string> = {
+const OPENAI_2K_SIZES: Partial<Record<ImageAspectRatio, string>> = {
   '1:1': '1024x1024',
   '3:2': '1536x1024',
   '2:3': '1024x1536',
@@ -50,7 +53,7 @@ const OPENAI_2K_SIZES: Record<ImageAspectRatio, string> = {
   '21:9': '1792x768',
 }
 
-const OPENAI_4K_SIZES: Record<ImageAspectRatio, string> = {
+const OPENAI_4K_SIZES: Partial<Record<ImageAspectRatio, string>> = {
   '1:1': '2880x2880',
   '3:2': '3456x2304',
   '2:3': '2304x3456',
@@ -92,15 +95,35 @@ export function filterImageModels(platform: ImageStudioPlatform, models: ImageMo
   })
 }
 
-export function getAspectRatioOptions(platform: ImageStudioPlatform): StudioOption<ImageAspectRatio>[] {
+export function getImageModes(profile: ImageCapabilities | undefined, editing: boolean): ImageMode[] {
+  const modes: ImageMode[] = ['standard']
+  if (profile?.max_layers) modes.push('layers')
+  if (profile?.svg_layering) modes.push('svg')
+  if (editing && profile?.mask_editing) modes.push('mask')
+  return modes
+}
+
+export function imageModeOf(options: ImageTaskOptions): ImageMode {
+  if (options.mask_edit) return 'mask'
+  if (options.task === 'SVG_LAYERING') return 'svg'
+  return options.layer ? 'layers' : 'standard'
+}
+
+export function getAspectRatioOptions(platform: ImageStudioPlatform, profile?: ImageCapabilities): StudioOption<ImageAspectRatio>[] {
+  if (platform === 'gemini' && profile?.aspect_ratios?.length) return profile.aspect_ratios.map(value => ({ value, label: value }))
   return platform === 'openai' ? OPENAI_RATIOS : GROK_RATIOS
 }
 
 export function getResolutionOptions(
   platform: ImageStudioPlatform,
   allowOpenAI4K = false,
+  profile?: ImageCapabilities,
+  mode: ImageMode = 'standard',
 ): ImageResolutionTier[] {
   if (platform === 'openai') return allowOpenAI4K ? OPENAI_RESOLUTIONS_WITH_4K : OPENAI_RESOLUTIONS
+  if (platform === 'gemini' && profile?.resolutions?.length) {
+    return mode === 'svg' || mode === 'mask' ? profile.resolutions.filter(tier => tier !== '8K') : profile.resolutions
+  }
   return platform === 'gemini' ? GEMINI_RESOLUTIONS : GROK_RESOLUTIONS
 }
 
@@ -127,9 +150,11 @@ export function normalizeStudioSelection(
   ratio: ImageAspectRatio,
   resolution: ImageResolutionTier,
   allowOpenAI4K = false,
+  profile?: ImageCapabilities,
+  mode: ImageMode = 'standard',
 ): { ratio: ImageAspectRatio; resolution: ImageResolutionTier } {
-  const ratios = getAspectRatioOptions(platform).map((option) => option.value)
-  const resolutions = getResolutionOptions(platform, allowOpenAI4K)
+  const ratios = getAspectRatioOptions(platform, profile).map((option) => option.value)
+  const resolutions = getResolutionOptions(platform, allowOpenAI4K, profile, mode)
   const normalizedRatio = ratios.includes(ratio) ? ratio : '1:1'
   const normalizedResolution = resolutions.includes(resolution) ? resolution : resolutions[0]
   if (platform === 'openai') {
@@ -149,9 +174,9 @@ export function getOpenAIImageSize(
   ratio: ImageAspectRatio,
   resolution: ImageResolutionTier,
 ): string {
-  if (resolution === '4K') return OPENAI_4K_SIZES[ratio]
+  if (resolution === '4K') return OPENAI_4K_SIZES[ratio] ?? '2880x2880'
   if (resolution === '1K') return '1024x1024'
-  return OPENAI_2K_SIZES[ratio]
+  return OPENAI_2K_SIZES[ratio] ?? '1024x1024'
 }
 
 export function getPreviewAspectRatio(ratio: ImageAspectRatio): string {
@@ -167,12 +192,22 @@ export function buildGenerateImageRequest(input: {
   resolution: ImageResolutionTier
   quality: ImageQuality
   allowOpenAI4K?: boolean
+  profile?: ImageCapabilities
+  mode?: ImageMode
+  layerCount?: number
+  imageUrls?: string[]
+  matchSource?: boolean
 }): GenerateImageRequest {
+  const profile = input.platform === 'gemini' ? input.profile : undefined
+  const mode = input.mode ?? 'standard'
+  if (!getImageModes(profile, true).includes(mode)) throw new Error('Unsupported image operation')
   const normalized = normalizeStudioSelection(
     input.platform,
     input.ratio,
     input.resolution,
     input.allowOpenAI4K,
+    profile,
+    mode,
   )
   const base: GenerateImageRequest = {
     model: input.model.trim(),
@@ -189,7 +224,14 @@ export function buildGenerateImageRequest(input: {
     return base
   }
 
-  base.aspect_ratio = normalized.ratio
+  if (mode !== 'mask' && !(profile && input.matchSource)) base.aspect_ratio = normalized.ratio
+  if (mode === 'layers' && profile?.max_layers) {
+    base.layer = true
+    base.layer_max_count = Math.min(profile.max_layers, Math.max(2, Math.round(input.layerCount ?? 4)))
+  }
+  if (mode === 'svg') base.task = 'SVG_LAYERING'
+  if (mode === 'mask') base.mask_edit = true
+  if (profile && mode !== 'mask' && input.imageUrls?.length) base.image_urls = [...input.imageUrls]
   base.resolution = normalized.resolution.toLowerCase()
   return base
 }

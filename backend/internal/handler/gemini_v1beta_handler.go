@@ -455,7 +455,16 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 	}
 
 	// 余额模式在途预留：防止并发请求在预检时看到同一份余额而集体透支。
-	inflightRelease, err := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, tokenInflightEstimate(modelName, body))
+	estimate := tokenInflightEstimate(modelName, body)
+	if profile := service.GeminiImageCapabilities(modelName, reqModel); action != "countTokens" && profile != nil {
+		plan, err := service.InspectGeminiImageRequest(c, body, profile)
+		if err != nil {
+			googleError(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		estimate.Kind, estimate.Units, estimate.ImageSize = service.InflightEstimateImage, plan.Units, plan.Size
+	}
+	inflightRelease, err := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, estimate)
 	if err != nil {
 		reqLog.Info("gemini.inflight_reservation_rejected", zap.Error(err))
 		status, code, message, retryAfter := billingErrorDetails(err)

@@ -45,6 +45,15 @@ func (s *GeminiMessagesCompatService) ForwardAsChatCompletions(
 	originalModel := ccReq.Model
 	clientStream := ccReq.Stream
 	includeUsage := ccReq.StreamOptions != nil && ccReq.StreamOptions.IncludeUsage
+	if GeminiImageCapabilities(account.GetMappedModel(originalModel), originalModel) != nil {
+		native, err := geminiImageChatRequest(&ccReq, body)
+		if err != nil {
+			return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		}
+		return s.forwardClaudeBodyAsOpenAI(ctx, c, account, body, originalModel, clientStream, startTime, geminiOpenAIForwardOptions{
+			protocol: geminiOpenAIProtocolChatCompletions, includeUsage: includeUsage, imageRequest: native,
+		})
+	}
 
 	// 历史推理内容不回传给 Gemini：Gemini 的思考连续性由 thoughtSignature 承载。
 	for i := range ccReq.Messages {
@@ -111,16 +120,24 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 		mappedModel = account.GetMappedModel(req.Model)
 	}
 
-	geminiReq, err := convertClaudeMessagesToGeminiGenerateContent(claudeBody, mappedModel)
-	if err != nil {
-		return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadRequest, "invalid_request_error", err.Error())
+	geminiReq := opts.imageRequest
+	if geminiReq == nil {
+		var err error
+		geminiReq, err = convertClaudeMessagesToGeminiGenerateContent(claudeBody, mappedModel)
+		if err != nil {
+			return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadRequest, "invalid_request_error", err.Error())
+		}
+	} else {
+		beginGeminiImageOutputObservation(c)
 	}
 	if geminiImageGenerationDenied(c, geminiReq, originalModel, req.Model, mappedModel) {
 		return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadRequest, "invalid_request_error", ImageGenerationPermissionMessage())
 	}
-	geminiReq = ensureGeminiFunctionCallThoughtSignatures(geminiReq)
-	geminiReq = applyGeminiCompatThinkingConfig(geminiReq, claudeBody, mappedModel, clientStream)
-	geminiReq = applyGeminiChatResponseFormat(geminiReq, opts.responseFormat, mappedModel)
+	if opts.imageRequest == nil {
+		geminiReq = ensureGeminiFunctionCallThoughtSignatures(geminiReq)
+		geminiReq = applyGeminiCompatThinkingConfig(geminiReq, claudeBody, mappedModel, clientStream)
+		geminiReq = applyGeminiChatResponseFormat(geminiReq, opts.responseFormat, mappedModel)
+	}
 
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
@@ -287,6 +304,10 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 			return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadGateway, "upstream_error", "Failed to read upstream stream")
 		}
 		collectedBytes, _ := json.Marshal(collected)
+		if opts.imageRequest != nil {
+			observeGeminiImageOutputs(c, collectedBytes)
+			renderGeminiChatImages(collected, false)
+		}
 		responsesResp, usageObj2, err := geminiResponseToResponses(collected, originalModel, collectedBytes, usageObj)
 		if err != nil {
 			return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
@@ -317,8 +338,11 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 	if isImageGenerationModel(originalModel) {
 		imageCount = 1
 	}
-	// 客户端在收到结束分片前断开时只计已送达的图片：Chat 流不向客户端转发图片。
-	if clientDisconnect && !streamFinished {
+	if opts.imageRequest != nil {
+		imageCount = observedGeminiImageOutputs(c)
+		imageInputSize = GeminiImageCapabilities(mappedModel, originalModel).DefaultSize()
+		imageSize = NormalizeImageBillingTierOrDefault(imageInputSize)
+	} else if clientDisconnect && !streamFinished {
 		imageCount = 0
 	}
 
@@ -332,7 +356,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 		Duration:         time.Since(startTime),
 		FirstTokenMs:     firstTokenMs,
 		ReasoningEffort:  reasoningEffort,
-		ImageEndpoint:    imageCount > 0,
+		ImageEndpoint:    imageCount > 0 || opts.imageRequest != nil,
 		ImageCount:       imageCount,
 		ImageSize:        imageSize,
 		ImageInputSize:   imageInputSize,
@@ -509,6 +533,10 @@ func (s *GeminiMessagesCompatService) handleOpenAINonStreamingResponseFromGemini
 		return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
 	}
 
+	if opts.imageRequest != nil {
+		observeGeminiImageOutputs(c, respBody)
+		renderGeminiChatImages(geminiResp, false)
+	}
 	responsesResp, usage, err := geminiResponseToResponses(geminiResp, originalModel, respBody, nil)
 	if err != nil {
 		return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
@@ -732,6 +760,10 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 					var geminiResp map[string]any
 					observeRecentResponseError(c, rawBytes, resp.StatusCode)
 					if err := json.Unmarshal(rawBytes, &geminiResp); err == nil {
+						if opts.imageRequest != nil {
+							observeGeminiImageOutputs(c, rawBytes)
+							renderGeminiChatImages(geminiResp, true)
+						}
 						if firstChunk {
 							firstChunk = false
 							ms := int(time.Since(startTime).Milliseconds())

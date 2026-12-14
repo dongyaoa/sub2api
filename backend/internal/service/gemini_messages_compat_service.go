@@ -1152,6 +1152,17 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	if action != "countTokens" && geminiImageGenerationDenied(c, body, originalModel, mappedModel) {
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
 	}
+	profile := GeminiImageCapabilities(mappedModel, originalModel)
+	plan, planErr := InspectGeminiImageRequest(c, body, profile)
+	if action != "countTokens" && planErr != nil {
+		return nil, s.writeGoogleError(c, http.StatusBadRequest, planErr.Error())
+	}
+	if action != "countTokens" && profile != nil {
+		body, planErr = normalizeGeminiImageOptions(body, plan)
+		if planErr != nil {
+			return nil, s.writeGoogleError(c, http.StatusBadRequest, "Invalid Gemini image options")
+		}
+	}
 
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
@@ -1618,12 +1629,19 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	}
 
 	// 图片生成计费
-	imageInputSize := s.extractImageInputSize(body)
-	imageSize := normalizeOpenAIImageSizeTier(imageInputSize)
+	imageInputSize := plan.Size
+	imageSize := NormalizeImageBillingTierOrDefault(imageInputSize)
 	imageCount := resolveGeminiImageCount(c, originalModel, mappedModel)
 	// 客户端在收到结束分片前断开时只计已送达的图片。
 	if clientDisconnect && !streamFinished {
 		imageCount = observedGeminiImageOutputs(c)
+	}
+	if plan.SVG {
+		// A successful SVG job costs two units regardless of preview count.
+		imageCount = 0
+		if counter := geminiImageOutputCounterFromContext(c); counter != nil && counter.svg {
+			imageCount = plan.Units
+		}
 	}
 
 	return &ForwardResult{
@@ -1639,7 +1657,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
 		ClientDisconnect:              clientDisconnect,
-		ImageEndpoint:                 imageCount > 0,
+		ImageEndpoint:                 imageCount > 0 || profile != nil,
 		ImageCount:                    imageCount,
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,

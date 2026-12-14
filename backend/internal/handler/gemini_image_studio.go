@@ -10,6 +10,8 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,8 +37,10 @@ type geminiStudioInlineData struct {
 }
 
 type geminiStudioPart struct {
-	Text       string                  `json:"text,omitempty"`
-	InlineData *geminiStudioInlineData `json:"inlineData,omitempty"`
+	Text          string                  `json:"text,omitempty"`
+	InlineData    *geminiStudioInlineData `json:"inlineData,omitempty"`
+	FileData      map[string]string       `json:"fileData,omitempty"`
+	ImageMetadata map[string]string       `json:"imageMetadata,omitempty"`
 }
 
 type geminiStudioContent struct {
@@ -46,225 +50,279 @@ type geminiStudioContent struct {
 
 type geminiStudioRequest struct {
 	Contents         []geminiStudioContent `json:"contents"`
+	ResponseFormat   string                `json:"response_format,omitempty"`
 	GenerationConfig struct {
 		ResponseModalities []string `json:"responseModalities"`
 		ImageConfig        struct {
-			AspectRatio string `json:"aspectRatio"`
-			ImageSize   string `json:"imageSize"`
+			AspectRatio   string `json:"aspectRatio,omitempty"`
+			ImageSize     string `json:"imageSize,omitempty"`
+			Layer         bool   `json:"layer,omitempty"`
+			LayerMaxCount *int   `json:"layer_max_count,omitempty"`
+			Task          string `json:"task,omitempty"`
 		} `json:"imageConfig"`
 	} `json:"generationConfig"`
 }
 
-func buildGeminiStudioImageRequest(path, contentType string, body []byte) (string, []byte, error) {
-	metadata := parseAsyncImageTaskMetadata(path, contentType, body)
-	model := strings.TrimSpace(metadata.Model)
-	if model == "" {
-		return "", nil, errors.New("model is required")
-	}
-	// Model availability and aliases are configured by the group and upstream
-	// accounts. Keep the requested ID intact; the normal Gemini gateway enforces
-	// those restrictions after this adapter builds the native request.
-	if !service.IsSafeGeminiModelPathSegment(model) {
-		return "", nil, errors.New("invalid model for Gemini image generation")
-	}
-	if strings.TrimSpace(metadata.Prompt) == "" {
-		return "", nil, errors.New("prompt is required")
-	}
-	if metadata.Quantity > 1 {
-		return "", nil, errors.New("gemini image generation supports one image per request")
-	}
-
-	resolution := strings.TrimSpace(metadata.Resolution)
-	if resolution == "" {
-		resolution = strings.TrimSpace(metadata.Size)
-	}
-	resolution = service.NormalizeImageBillingTierOrDefault(resolution)
-	aspectRatio := strings.TrimSpace(metadata.AspectRatio)
-	if aspectRatio == "" {
-		aspectRatio = "1:1"
-	}
-	if _, ok := geminiStudioAspectRatios[aspectRatio]; !ok {
-		return "", nil, fmt.Errorf("unsupported aspect_ratio %q", aspectRatio)
-	}
-
-	parts := make([]geminiStudioPart, 0, maxGeminiSourceImages+1)
-	if strings.Contains(path, "/edits") {
-		images, err := geminiStudioSourceImages(contentType, body)
-		if err != nil {
-			return "", nil, err
-		}
-		for _, inline := range images {
-			parts = append(parts, geminiStudioPart{InlineData: inline})
-		}
-	}
-	parts = append(parts, geminiStudioPart{Text: strings.TrimSpace(metadata.Prompt)})
-
-	request := geminiStudioRequest{Contents: []geminiStudioContent{{Role: "user", Parts: parts}}}
-	request.GenerationConfig.ResponseModalities = []string{"TEXT", "IMAGE"}
-	request.GenerationConfig.ImageConfig.AspectRatio = aspectRatio
-	request.GenerationConfig.ImageConfig.ImageSize = resolution
-	nativeBody, err := json.Marshal(request)
-	if err != nil {
-		return "", nil, fmt.Errorf("encode Gemini image request: %w", err)
-	}
-	return model, nativeBody, nil
+type geminiStudioInput struct {
+	metadata   service.ImageTaskMetadata
+	parts      []geminiStudioPart
+	mask       *geminiStudioInlineData
+	Layer      bool            `json:"layer"`
+	Count      *int            `json:"layer_max_count"`
+	CamelCount *int            `json:"layerMaxCount"`
+	Task       string          `json:"task"`
+	Format     string          `json:"response_format"`
+	ImageURLs  []string        `json:"image_urls"`
+	JSONMask   json.RawMessage `json:"mask"`
+	MaskEdit   bool            `json:"mask_edit"`
 }
 
-func geminiStudioSourceImages(contentType string, body []byte) ([]*geminiStudioInlineData, error) {
+func (h *AsyncImageHandler) prepareGeminiTask(c *gin.Context, group *service.Group, body []byte) (service.ImageTaskMetadata, []byte, error) {
+	input, err := parseGeminiStudioInput(c.Request.URL.Path, c.GetHeader("Content-Type"), body)
+	if err != nil {
+		return service.ImageTaskMetadata{}, nil, err
+	}
+	profile := service.GeminiImageCapabilities(input.metadata.Model)
+	if profile == nil && input.needsProfile() && h.gemini != nil {
+		profile, err = h.gemini.gatewayService.ImageStudioProfile(c.Request.Context(), group, input.metadata.Model)
+		if err != nil {
+			return service.ImageTaskMetadata{}, nil, errors.New("unable to resolve image model capabilities")
+		}
+	}
+	native, err := input.build(c, profile)
+	return input.metadata, native, err
+}
+
+func parseGeminiStudioInput(requestPath, contentType string, body []byte) (*geminiStudioInput, error) {
+	input := &geminiStudioInput{}
+	if strings.Contains(requestPath, "/edits") {
+		input.metadata = service.ImageTaskMetadata{Operation: "edit", Quantity: 1}
+		if err := input.readMultipart(contentType, body); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := json.Unmarshal(body, input); err != nil {
+			return nil, errors.New("invalid Gemini image options")
+		}
+		if len(input.JSONMask) > 0 || input.MaskEdit {
+			return nil, errors.New("mask editing requires image and mask files at /v1/images/edits/async")
+		}
+		input.metadata = parseAsyncImageTaskMetadata(requestPath, contentType, body)
+	}
+	if input.CamelCount != nil {
+		if input.Count != nil && *input.CamelCount != *input.Count {
+			return nil, errors.New("conflicting layer counts")
+		}
+		input.Count = input.CamelCount
+	}
+	if input.metadata.Resolution == "" {
+		input.metadata.Resolution = input.metadata.Size
+	}
+	input.metadata.Resolution = strings.ToUpper(strings.TrimSpace(input.metadata.Resolution))
+	return input, nil
+}
+
+func (in *geminiStudioInput) needsProfile() bool {
+	_, standard := geminiStudioAspectRatios[in.metadata.AspectRatio]
+	return in.Layer || in.Count != nil || in.Task != "" || in.mask != nil || len(in.ImageURLs) > 0 ||
+		in.metadata.Resolution == "8K" || (in.metadata.AspectRatio != "" && !standard)
+}
+
+func (in *geminiStudioInput) build(c *gin.Context, profile *service.ImageStudioCapabilities) ([]byte, error) {
+	meta := &in.metadata
+	switch {
+	case meta.Model == "":
+		return nil, errors.New("model is required")
+	case !service.IsSafeGeminiModelPathSegment(meta.Model):
+		return nil, errors.New("invalid model for Gemini image generation")
+	case meta.Prompt == "":
+		return nil, errors.New("prompt is required")
+	case meta.Quantity > 1:
+		return nil, errors.New("gemini image generation supports one image per request")
+	case in.MaskEdit && in.mask == nil:
+		return nil, errors.New("mask editing requires an uploaded mask")
+	case profile == nil && in.needsProfile():
+		return nil, errors.New("this model does not support the requested resolution, aspect_ratio or editing options")
+	}
+	if len(in.parts)+len(in.ImageURLs) > maxGeminiSourceImages {
+		return nil, fmt.Errorf("a maximum of %d source images is supported for image edits", maxGeminiSourceImages)
+	}
+	for _, value := range in.ImageURLs {
+		file, err := service.GeminiImageFileData(value)
+		if err != nil {
+			return nil, err
+		}
+		in.parts = append(in.parts, geminiStudioPart{FileData: file})
+	}
+	if meta.Operation == "edit" && len(in.parts) == 0 {
+		return nil, errors.New("source image is required")
+	}
+	if in.mask != nil {
+		if len(in.parts) != 1 || in.parts[0].InlineData == nil {
+			return nil, errors.New("mask editing requires one uploaded base image")
+		}
+		meta.MaskEdit = true
+		in.parts[0].ImageMetadata = map[string]string{"referenceType": "BASE_IMAGE"}
+		in.parts = append(in.parts, geminiStudioPart{InlineData: in.mask, ImageMetadata: map[string]string{"referenceType": "MASK"}})
+	} else if meta.AspectRatio == "" && profile == nil {
+		meta.AspectRatio = "1:1"
+	}
+	in.parts = append(in.parts, geminiStudioPart{Text: meta.Prompt})
+	request := geminiStudioRequest{Contents: []geminiStudioContent{{Role: "user", Parts: in.parts}}}
+	request.GenerationConfig.ResponseModalities = []string{"TEXT", "IMAGE"}
+	cfg := &request.GenerationConfig.ImageConfig
+	cfg.AspectRatio, cfg.ImageSize = meta.AspectRatio, meta.Resolution
+	if profile == nil {
+		cfg.ImageSize = service.NormalizeImageBillingTierOrDefault(cfg.ImageSize)
+	} else {
+		request.GenerationConfig.ResponseModalities = []string{"IMAGE"}
+		request.ResponseFormat = in.Format
+		if request.ResponseFormat == "" {
+			// Avoid buffering multi-layer Base64 responses. The task service
+			// downloads all links immediately and stores them in our own bucket.
+			request.ResponseFormat = "url"
+		}
+		if len(profile.Resolutions) == 1 {
+			cfg.ImageSize = profile.DefaultSize()
+		}
+		cfg.Layer, cfg.LayerMaxCount, cfg.Task = in.Layer, in.Count, in.Task
+		if in.Count != nil && *in.Count > profile.MaxLayers && profile.MaxLayers > 0 {
+			*in.Count = profile.MaxLayers
+		}
+	}
+	native, err := json.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("encode Gemini image request: %w", err)
+	}
+	plan, err := service.InspectGeminiImageRequest(c, native, profile)
+	if err != nil {
+		return nil, err
+	}
+	meta.Resolution, meta.Size = plan.Size, plan.Size
+	meta.Layer, meta.Task = plan.Layer, cfg.Task
+	if in.Count != nil {
+		meta.LayerMaxCount = *in.Count
+	}
+	return native, nil
+}
+
+func (in *geminiStudioInput) readMultipart(contentType string, body []byte) error {
 	mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(contentType))
-	if err != nil || !strings.EqualFold(mediaType, "multipart/form-data") {
-		return nil, errors.New("gemini image editing requires multipart/form-data")
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
+		return errors.New("gemini image editing requires multipart/form-data with a boundary")
 	}
-	boundary := strings.TrimSpace(params["boundary"])
-	if boundary == "" {
-		return nil, errors.New("multipart boundary is required")
-	}
-	reader := multipart.NewReader(bytes.NewReader(body), boundary)
-	images := make([]*geminiStudioInlineData, 0, maxGeminiSourceImages)
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
 	for {
-		part, partErr := reader.NextPart()
-		if errors.Is(partErr, io.EOF) {
-			break
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			return nil
 		}
-		if partErr != nil {
-			return nil, errors.New("failed to parse source image")
+		if err != nil {
+			return errors.New("failed to parse source image")
 		}
-		if part.FormName() != "image" || part.FileName() == "" {
-			_ = part.Close()
+		name := part.FormName()
+		if part.FileName() == "" {
+			raw, err := io.ReadAll(io.LimitReader(part, (64<<10)+1))
+			if err != nil || len(raw) > 64<<10 {
+				return errors.New("invalid image form field")
+			}
+			value := strings.TrimSpace(string(raw))
+			switch name {
+			case "layer":
+				in.Layer, err = strconv.ParseBool(value)
+			case "mask_edit":
+				in.MaskEdit, err = strconv.ParseBool(value)
+			case "layer_max_count", "layerMaxCount":
+				var n int
+				n, err = strconv.Atoi(value)
+				if name == "layerMaxCount" {
+					in.CamelCount = &n
+				} else {
+					in.Count = &n
+				}
+			case "task":
+				in.Task = value
+			case "response_format":
+				in.Format = value
+			case "image_url":
+				in.ImageURLs = append(in.ImageURLs, value)
+			case "mask":
+				return errors.New("mask must be an uploaded image")
+			default:
+				setAsyncImageMetadataField(&in.metadata, name, value)
+			}
+			if err != nil {
+				return fmt.Errorf("invalid %s", name)
+			}
 			continue
 		}
-		if len(images) >= maxGeminiSourceImages {
-			_ = part.Close()
-			return nil, fmt.Errorf("a maximum of %d source images is supported for image edits", maxGeminiSourceImages)
+		if name != "image" && name != "mask" {
+			continue
 		}
-		data, readErr := io.ReadAll(io.LimitReader(part, maxGeminiSourceImage+1))
-		mimeType := strings.ToLower(strings.TrimSpace(part.Header.Get("Content-Type")))
-		_ = part.Close()
-		if readErr != nil {
-			return nil, errors.New("failed to read source image")
+		if name == "image" && len(in.parts) >= maxGeminiSourceImages {
+			return fmt.Errorf("a maximum of %d source images is supported for image edits", maxGeminiSourceImages)
 		}
-		if len(data) == 0 {
-			return nil, errors.New("source image is empty")
+		data, err := io.ReadAll(io.LimitReader(part, maxGeminiSourceImage+1))
+		if err != nil || len(data) == 0 || len(data) > maxGeminiSourceImage {
+			return errors.New("source image must be nonempty and at most 20 MB")
 		}
-		if len(data) > maxGeminiSourceImage {
-			return nil, errors.New("source image exceeds 20 MB")
-		}
-		if mimeType == "" || mimeType == "application/octet-stream" {
-			mimeType = strings.ToLower(http.DetectContentType(data))
-		}
+		mimeType := http.DetectContentType(data)
 		switch mimeType {
 		case "image/png", "image/jpeg", "image/webp":
 		default:
-			return nil, errors.New("source image must be PNG, JPEG, or WebP")
+			return errors.New("source image must be PNG, JPEG, or WebP")
 		}
-		images = append(images, &geminiStudioInlineData{MimeType: mimeType, Data: base64.StdEncoding.EncodeToString(data)})
+		image := &geminiStudioInlineData{MimeType: mimeType, Data: base64.StdEncoding.EncodeToString(data)}
+		if name == "mask" {
+			if in.mask != nil {
+				return errors.New("only one mask is allowed")
+			}
+			in.mask = image
+		} else {
+			in.parts = append(in.parts, geminiStudioPart{InlineData: image})
+		}
 	}
-	if len(images) == 0 {
-		return nil, errors.New("source image is required")
-	}
-	return images, nil
 }
 
-func (h *AsyncImageHandler) executeGeminiStudioImage(c *gin.Context) {
-	if h.gemini == nil {
-		imageTaskJSONError(c, http.StatusServiceUnavailable, "api_error", "Gemini image gateway is unavailable")
-		return
-	}
-	if err := prepareGeminiStudioImageContext(c); err != nil {
-		imageTaskJSONError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
-		return
-	}
-	h.gemini.GeminiV1BetaModels(c)
-}
-
-func prepareGeminiStudioImageContext(c *gin.Context) error {
-	body, err := io.ReadAll(c.Request.Body)
-	if err != nil {
-		return errors.New("failed to read image request")
-	}
-	model, nativeBody, err := buildGeminiStudioImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body)
-	if err != nil {
-		return err
-	}
-	c.Request.Body = io.NopCloser(bytes.NewReader(nativeBody))
-	c.Request.GetBody = func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(nativeBody)), nil
-	}
-	c.Request.ContentLength = int64(len(nativeBody))
+func setGeminiStudioEndpoint(c *gin.Context, model string) {
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Request.URL.Path = "/v1beta/models/" + model + ":generateContent"
-	for index := range c.Params {
-		if c.Params[index].Key == "modelAction" {
-			c.Params[index].Value = model + ":generateContent"
-			return nil
-		}
-	}
-	c.Params = append(c.Params, gin.Param{Key: "modelAction", Value: model + ":generateContent"})
-	return nil
+	c.Params = gin.Params{{Key: "modelAction", Value: model + ":generateContent"}}
 }
 
-func normalizeGeminiImageTaskBody(platform string, body []byte) ([]byte, error) {
-	if platform != service.PlatformGemini {
-		return body, nil
-	}
-	return normalizeGeminiStudioImageResponse(body)
-}
-
-func normalizeGeminiStudioImageResponse(body []byte) ([]byte, error) {
-	var root map[string]any
-	if err := json.Unmarshal(body, &root); err != nil {
-		return nil, errors.New("gemini returned an invalid image response")
-	}
-	response := root
-	if nested, ok := root["response"].(map[string]any); ok {
-		response = nested
-	}
-	candidates, _ := response["candidates"].([]any)
-	images := make([]map[string]any, 0, len(candidates))
-	for _, candidateValue := range candidates {
-		candidate, _ := candidateValue.(map[string]any)
-		content, _ := candidate["content"].(map[string]any)
-		parts, _ := content["parts"].([]any)
-		var responseText strings.Builder
-		for _, partValue := range parts {
-			part, _ := partValue.(map[string]any)
-			if text, _ := part["text"].(string); text != "" {
-				_, _ = responseText.WriteString(text)
+func normalizeGeminiStudioImageResponse(body []byte, requireSVG bool) ([]byte, error) {
+	images := make([]map[string]string, 0, 4)
+	var invalid, hasSVG bool
+	service.VisitGeminiImageOutputs(body, func(output service.GeminiImageOutput) {
+		hasSVG = hasSVG || output.MimeType == "image/svg+xml"
+		item := map[string]string{"mime_type": output.MimeType}
+		if output.Data != "" {
+			if _, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(output.Data))); err != nil {
+				invalid = true
+				return
 			}
-			inline, _ := part["inlineData"].(map[string]any)
-			if inline == nil {
-				inline, _ = part["inline_data"].(map[string]any)
+			item["b64_json"] = output.Data
+		} else {
+			u, err := url.Parse(output.URL)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
+				invalid = true
+				return
 			}
-			data, _ := inline["data"].(string)
-			mimeType, _ := inline["mimeType"].(string)
-			if mimeType == "" {
-				mimeType, _ = inline["mime_type"].(string)
-			}
-			if strings.TrimSpace(data) == "" || !isGeminiStudioOutputMimeType(mimeType) {
-				continue
-			}
-			if _, err := base64.StdEncoding.DecodeString(data); err != nil {
-				continue
-			}
-			item := map[string]any{"b64_json": data}
-			if revisedPrompt := strings.TrimSpace(responseText.String()); revisedPrompt != "" {
-				item["revised_prompt"] = revisedPrompt
-			}
-			images = append(images, item)
+			item["url"] = output.URL
 		}
+		if output.Text != "" {
+			item["revised_prompt"] = output.Text
+		}
+		images = append(images, item)
+	})
+	if invalid {
+		return nil, errors.New("gemini returned an invalid image attachment")
 	}
 	if len(images) == 0 {
 		return nil, errors.New("gemini completed without returning an image")
 	}
-	result := map[string]any{"created": time.Now().Unix(), "data": images}
-	return json.Marshal(result)
-}
-
-func isGeminiStudioOutputMimeType(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "image/png", "image/jpeg", "image/webp":
-		return true
-	default:
-		return false
+	if requireSVG && !hasSVG {
+		return nil, errors.New("gemini returned a preview without the layered SVG file")
 	}
+	return json.Marshal(gin.H{"created": time.Now().Unix(), "data": images})
 }

@@ -97,6 +97,17 @@ func TestImageTaskServiceLifecycleAndOwnership(t *testing.T) {
 	require.NotNil(t, completed.CompletedAt)
 }
 
+func TestImageTaskServiceStorageDisabledWhileGenerating(t *testing.T) {
+	store := &imageTaskMemoryStore{}
+	svc := NewImageTaskServiceWithResolver(store, func() (*ImageResultUploader, bool) { return nil, false }, time.Hour, time.Minute)
+	task, err := svc.Create(context.Background(), ImageTaskOwner{UserID: 1, APIKeyID: 1})
+	require.NoError(t, err)
+	require.NoError(t, svc.Complete(context.Background(), task.ID, http.StatusOK, json.RawMessage(`{"data":[{"b64_json":"YWJj"}]}`)))
+	require.Equal(t, ImageTaskStatusFailed, store.task.Status)
+	require.Empty(t, store.task.Result)
+	require.NotContains(t, string(store.task.Error), "YWJj")
+}
+
 func TestImageTaskServiceListsMetadataAndClears(t *testing.T) {
 	store := &imageTaskMemoryStore{}
 	svc := NewImageTaskServiceWithOptions(store, time.Hour, time.Minute)

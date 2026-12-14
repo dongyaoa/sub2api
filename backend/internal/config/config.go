@@ -325,6 +325,10 @@ type BatchImageConfig struct {
 	VertexGCSBaseURL             string `mapstructure:"vertex_gcs_base_url"`
 }
 
+// DefaultImageMaxDownloadBytes bounds one file. Multi-layer results are
+// transferred one file at a time so 8K PNGs do not require a batch-sized limit.
+const DefaultImageMaxDownloadBytes int64 = 128 << 20
+
 // ImageStorageConfig 配置异步图片任务结果上传的 S3 兼容对象存储。
 // Enabled 同时作为异步图片任务功能的总开关：未启用或未配置完整凭证时，
 // 异步生图接口整体禁用，避免把上游返回的大 base64 结果塞进 Redis。
@@ -2445,7 +2449,7 @@ func setDefaults() {
 	viper.SetDefault("image_storage.force_path_style", false)
 	viper.SetDefault("image_storage.presign_expiry_hours", 168)
 	viper.SetDefault("image_storage.history_retention_days", 7)
-	viper.SetDefault("image_storage.max_download_bytes", 33554432)
+	viper.SetDefault("image_storage.max_download_bytes", DefaultImageMaxDownloadBytes)
 	// Registered with empty defaults so AutomaticEnv can reach them: viper only
 	// decodes keys present in AllKeys(), so a credential that is supplied purely
 	// via IMAGE_STORAGE_* and never appears in config.yaml would be dropped and

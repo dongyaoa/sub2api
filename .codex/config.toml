@@ -1,0 +1,3 @@
+# Subagents inherit the parent model. Keep the review default in sync.
+model = "gpt-6.3-astra"
+review_model = "gpt-6.3-astra"

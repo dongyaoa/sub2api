@@ -22,6 +22,7 @@ const (
 
 type geminiOpenAIForwardOptions struct {
 	protocol           geminiOpenAIProtocol
+	imageRequest       []byte
 	responseFormat     json.RawMessage
 	includeUsage       bool
 	clientToolMapping  apicompat.ResponsesClientToolMapping

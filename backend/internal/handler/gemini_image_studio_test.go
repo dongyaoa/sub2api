@@ -5,15 +5,24 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func buildGeminiStudioImageRequest(path, contentType string, body []byte) (string, []byte, error) {
+	input, err := parseGeminiStudioInput(path, contentType, body)
+	if err != nil {
+		return "", nil, err
+	}
+	native, err := input.build(nil, service.GeminiImageCapabilities(input.metadata.Model))
+	return input.metadata.Model, native, err
+}
 
 func TestBuildGeminiStudioImageRequestGeneration(t *testing.T) {
 	body := []byte(`{"model":"gemini-3.1-flash-image","prompt":"draw a city","n":1,"resolution":"4k","aspect_ratio":"16:9"}`)
@@ -64,11 +73,11 @@ func TestPrepareGeminiStudioImageContextPreservesConfiguredAlias(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewBufferString(`{"model":"CustomBanana2","prompt":"draw a banana","n":1}`))
 	c.Request.Header.Set("Content-Type", "application/json")
-	require.NoError(t, prepareGeminiStudioImageContext(c))
+	metadata, convertedBody, err := (&AsyncImageHandler{}).prepareGeminiTask(c, nil, []byte(`{"model":"CustomBanana2","prompt":"draw a banana","n":1}`))
+	require.NoError(t, err)
+	setGeminiStudioEndpoint(c, metadata.Model)
 	require.Equal(t, "/v1beta/models/CustomBanana2:generateContent", c.Request.URL.Path)
 	require.Equal(t, "CustomBanana2:generateContent", c.Param("modelAction"))
-	convertedBody, err := io.ReadAll(c.Request.Body)
-	require.NoError(t, err)
 	require.Contains(t, string(convertedBody), `"responseModalities":["TEXT","IMAGE"]`)
 }
 
@@ -178,7 +187,7 @@ func TestBuildGeminiStudioImageRequestEditValidatesEveryReference(t *testing.T) 
 
 func TestNormalizeGeminiStudioImageResponse(t *testing.T) {
 	body := []byte(`{"response":{"candidates":[{"content":{"parts":[{"text":"done"},{"inlineData":{"mimeType":"image/png","data":"aW1hZ2U="}}]}}]}}`)
-	got, err := normalizeGeminiStudioImageResponse(body)
+	got, err := normalizeGeminiStudioImageResponse(body, false)
 	require.NoError(t, err)
 	var result struct {
 		Data []struct {
@@ -193,6 +202,6 @@ func TestNormalizeGeminiStudioImageResponse(t *testing.T) {
 }
 
 func TestNormalizeGeminiStudioImageResponseRequiresImage(t *testing.T) {
-	_, err := normalizeGeminiStudioImageResponse([]byte(`{"candidates":[{"content":{"parts":[{"text":"no image"}]}}]}`))
+	_, err := normalizeGeminiStudioImageResponse([]byte(`{"candidates":[{"content":{"parts":[{"text":"no image"}]}}]}`), false)
 	require.ErrorContains(t, err, "without returning an image")
 }

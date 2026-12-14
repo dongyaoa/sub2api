@@ -14,7 +14,7 @@ GET  /v1/images/tasks/{task_id}
 
 The aliases are `/images/generations/async`, `/images/edits/async`, and `/images/tasks/{task_id}`.
 
-Only OpenAI and Grok groups are supported. Requests use the same JSON or multipart payload as the corresponding synchronous endpoint. Streaming image requests are rejected because a polled task returns one final JSON result.
+OpenAI, Gemini and Grok groups are supported. OpenAI and Grok accept their usual JSON or multipart payloads. Gemini tasks use the native GenerateContent gateway internally and return all files in `result.data[]`. For Banana 3, see the [client examples](../frontend/src/features/integration-docs/content/image.md) and [deployment checklist](../deploy/banana-3-integration.md). Use native `:streamGenerateContent` for streaming.
 
 ## Enabling the feature (object storage)
 
@@ -28,7 +28,7 @@ Because the async image storage and the database backup share one S3 client, the
 
 Saving requires step-up 2FA when that gate is enabled, for the same reason the backup S3 form does: changing the target redirects generated content to another account.
 
-Turning the switch off stops new submissions but keeps already-accepted tasks pollable, so nothing in flight is stranded.
+Turning off storage stops new submissions. Existing tasks remain pollable. An in-flight task that cannot offload its files will report a storage error.
 
 ### From the config file
 
@@ -48,7 +48,7 @@ image_storage:
   force_path_style: false          # MinIO/path-style buckets set true
   public_base_url: ""              # set to return public_base_url/key直链; empty → presigned URL
   presign_expiry_hours: 24         # presigned link TTL when public_base_url is empty
-  max_download_bytes: 33554432     # cap when re-hosting an upstream image URL (32MB)
+  max_download_bytes: 134217728    # download cap per upstream file (128 MiB)
 ```
 
 When a task completes, each generated image is uploaded to the bucket and the result is rewritten to a compact form: `data[].url` points at the stored object (a permanent `public_base_url/key` link, or a time-limited presigned URL) and `b64_json` is removed. Only this small JSON is stored in Redis. If an upload fails, the task is marked `failed` rather than persisting the raw base64.
@@ -69,7 +69,7 @@ WARN image_storage.enabled is true but object storage is not fully configured; a
 
 Note that releases **before v0.1.161 silently dropped `IMAGE_STORAGE_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` and `_PUBLIC_BASE_URL`** when they were supplied only through the environment: those keys had no registered default, and viper cannot see an environment variable for a key it does not already know about. Deployments driven purely by `environment:` — which is what `deploy/docker-compose.yml` does by default — therefore reported `enabled: true` with empty credentials and 404'd on every async call. On an affected release the workaround is to also place the `image_storage` block in `/app/data/config.yaml` (copy it from `deploy/config.example.yaml`); once the keys exist in the file, the environment overrides apply normally.
 
-Two further causes of a 404 that are unrelated to storage: the API key's group must be on the **OpenAI or Grok** platform (any other platform, or a key with no group at all, yields `Images API is not supported for this platform`), and a task may only be polled with the **same API key that submitted it** — polling with a different key of the same user returns `image task not found` by design.
+Confirm that the key belongs to an **OpenAI, Gemini or Grok** group with image generation enabled. Poll with the **same API key that submitted the task**. A different key, even one owned by the same user, receives `image task not found`.
 
 ## Submit a task
 
@@ -142,7 +142,7 @@ On success, `result` mirrors the synchronous image API body, except each image h
 }
 ```
 
-For URL responses, `image_url` mirrors the first `data[].url` for simple clients. On failure, the task reaches `failed` and exposes the original OpenAI-compatible error object where available:
+For URL responses, `image_url` points to the first raster image. Iterate `result.data[]` to get every layer and use `mime_type` to distinguish the `image/svg+xml` original from the raster preview. Failed tasks expose an error object when available.
 
 ```json
 {
@@ -161,6 +161,6 @@ For URL responses, `image_url` mirrors the first `data[].url` for simple clients
 }
 ```
 
-All submit and poll responses include `Cache-Control: no-store`, preventing a CDN from caching the `processing` state. Tasks and results expire 24 hours after their latest state update. A task executes for at most 30 minutes.
+All submit and poll responses include `Cache-Control: no-store`, preventing a CDN from caching the `processing` state. Check `expires_at` for the task retention deadline (default seven days). Presigned file links have their own expiry. The default task execution timeout is 30 minutes.
 
 Task ownership is scoped to both user and API key. Unknown task IDs and IDs owned by another key both return `404`, avoiding task-existence disclosure. Polling remains available when the completed generation used the key's remaining balance; normal authentication, disabled-key, user, IP, and group checks still apply.

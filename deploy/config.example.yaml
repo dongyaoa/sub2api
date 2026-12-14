@@ -284,9 +284,9 @@ gateway:
   # Pure-text endpoint body limit (embeddings and alpha/search), default 32 MiB.
   # 纯文本端点请求体上限（embeddings、alpha/search），默认 32 MiB。
   text_max_body_size: 33554432
-  # Max bytes to read for non-stream upstream responses (default: 8MB)
-  # 非流式上游响应体读取上限（默认 8MB）
-  upstream_response_read_max_bytes: 8388608
+  # Max bytes to read for non-stream upstream responses (default 128 MiB).
+  # 非流式上游响应体读取上限（默认 128 MiB）。8K 多图建议使用 URL 返回。
+  upstream_response_read_max_bytes: 134217728
   # Max bytes to read for upstream model-list responses (default: 8MB)
   # 上游模型列表响应体读取上限（默认 8MB）
   models_list_read_max_bytes: 8388608
@@ -1388,5 +1388,5 @@ image_storage:
   public_base_url: ""
   # public_base_url 为空时，presigned 链接的有效时长（小时）
   presign_expiry_hours: 24
-  # 当上游返回的是图片 url 时，下载该图片再转存的字节上限（默认 32MB）
-  max_download_bytes: 33554432
+  # 上游图片链接转存时每个文件的字节上限（默认 128 MiB，支持 8K 透明图层）
+  max_download_bytes: 134217728

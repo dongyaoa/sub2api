@@ -12,10 +12,11 @@ var imageStudioVideoNamePattern = regexp.MustCompile(`(^|[-_./ ])(videos?|veo|so
 // ImageStudioModel is a model whose image capability is known from account
 // mappings, its public name, or a model-level image pricing card.
 type ImageStudioModel struct {
-	ID              string `json:"id"`
-	Object          string `json:"object"`
-	DisplayName     string `json:"display_name"`
-	ImageGeneration bool   `json:"image_generation"`
+	ID              string                   `json:"id"`
+	Object          string                   `json:"object"`
+	DisplayName     string                   `json:"display_name"`
+	ImageGeneration bool                     `json:"image_generation"`
+	Capabilities    *ImageStudioCapabilities `json:"image_capabilities,omitempty"`
 }
 
 // ImageStudioModels deliberately has its own catalog rules: an explicit group
@@ -65,6 +66,10 @@ func (s *GatewayService) ImageStudioModels(ctx context.Context, group *Group, pl
 					add(id)
 				}
 			}
+		} else if platform == PlatformGemini && len(mapping) == 0 {
+			for _, id := range defaultGeminiImageModels(account) {
+				add(id)
+			}
 		}
 	}
 	if len(candidates) == 0 || hasUnmappedAccount {
@@ -100,22 +105,57 @@ func (s *GatewayService) ImageStudioModels(ctx context.Context, group *Group, pl
 		isImage := imageStudioModelName(id) || s.imageStudioImagePricing(ctx, group, id) ||
 			imageStudioModelName(channelTarget) || s.imageStudioImagePricing(ctx, group, channelTarget)
 		isVideo := false
+		var targets []string
 		for _, account := range eligibleAccounts {
 			if target, matched := account.ResolveMappedModel(channelTarget); matched {
-				// An image-looking alias or price card cannot override a video
-				// routing target. Inspect every mapping even after image evidence.
+				// A video target must win over an image-looking alias or price card.
 				if s.imageStudioVideoModel(ctx, group, target) {
 					isVideo = true
 					break
 				}
 				isImage = isImage || imageStudioModelName(target) || s.imageStudioImagePricing(ctx, group, target)
+				targets = append(targets, target)
 			}
 		}
 		if isImage && !isVideo {
-			models = append(models, ImageStudioModel{ID: id, Object: "model", DisplayName: id, ImageGeneration: true})
+			var profile *ImageStudioCapabilities
+			if platform == PlatformGemini {
+				profile = geminiImageProfileForTargets(channelTarget, targets)
+			}
+			models = append(models, ImageStudioModel{ID: id, Object: "model", DisplayName: id, ImageGeneration: true, Capabilities: profile})
 		}
 	}
 	return models, nil
+}
+
+// Resolve just one alias for pricing or submission without rebuilding the full
+// model catalog or looking up prices for unrelated models.
+func (s *GatewayService) ImageStudioProfile(ctx context.Context, group *Group, model string) (*ImageStudioCapabilities, error) {
+	if s == nil || group == nil || group.Platform != PlatformGemini {
+		return nil, nil
+	}
+	target, allowed := s.imageStudioChannelModel(ctx, group.ID, model)
+	if !allowed || !group.ModelAllowlist.Allows(model) {
+		return nil, ErrImageStudioModelNotAllowed
+	}
+	if profile := GeminiImageCapabilities(target); profile != nil || s.accountRepo == nil {
+		return profile, nil
+	}
+	accounts, err := s.accountRepo.ListSchedulableByGroupID(ctx, group.ID)
+	if err != nil {
+		return nil, err
+	}
+	var targets []string
+	for i := range accounts {
+		account := &accounts[i]
+		if account.Platform != PlatformGemini && !mixedListingAccountAllowed(PlatformGemini, account) {
+			continue
+		}
+		if mapped, ok := account.ResolveMappedModel(target); ok {
+			targets = append(targets, mapped)
+		}
+	}
+	return geminiImageProfileForTargets(target, targets), nil
 }
 
 func (s *GatewayService) imageStudioChannelModel(ctx context.Context, groupID int64, id string) (string, bool) {

@@ -115,6 +115,8 @@ export default {
         publicBaseUrlPlaceholder: '留空则返回预签名临时链接',
         presignExpiryHours: '预签名链接有效期（小时，最高 168）',
         historyRetentionDays: '生成记录保留天数',
+        maxDownload: '单个图片文件转存上限（MiB）',
+        maxDownloadHint: '8K 透明图层可能超过 32 MiB。新配置默认 128 MiB，请按服务器内存和并发量调整。',
         historyRetentionHint: '默认 7 天；R2 对象删除需另行配置同期限的生命周期规则。',
         saved: '异步生图对象存储配置已保存'
       },

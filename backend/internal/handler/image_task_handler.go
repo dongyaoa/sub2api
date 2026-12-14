@@ -101,15 +101,23 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		imageTaskJSONError(c, http.StatusBadRequest, "invalid_request_error", "streaming image requests cannot be submitted as asynchronous tasks")
 		return
 	}
-	if err := h.validateRequest(c, platform, body); err != nil {
+	var metadata service.ImageTaskMetadata
+	if platform == service.PlatformGemini {
+		// Build the native request once. Moderation, memory reservation and
+		// execution must all see the same image data and options.
+		metadata, body, err = h.prepareGeminiTask(c, apiKey.Group, body)
+	} else {
+		err = h.validateRequest(c, platform, body)
+		metadata = parseAsyncImageTaskMetadata(c.Request.URL.Path, c.GetHeader("Content-Type"), body)
+	}
+	if err != nil {
 		imageTaskJSONError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
-	if !h.checkSecurityAuditBeforeSubmit(c, apiKey, platform, body) {
+	if !h.checkSecurityAuditBeforeSubmit(c, apiKey, platform, metadata.Model, body) {
 		return
 	}
 
-	metadata := parseAsyncImageTaskMetadata(c.Request.URL.Path, c.GetHeader("Content-Type"), body)
 	// Snapshot the authenticated group, never a client-provided group label.
 	if apiKey.Group != nil {
 		metadata.GroupID = apiKey.Group.ID
@@ -148,6 +156,10 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 			}
 			return
 		}
+		if platform == service.PlatformGemini {
+			setGeminiStudioEndpoint(taskContexts[index], metadata.Model)
+			taskContexts[index].Set("image_task_requires_svg", metadata.Task == service.GeminiSVGLayering)
+		}
 	}
 	task, err := h.tasks.CreateWithMetadata(
 		c.Request.Context(),
@@ -177,7 +189,7 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 	go h.run(task.ID, platform, taskContexts, recorders, cancels)
 }
 
-func (h *AsyncImageHandler) checkSecurityAuditBeforeSubmit(c *gin.Context, apiKey *service.APIKey, platform string, body []byte) bool {
+func (h *AsyncImageHandler) checkSecurityAuditBeforeSubmit(c *gin.Context, apiKey *service.APIKey, platform, model string, body []byte) bool {
 	if h == nil || h.openAI == nil {
 		return true
 	}
@@ -186,16 +198,9 @@ func (h *AsyncImageHandler) checkSecurityAuditBeforeSubmit(c *gin.Context, apiKe
 		imageTaskJSONError(c, http.StatusInternalServerError, "api_error", "User context not found")
 		return false
 	}
-	model := ""
 	moderationBody := body
 	moderationProtocol := service.ContentModerationProtocolOpenAIImages
 	if platform == service.PlatformGemini {
-		var err error
-		model, moderationBody, err = buildGeminiStudioImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body)
-		if err != nil {
-			imageTaskJSONError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
-			return false
-		}
 		moderationProtocol = service.ContentModerationProtocolGemini
 	} else if platform == service.PlatformGrok {
 		parsed := service.ParseGrokMediaRequest(c.GetHeader("Content-Type"), body)
@@ -450,10 +455,6 @@ func setAsyncImageRequestQuantity(contentType string, body []byte, quantity int)
 	return rewritten.Bytes(), nil
 }
 func (h *AsyncImageHandler) validateRequest(c *gin.Context, platform string, body []byte) error {
-	if platform == service.PlatformGemini {
-		_, _, err := buildGeminiStudioImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body)
-		return err
-	}
 	if h.openAI == nil || h.openAI.gatewayService == nil {
 		return nil
 	}
@@ -484,7 +485,11 @@ func (h *AsyncImageHandler) executeWithGateway(platform string, c *gin.Context) 
 		return
 	}
 	if platform == service.PlatformGemini {
-		h.executeGeminiStudioImage(c)
+		if h.gemini == nil {
+			imageTaskJSONError(c, http.StatusServiceUnavailable, "api_error", "Gemini image gateway is unavailable")
+			return
+		}
+		h.gemini.GeminiV1BetaModels(c)
 		return
 	}
 	h.openAI.Images(c)
@@ -588,14 +593,17 @@ func (h *AsyncImageHandler) executeAsyncImageCall(
 				taskErr:    imageTaskErrorPayload("api_error", "upstream returned an invalid image response"),
 			}
 		}
-		normalizedBody, err := normalizeGeminiImageTaskBody(platform, responseBody)
-		if err != nil {
-			return asyncImageCallResult{
-				statusCode: http.StatusBadGateway,
-				taskErr:    imageTaskErrorPayload("api_error", err.Error()),
+		if platform == service.PlatformGemini {
+			var err error
+			responseBody, err = normalizeGeminiStudioImageResponse(responseBody, taskCtx.GetBool("image_task_requires_svg"))
+			if err != nil {
+				return asyncImageCallResult{
+					statusCode: http.StatusBadGateway,
+					taskErr:    imageTaskErrorPayload("api_error", err.Error()),
+				}
 			}
 		}
-		return asyncImageCallResult{statusCode: statusCode, body: json.RawMessage(normalizedBody)}
+		return asyncImageCallResult{statusCode: statusCode, body: json.RawMessage(responseBody)}
 	}
 	return asyncImageCallResult{statusCode: statusCode, taskErr: extractImageTaskError(responseBody)}
 }

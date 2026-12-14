@@ -122,7 +122,7 @@ func TestExtractImageSize_InvalidSize(t *testing.T) {
 	body := []byte(`{"generationConfig":{"imageConfig":{"imageSize":"3K"}}}`)
 	require.Equal(t, "2K", NormalizeImageBillingTierOrDefault(svc.extractImageInputSize(body)))
 
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"8K"}}}`)
+	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"16K"}}}`)
 	require.Equal(t, "2K", NormalizeImageBillingTierOrDefault(svc.extractImageInputSize(body)))
 
 	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"invalid"}}}`)

@@ -130,7 +130,9 @@ func (s *IntelligenceMonitorService) generateOpenAIOAuth(ctx context.Context, ru
 	// on timeout/shutdown and use its generation budget rather than a shorter
 	// interactive response-header setting. All overrides remain process-local.
 	ctx = context.WithValue(ctx, boundUpstreamLifecycleContextKey{}, true)
-	ctx = context.WithValue(ctx, upstreamResponseReadLimitContextKey{}, int64(intelligenceResponseMaxBytes))
+	// The OAuth gateway reads the upstream SSE before assembling its JSON
+	// response. Only that first read needs the larger transport allowance.
+	ctx = context.WithValue(ctx, upstreamResponseReadLimitContextKey{}, int64(intelligenceStreamMaxBytes))
 	ctx = WithHTTPUpstreamResponseHeaderTimeout(ctx, time.Duration(IntelligenceMonitorMaxTimeoutSeconds)*time.Second)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -155,8 +157,11 @@ func (s *IntelligenceMonitorService) generateOpenAIOAuth(ctx context.Context, ru
 	SetOpenAIClientTransport(ginCtx, OpenAIClientTransportHTTP)
 	result, forwardErr := s.oauthForward.Forward(ctx, ginCtx, &selected, payload)
 	status := writer.status
-	if writer.overflow || errors.Is(forwardErr, ErrUpstreamResponseBodyTooLarge) {
-		return &status, "", "generation response exceeded the 4 MiB limit"
+	if writer.overflow {
+		return &status, "", intelligenceResponseTooLarge
+	}
+	if errors.Is(forwardErr, ErrUpstreamResponseBodyTooLarge) {
+		return &status, "", "OAuth generation exceeded the upstream response size limit"
 	}
 	if ctx.Err() != nil {
 		return &status, "", "generation cancelled or exceeded its configured time limit"

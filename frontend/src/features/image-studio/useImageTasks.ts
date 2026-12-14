@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
 import type { ApiKey } from '@/types'
 import { studioGenerationErrorMessage } from '../media-studio/generationError'
 import { deleteImageTask, extractTaskImageData, getImageTask, listImageTasks, submitImageEditTask, submitImageTask } from './api'
+import { imageAspectRatios, imageResolutionTiers } from './types'
 import type { GenerateImageRequest, ImageAspectRatio, ImageResolutionTier, ImageStudioPlatform, ImageTask, StudioOperation } from './types'
 
 export interface StudioHistoryItem {
@@ -58,14 +59,15 @@ export function formatHistoryTime(timestamp: number): string {
 
 function taskResolution(task: ImageTask): ImageResolutionTier {
   const value = (task.metadata?.resolution || task.metadata?.size || '').toUpperCase()
-  if (value === '1K' || value === '2K' || value === '4K') return value
+  const tier = imageResolutionTiers.find(tier => tier === value)
+  if (tier) return tier
   const [width, height] = value.toLowerCase().split('x').map(Number)
   if (Math.max(width || 0, height || 0) > 2048) return '4K'
   return Math.max(width || 0, height || 0) > 1024 ? '2K' : '1K'
 }
 
 function taskRatio(task: ImageTask): ImageAspectRatio {
-  const supported: ImageAspectRatio[] = ['1:1', '3:2', '2:3', '16:9', '9:16', '4:3', '3:4', '21:9']
+  const supported = imageAspectRatios
   if (task.metadata?.aspect_ratio && supported.includes(task.metadata.aspect_ratio)) return task.metadata.aspect_ratio
   const [width, height] = (task.metadata?.size || '').split('x').map(Number)
   if (!width || !height) return '1:1'
@@ -77,6 +79,7 @@ function taskRatio(task: ImageTask): ImageAspectRatio {
 
 function fromTask(task: ImageTask, key: ApiKey): StudioHistoryItem {
   const metadata = task.metadata || {}
+  const outputs = extractTaskImageData(task)
   const quality = ['auto', 'low', 'medium', 'high'].includes(metadata.quality || '')
     ? metadata.quality as GenerateImageRequest['quality'] : undefined
   return {
@@ -89,14 +92,15 @@ function fromTask(task: ImageTask, key: ApiKey): StudioHistoryItem {
     model: metadata.model || '',
     resolution: taskResolution(task),
     ratio: taskRatio(task),
-    quantity: Math.max(1, metadata.quantity || extractTaskImageData(task).length || 1),
+    quantity: Math.max(1, metadata.quantity || outputs.length || 1),
     createdAt: task.created_at * 1000,
     completedAt: task.completed_at ? task.completed_at * 1000 : undefined,
     status: task.status,
     request: { model: metadata.model || '', prompt: metadata.prompt || '', n: metadata.quantity || 1,
-      size: metadata.size || '', quality, aspect_ratio: metadata.aspect_ratio, resolution: metadata.resolution },
+      size: metadata.size || '', quality, aspect_ratio: metadata.aspect_ratio, resolution: metadata.resolution,
+      layer: metadata.layer, layer_max_count: metadata.layer_max_count, task: metadata.task, mask_edit: metadata.mask_edit },
     task,
-    thumbnail: extractTaskImageData(task)[0]?.url,
+    thumbnail: outputs.find(item => item.mimeType !== 'image/svg+xml')?.url,
     errorMessage: studioGenerationErrorMessage(task.error, taskErrorText(task.error)),
   }
 }

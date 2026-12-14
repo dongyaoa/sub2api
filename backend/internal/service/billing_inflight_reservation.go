@@ -377,7 +377,8 @@ type InflightEstimateRequest struct {
 	MaxTokens int
 	Kind      InflightEstimateKind
 	// Units 按次/按张数量（<=0 视为 1）。
-	Units int
+	Units     int
+	ImageSize string
 	// SearchCalls 叠加的搜索次数（按分组 search_price_per_1k 计）。
 	SearchCalls int
 	// 视频：分辨率与时长（秒）。
@@ -588,11 +589,19 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 	perRequestMode := resolved != nil && (resolved.Mode == BillingModePerRequest || resolved.Mode == BillingModeImage || resolved.Mode == BillingModeVideo)
 	switch req.Kind {
 	case InflightEstimateImage:
-		if resolved != nil && resolved.Mode == BillingModeToken {
+		if resolved != nil && resolved.Mode == BillingModeToken && !imageCountBillingApplies(apiKey, true) {
 			cost = tokenCost()
 		} else if d.billing != nil {
-			for _, tier := range []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K} {
-				b := d.billing.CalculateImageCost(model, tier, units, nil, imageRate)
+			tiers := []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K}
+			if req.ImageSize != "" {
+				tiers = []string{req.ImageSize}
+			}
+			var groupPrices *ImagePriceConfig
+			if resolved != nil && resolved.Mode == BillingModeToken {
+				groupPrices = imagePriceConfigFromAPIKey(apiKey)
+			}
+			for _, tier := range tiers {
+				b := d.billing.CalculateImageCost(model, tier, units, groupPrices, imageRate)
 				if perRequestMode {
 					b, _ = d.billing.CalculateCostUnified(CostInput{
 						Ctx: ctx, Model: model, RequestCount: units, SizeTier: tier,

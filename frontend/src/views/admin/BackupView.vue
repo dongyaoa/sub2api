@@ -122,6 +122,11 @@
             <input v-model.number="imageStorageForm.history_retention_days" type="number" min="1" max="365" class="input w-full" />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.backup.imageStorage.historyRetentionHint') }}</p>
           </div>
+          <div>
+            <label for="image-download-limit" class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">{{ t('admin.backup.imageStorage.maxDownload') }}</label>
+            <input id="image-download-limit" v-model.number="imageDownloadLimitMiB" type="number" min="1" step="1" class="input w-full" />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.backup.imageStorage.maxDownloadHint') }}</p>
+          </div>
         </div>
 
         <div class="mt-4 flex flex-wrap gap-2">
@@ -474,12 +479,16 @@ const imageStorageForm = ref<ImageStorageConfig>({
   public_base_url: '',
   presign_expiry_hours: 168,
   history_retention_days: 7,
-  max_download_bytes: 33554432,
+  max_download_bytes: 128 * 1024 * 1024,
   endpoint: '',
   region: 'auto',
   access_key_id: '',
   secret_access_key: '',
   force_path_style: false,
+})
+const imageDownloadLimitMiB = computed({
+  get: () => imageStorageForm.value.max_download_bytes / (1024 * 1024),
+  set: (value: number) => { imageStorageForm.value.max_download_bytes = Math.max(1, Math.round(value)) * 1024 * 1024 },
 })
 const imageStorageSecretConfigured = ref(false)
 const savingImageStorage = ref(false)

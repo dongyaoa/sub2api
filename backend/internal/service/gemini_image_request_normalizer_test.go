@@ -62,3 +62,12 @@ func TestNormalizeGeminiImageRequestBodyNoop(t *testing.T) {
 	require.False(t, changed)
 	require.Equal(t, string(body), string(normalized))
 }
+
+func TestNormalizeGeminiImageOptions(t *testing.T) {
+	body := []byte(`{"response_format":"url","generationConfig":{"imageConfig":{"imageSize":"8k","layer":true,"layerMaxCount":8}}}`)
+	plan, err := InspectGeminiImageRequest(nil, body, GeminiImageCapabilities(banana3Model))
+	require.NoError(t, err)
+	native, err := normalizeGeminiImageOptions(body, plan)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"response_format":"url","generationConfig":{"imageConfig":{"imageSize":"8K","layer":true,"layerMaxCount":6}}}`, string(native))
+}

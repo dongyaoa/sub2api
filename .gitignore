@@ -173,6 +173,10 @@ docs/screenshots/*
 !docs/screenshots/codex-referral-success.png
 .serena/
 .codex/
+# 仅共享项目模型设置，其他 Codex 文件继续由本机管理
+!/.codex/
+/.codex/*
+!/.codex/config.toml
 frontend/coverage/
 aicodex
 output/

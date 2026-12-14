@@ -53,7 +53,7 @@ const definitions = [
     id: 'image',
     title: '图片生成',
     englishTitle: 'Image generation',
-    description: '文生图、图片编辑与异步任务',
+    description: '文生图、8K、拆分图层、分层 SVG 与蒙版编辑',
     filename: '图片生成接入文档.md',
     markdown: imageMarkdown
   },

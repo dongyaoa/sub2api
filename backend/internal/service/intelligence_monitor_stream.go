@@ -2,17 +2,22 @@ package service
 
 import (
 	"bufio"
-	"bytes"
+	"errors"
 	"io"
 	"strings"
 
 	"github.com/tidwall/gjson"
 )
 
-func intelligenceLooksLikeSSE(raw []byte) bool {
-	raw = bytes.TrimSpace(raw)
-	return bytes.HasPrefix(raw, []byte("data:")) || bytes.HasPrefix(raw, []byte("event:")) || bytes.HasPrefix(raw, []byte(":"))
-}
+// SSE repeats metadata for every token and can include reasoning, heartbeats
+// and a second copy of the answer. Bound the wire separately from the JSON
+// document, each individual event, and the accumulated model text.
+const (
+	intelligenceStreamMaxBytes   = 16 << 20
+	intelligenceResponseMaxBytes = 4 << 20
+	intelligenceResponseTooLarge = "generation response exceeded the 4 MiB limit"
+	intelligenceStreamTooLarge   = "generation event stream exceeded the 16 MiB limit"
+)
 
 // Read while the remote generator works, and stop at its terminal event even
 // if the proxy keeps the connection open. A JSON-only compatible endpoint is
@@ -24,7 +29,7 @@ func readIntelligenceGenerationBody(body io.Reader, mode, contentType, key strin
 		first, err := reader.Peek(1)
 		if err != nil {
 			if limited.N <= 0 {
-				return "", "generation response exceeded the 4 MiB limit"
+				return "", intelligenceResponseTooLarge
 			}
 			if err == io.EOF {
 				return "", "model returned no text"
@@ -39,36 +44,40 @@ func readIntelligenceGenerationBody(body io.Reader, mode, contentType, key strin
 	first, _ := reader.Peek(1)
 	jsonBody := first[0] == '{' || first[0] == '['
 	if !jsonBody && (strings.Contains(strings.ToLower(contentType), "text/event-stream") || first[0] == ':' || first[0] == 'd' || first[0] == 'e') {
-		text, message := readIntelligenceEventStream(reader, mode, key, waitForChatDone)
+		// Extend the same reader so whitespace and bytes already buffered
+		// during format detection still count toward the transport limit.
+		limited.N += intelligenceStreamMaxBytes - intelligenceResponseMaxBytes
+		text, _, message := readMonitorEventStream(reader, mode, key, waitForChatDone)
 		if limited.N <= 0 {
-			return "", "generation response exceeded the 4 MiB limit"
+			return "", intelligenceStreamTooLarge
 		}
 		return text, message
 	}
 	raw, err := io.ReadAll(reader)
 	if limited.N <= 0 {
-		return "", "generation response exceeded the 4 MiB limit"
+		return "", intelligenceResponseTooLarge
 	}
 	if err != nil {
 		return "", "generation response was interrupted"
 	}
-	return extractIntelligenceModelTextWithKey(raw, mode, false, key)
-}
-
-func readIntelligenceEventStream(body io.Reader, mode, key string, waitForChatDone bool) (string, string) {
-	limited := &io.LimitedReader{R: body, N: intelligenceResponseMaxBytes + 1}
-	text, _, message := readMonitorEventStream(limited, mode, key, waitForChatDone)
-	if limited.N <= 0 {
-		return "", "generation response exceeded the 4 MiB limit"
-	}
-	return text, message
+	return extractIntelligenceJSONText(raw, mode, key)
 }
 
 // The terminal Responses object carries the token counts used for upstream probe billing.
-func readMonitorEventStream(limited *io.LimitedReader, mode, key string, waitForChatDone bool) (final, responseJSON, message string) {
-	scanner := bufio.NewScanner(limited)
-	scanner.Buffer(make([]byte, 4096), int(limited.N))
+// Each caller supplies its own wire limit (smaller for ordinary channel probes).
+func readMonitorEventStream(body io.Reader, mode, key string, waitForChatDone bool) (final, responseJSON, message string) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 4096), intelligenceResponseMaxBytes+1)
+	scanner.Split(newBoundedSSESplit(nil, intelligenceResponseMaxBytes, nil))
 	var deltas, data strings.Builder
+	overflow := false
+	appendText := func(part string) {
+		if len(part) > intelligenceResponseMaxBytes-deltas.Len() {
+			overflow = true
+			return
+		}
+		deltas.WriteString(part)
+	}
 	eventName := ""
 	terminal := false
 	chatFinished := false
@@ -107,12 +116,12 @@ func readMonitorEventStream(limited *io.LimitedReader, mode, key string, waitFor
 			return
 		}
 		if mode == IntelligenceMonitorAPIModeMessages {
-			terminal, message = anthropic.consume(event, parsed, &deltas)
+			terminal, message = anthropic.consume(event, parsed, appendText)
 			return
 		}
 		switch event {
 		case "response.output_text.delta":
-			_, _ = deltas.WriteString(parsed.Get("delta").String())
+			appendText(parsed.Get("delta").String())
 		case "response.completed", "response.done":
 			terminal = true
 			response := parsed.Get("response")
@@ -130,7 +139,7 @@ func readMonitorEventStream(limited *io.LimitedReader, mode, key string, waitFor
 			message = intelligenceGenerationEventError("model generation failed or returned an incomplete result", []byte(value), key)
 		default:
 			if mode == MonitorAPIModeChatCompletions {
-				_, _ = deltas.WriteString(parsed.Get("choices.0.delta.content").String())
+				appendText(parsed.Get("choices.0.delta.content").String())
 				finish := parsed.Get("choices.0.finish_reason").String()
 				if finish != "" {
 					// The local gateway still needs the usage chunk after finish
@@ -149,7 +158,7 @@ func readMonitorEventStream(limited *io.LimitedReader, mode, key string, waitFor
 		line := scanner.Text()
 		if strings.TrimSpace(line) == "" {
 			consume()
-			if terminal {
+			if terminal || overflow {
 				break
 			}
 			continue
@@ -169,8 +178,14 @@ func readMonitorEventStream(limited *io.LimitedReader, mode, key string, waitFor
 			_, _ = data.WriteString(value)
 		}
 	}
-	if !terminal && scanner.Err() == nil {
+	if !terminal && !overflow && scanner.Err() == nil {
 		consume()
+	}
+	if overflow || len(final) > intelligenceResponseMaxBytes {
+		return "", "", "generated text exceeded the 4 MiB limit"
+	}
+	if errors.Is(scanner.Err(), bufio.ErrTooLong) {
+		return "", "", "generation event exceeded the 4 MiB or line count limit"
 	}
 	if !terminal {
 		message = "generation stream ended before completion"

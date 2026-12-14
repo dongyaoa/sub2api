@@ -188,6 +188,8 @@ func (g *Group) GetImagePrice(imageSize string) *float64 {
 		return g.ImagePrice2K
 	case "4K":
 		return g.ImagePrice4K
+	case "8K":
+		return nil // 8K is a model pricing tier, not a legacy group column.
 	default:
 		// 未知尺寸默认按 2K 计费
 		return g.ImagePrice2K

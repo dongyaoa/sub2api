@@ -1,6 +1,6 @@
 # 图片生成接入文档
 
-通过统一的图片异步接口接入 OpenAI、Gemini 和 Grok 图片模型，支持文生图、图片编辑及多参考图。模型权限、可用档位、价格和并发额度以当前 API Key 所属分组及实际接口响应为准。
+通过统一的图片异步接口接入 OpenAI、Gemini 和 Grok 图片模型，支持文生图、图片编辑、多参考图和 Banana 3 的 8K、图层拆分、SVG 与蒙版编辑。模型权限、可用档位、价格和并发额度以当前 API Key 所属分组及实际接口响应为准。
 
 ## 快速开始
 
@@ -61,6 +61,8 @@ Windows PowerShell 可使用「异步任务与结果」中的 Python 示例，�
 | DELETE | `/v1/images/tasks` | 清空当前 Key 的记录 |
 | POST | `/v1/images/generations` | OpenAI / Grok 同步文生图 |
 | POST | `/v1/images/edits` | OpenAI / Grok 同步编辑 |
+| POST | `/v1beta/models/{model}:generateContent` | Gemini 原生生图 |
+| POST | `/v1beta/models/{model}:streamGenerateContent?alt=sse` | Gemini 原生流式生图 |
 
 生产接入优先使用异步接口，减少长请求受代理超时的影响。Gemini 使用异步 Images 兼容入口；其原生 `/v1beta/models/{model}:generateContent` 请求与响应不同，不能直接混用。异步接口需要站点对象存储配置可用。
 
@@ -92,6 +94,8 @@ curl "https://api.zicc.cc/v1/models?image_studio=1" \
 | Gemini | `gemini-3-pro-image-preview` | 1K / 2K / 4K 参数 | 保留完整模型 ID |
 | Gemini | `gemini-3.1-flash-image` | 1K / 2K / 4K | 使用异步兼容接口 |
 | Gemini | `gemini-3.1-flash-image-preview` | 1K / 2K / 4K | 保留 `-preview` 后缀 |
+| Gemini | `gemini-nano-banana-3` | 1K / 2K / 4K / 8K | 文生图、参考图与 PNG 拆层，SVG 和蒙版最高 4K |
+| Gemini | `gemini-nano-banana-3-8k` | 固定 8K | 旧版名称，建议使用上一行的模型 |
 | Gemini | `gemini-nano-banana-2.1` | 1K / 2K / 4K | 本站模型 ID，不推定对应其他官方型号 |
 | Grok | `grok-imagine-image` | 1K / 2K | 本版未确认 4K |
 | Grok | `grok-imagine-image-2.0` | 1K / 2K | 文生图与图生图 |
@@ -106,17 +110,18 @@ curl "https://api.zicc.cc/v1/models?image_studio=1" \
 | `n` | integer | 建议显式填写 | OpenAI / Grok 为 1–4；Gemini 只能为 1；生产建议 1 |
 | `size` | string | OpenAI 建议填写 | 具体像素，如 `1024x1024`、`3840x2160` |
 | `quality` | string | OpenAI 可选 | 工作台使用 `auto`、`low`、`medium`、`high` |
-| `resolution` | string | Gemini / Grok 建议填写 | Gemini：`1K` / `2K` / `4K`；Grok：`1k` / `2k` |
+| `resolution` | string | Gemini / Grok 建议填写 | Gemini 支持 `1K` / `2K` / `4K`，Banana 3 另支持 `8K`。Grok 支持 `1k` / `2k` |
 | `aspect_ratio` | string | Gemini / Grok 建议填写 | 如 `16:9`，范围见下表 |
 
-异步接口不接受 `stream=true`。Gemini / Grok 不能直接照搬 OpenAI 的 `quality`、`mask` 等字段并假设有效；透明背景等高级选项需按具体渠道和模型确认。
+异步接口不接受 `stream=true`。Banana 3 的 `mask` 为黑白蒙版文件。其他模型的 `quality`、蒙版和透明背景能力请以对应接口为准。
 
 ### 数量、参考图与比例
 
 | 平台 | 输出数量 `n` | 参考图数量 | 推荐比例 |
 | --- | --- | --- | --- |
 | OpenAI | 1–4 | API 接入建议不超过 10 张 | 1:1、3:2、2:3、16:9、9:16、4:3、3:4、21:9 |
-| Gemini | 仅 1 | 最多 14 张 | 1:1、16:9、9:16、4:3、3:4、3:2、2:3 |
+| Banana 3 | 仅 1，可返回多层 | 最多 14 张，SVG 最多 1 张 | 下行全部比例及 4:5、5:4、21:9、8:1 |
+| Gemini 其他模型 | 仅 1 | 最多 14 张 | 1:1、16:9、9:16、4:3、3:4、3:2、2:3 |
 | Grok | 1–4 | 最多 10 张 | 1:1、16:9、9:16、4:3、3:4、3:2、2:3 |
 
 参考图推荐 PNG、JPEG/JPG 或 WebP，单张控制在 20 MiB 以内；总请求大小还受站点和反向代理限制。OpenAI 的 10 张是推荐接入上限，不是所有上游 API 的统一硬上限。`n` 是输出数量，与上传参考图数量无对应关系。
@@ -128,7 +133,7 @@ curl "https://api.zicc.cc/v1/models?image_studio=1" \
 | 平台 | 可选输出档位 | 2K 横屏请求字段 |
 | --- | --- | --- |
 | OpenAI | 1K、2K、4K | `"size": "2048x1152"`，使用 `quality` 单独设置画质 |
-| Gemini | 1K、2K、4K | `"resolution": "2K", "aspect_ratio": "16:9"` |
+| Gemini | 1K、2K、4K，Banana 3 另有 8K | `"resolution": "2K", "aspect_ratio": "16:9"` |
 | Grok | 1K、2K | `"resolution": "2k", "aspect_ratio": "16:9"` |
 
 #### OpenAI 工作台尺寸
@@ -186,7 +191,7 @@ curl "$BASE_URL/v1/images/generations/async" \
   }'
 ```
 
-`resolution` 接受大小写归一。接口兼容 `size: "2K"`，建议统一使用 `resolution`，避免传入相互矛盾的档位。Gemini 适配器不接受 `21:9`。
+`resolution` 接受大小写归一。接口兼容 `size: "2K"`，建议统一使用 `resolution`，避免传入相互矛盾的档位。`21:9` 和 `8:1` 可用于 Banana 3，其他 Gemini 模型请使用上表列出的比例。
 
 ### Grok：2K 图片
 
@@ -220,7 +225,7 @@ OpenAI / Grok 可通过 `POST /v1/images/generations` 同步等待结果，长�
 
 ## 图片编辑与多参考图
 
-使用 `POST /v1/images/edits/async` 和 `multipart/form-data`，每张参考图重复提交一个名为 **`image`** 的文件字段。Gemini 适配器只读取 `image`，不要写成 `image[]`。
+使用 `POST /v1/images/edits/async` 和 `multipart/form-data`，每张参考图重复提交一个名为 **`image`** 的文件字段。参考图字段使用 `image`，不要写成 `image[]`。Banana 3 的链接和蒙版字段见专章。
 
 让 cURL 或 HTTP 库自动生成 multipart 的 `Content-Type` 和 boundary，不要手写缺少 boundary 的请求头。示例需要自行准备 `reference-1.png` 和 `reference-2.jpg`。
 
@@ -271,6 +276,194 @@ curl "$BASE_URL/v1/images/edits/async" \
 ```
 
 最多 10 张参考图。编辑任务的查询方式与文生图相同，任务对象可为 `image.edit.task`，`metadata.operation` 可为 `edit`。
+
+## Banana 3 · 8K 与图层拆分
+
+在创作工作台选择已开放 `gemini-nano-banana-3` 的 Gemini 分组。文生图可直接生成分层作品，图生图可上传原图或填写公开图片链接。蒙版编辑在图生图里，可上传黑白蒙版或在底图上绘制选区。
+
+### 选择调用方式
+
+| 目标 | 本站异步任务 | Gemini 原生接口 | 图片模式的计费单位 |
+| --- | --- | --- | --- |
+| 普通图片、参考图 | `resolution: "8K"` 等 | `imageSize: "8K"` 等 | 按返回张数 |
+| 背景和透明 PNG | `layer: true` 和 `layer_max_count` | 同名字段放入 `imageConfig` | 该档单价 × 实际返回张数 |
+| 分层 SVG | `task: "SVG_LAYERING"` | 同名字段放入 `imageConfig` | 一次成功任务按 2 个单价结算，含预览 |
+| 蒙版编辑 | 上传 `image` 和 `mask` 两个文件 | `BASE_IMAGE` 和 `MASK` 两个图片 part | 普通单张 |
+
+使用 **`gemini-nano-banana-3`** 即可选 1K、2K、4K、8K。普通出图和 PNG 拆层未指定时默认 2K。旧名 `gemini-nano-banana-3-8k` 固定 8K，不能用图层开关、SVG 或蒙版。只有新模型支持完整的字段组合。
+
+- 比例可选 `1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`4:5`、`5:4`、`9:16`、`16:9`、`21:9`、`8:1`。8K 是档位，实际像素由比例和模型决定。
+- `GET /v1/models?image_studio=1` 返回的 `image_capabilities` 包含 `resolutions`、`aspect_ratios` 和可选的 `max_layers`、`svg_layering`、`mask_editing`。自定义模型名也应按能力显示选项。
+- `GET /v1/images/pricing?model=gemini-nano-banana-3` 查询当前 Key 的报价。8K 使用 `tiers["8K"].unit_price`，不用再乘倍率。拆层按目标数预估，返回少于目标时按实际张数结算。若模型按 token 计费，请以用量记录为准。
+- 8K 及拆图耗时较长。建议先用 1K 或 2K 验证构图，尤其是 **8K 同时拆层**。透明图层可能有位置偏差，也可能只返回一张合成预览。
+
+### 异步生成 8K
+
+以下示例沿用快速开始中的 `BASE_URL` 和 `API_KEY`。本站异步任务在服务端调用 Gemini 原生接口，完成后逐个转存文件。每个示例会创建独立任务，请选取需要的示例运行。
+
+```bash
+curl "$BASE_URL/v1/images/generations/async" \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"gemini-nano-banana-3","prompt":"日出时的海岛灯塔，胶片摄影","resolution":"8K","aspect_ratio":"16:9","n":1}'
+```
+
+带公开参考图时可在 JSON 中加入 `"image_urls":["https://example.com/reference.png"]`，请替换成能直接访问的图片地址。也可用下方编辑接口重复上传 `image` 文件或重复填写 `image_url`。合计最多 14 张，文件先于链接传递。不要将 API Key 放进参考图链接。
+
+### 一张原图拆成多层
+
+```bash
+curl "$BASE_URL/v1/images/edits/async" \
+  -H "Authorization: Bearer $API_KEY" \
+  -F "model=gemini-nano-banana-3" -F "prompt=保持原图内容和位置不变" \
+  -F "image=@poster.png;type=image/png" -F "resolution=2K" \
+  -F "layer=true" -F "layer_max_count=4" -F "n=1"
+```
+
+- `n` 始终为 1。目标层数含背景，范围 2–6，超过 6 按 6 处理。也接受 `layerMaxCount`。只传 `layer=true` 通常返回 4 张，层数由模型决定。
+- 无原图时用文生图接口，在 JSON 中加入 `"layer":true,"layer_max_count":3`。提示词描述画面即可。只用提示词“拆分图层，拆成 3 层”也可能触发多图并按张结算，建议使用明确字段。
+- 轮询 `GET /v1/images/tasks/{task_id}` 至 `completed`，**遍历全部 `result.data[]`**。首张通常是补全背景，后续为从后向前的透明 PNG。按返回顺序叠加，保留原始画布和透明通道。`image_url` 仅作快捷预览。
+
+```json
+{
+  "status": "completed",
+  "metadata": {"resolution":"2K","quantity":1,"layer":true,"layer_max_count":4},
+  "result": {"data":[
+    {"mime_type":"image/jpeg","url":"https://example.com/background.jpg"},
+    {"mime_type":"image/png","url":"https://example.com/layer-1.png"},
+    {"mime_type":"image/png","url":"https://example.com/layer-2.png"}
+  ]}
+}
+```
+
+上例目标 4 层，实际返回 3 张，图片计费按 3 张 2K 结算。任务 ID 和查询方法见“异步任务与结果”。工作台可逐层下载，也可选择“下载全部 ZIP”。在叠加预览中点击缩略图可切换图层显示，下载包仍保留全部原件。
+
+### 分层 SVG 和预览图
+
+```bash
+curl "$BASE_URL/v1/images/generations/async" \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"gemini-nano-banana-3","prompt":"咖啡店海报，标题 MORNING，杯子图标，纯色背景","resolution":"1K","aspect_ratio":"3:4","task":"SVG_LAYERING","n":1}'
+```
+
+需要转换已有图片时，使用编辑接口提交一张 `image` 并加 `-F "task=SVG_LAYERING"`。只支持单轮文字或一张参考图，分辨率为 1K、2K、4K，省略时为 1K。不能指定层数，也不能和 PNG 拆层或蒙版同时使用。按 `mime_type == "image/svg+xml"` 识别 SVG 原件，别依赖文件顺序。其他图片可用于预览。照片中的图层可能是嵌入式位图。下载文件后用矢量编辑器打开，网页展示请使用预览图。
+
+### 黑白蒙版局部编辑
+
+```bash
+curl "$BASE_URL/v1/images/edits/async" \
+  -H "Authorization: Bearer $API_KEY" \
+  -F "model=gemini-nano-banana-3" -F "prompt=把杯子改为蓝色磨砂陶瓷" \
+  -F "image=@base.jpg;type=image/jpeg" -F "mask=@mask.png;type=image/png" \
+  -F "resolution=2K" -F "n=1"
+```
+
+底图和蒙版各上传一张，支持 PNG、JPEG、WebP，每张最多 2000 万像素，本站异步上传单文件最多 20 MiB。两张图的宽高比必须一致，建议尺寸完全相同。蒙版推荐用纯黑白 PNG，**白色编辑、黑色尽量保留**，全黑会报错。模型会重新生成画面，不能保证黑色区域逐像素不变。省略比例时自动匹配底图，省略分辨率时按底图长边选择档位，最长边不超过 1024 为 1K、不超过 2048 为 2K、更大为 4K。蒙版不支持 8K 和链接输入。
+
+### Gemini 原生调用与保存全部结果
+
+原生接口直接返回 `candidates[].content.parts[]`，没有异步任务 ID。使用本站 Key 作为 `x-goog-api-key`，根地址不带 `/v1`。原生请求将 `response_format` 放在最外层，选 `url` 或 `b64_json`，省略时取决于线路。URL 可能约 2 小时后失效，请及时保存。Base64 比原文件大约三分之一，8K 多层优先用链接。
+
+```bash
+curl --max-time 900 "$BASE_URL/v1beta/models/gemini-nano-banana-3:generateContent" \
+  -H "x-goog-api-key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{
+    "contents":[{"role":"user","parts":[{"text":"纸雕风格的森林、雾气与远山"}]}],
+    "generationConfig":{"responseModalities":["IMAGE"],"imageConfig":{
+      "imageSize":"8K","aspectRatio":"16:9","layer":true,"layer_max_count":3
+    }},
+    "response_format":"url"
+  }'
+```
+
+流式路径为 `POST /v1beta/models/gemini-nano-banana-3:streamGenerateContent?alt=sse`，请求体相同。逐个读取 `data:` 事件，跳过空行、文字和 `[DONE]`，收集所有图片 part。遇到累计式分片时对重复图片去重。客户端读取超时建议 10 分钟以上。
+
+下面的 Python 示例读取本地原图拆层，并保存所有返回文件。需安装 `requests`，设置 `MEDIA_API_KEY`，可用 `MEDIA_BASE_URL` 指定本站根地址。
+
+```python
+import base64
+import os
+from pathlib import Path
+import requests
+
+root = os.getenv("MEDIA_BASE_URL", "https://api.zicc.cc").rstrip("/")
+model = "gemini-nano-banana-3"
+
+def picture(filename, mime, kind=None):
+    part = {"inlineData": {"mimeType": mime, "data": base64.b64encode(Path(filename).read_bytes()).decode()}}
+    if kind:
+        part["imageMetadata"] = {"referenceType": kind}
+    return part
+
+parts = [picture("poster.png", "image/png"), {"text": "保持原图内容和位置不变"}]
+config = {"imageSize": "2K", "layer": True, "layer_max_count": 4}
+response = requests.post(
+    f"{root}/v1beta/models/{model}:generateContent",
+    headers={"x-goog-api-key": os.environ["MEDIA_API_KEY"]},
+    json={"contents": [{"role": "user", "parts": parts}],
+          "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": config},
+          "response_format": "url"},
+    timeout=(15, 900),
+)
+response.raise_for_status()
+body = response.json()
+if "error" in body:
+    raise RuntimeError(body["error"])
+extensions = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/svg+xml": "svg"}
+count = 0
+for candidate in body.get("candidates", []):
+    for part in candidate.get("content", {}).get("parts", []):
+        item = part.get("inlineData") or part.get("fileData") or {}
+        ext = extensions.get(item.get("mimeType"))
+        if not ext or part.get("thought"):
+            continue
+        if item.get("data"):
+            data = base64.b64decode(item["data"])
+        elif item.get("fileUri"):
+            # 下载文件时不要附带本站 API Key。
+            asset = requests.get(item["fileUri"], timeout=(15, 180))
+            asset.raise_for_status()
+            data = asset.content
+        else:
+            continue
+        if data.startswith(b"\xff\xd8\xff"):
+            ext = "jpg"
+        elif data.startswith(b"\x89PNG"):
+            ext = "png"
+        count += 1
+        Path(f"output-{count:02}.{ext}").write_bytes(data)
+if not count:
+    raise RuntimeError("没有返回图片，请检查审核结果和请求参数")
+```
+
+替换上例的 `parts` 与 `config` 即可切换功能。参考图链接与本地图片可在普通生成和 PNG 拆层时混用。
+
+```python
+# 公开链接参考图
+parts = [{"fileData": {"mimeType": "image/png", "fileUri": "https://example.com/product.png"}},
+         {"text": "保留产品外形，改成室外场景"}]
+config = {"imageSize": "8K", "aspectRatio": "4:5"}
+
+# 分层 SVG
+parts = [{"text": "极简蓝色山峰图标，文字 SUMMIT"}]
+config = {"task": "SVG_LAYERING", "imageSize": "1K"}
+
+# 蒙版标记和 inlineData 在同一个 part 里并列
+parts = [picture("base.jpg", "image/jpeg", "BASE_IMAGE"),
+         picture("mask.png", "image/png", "MASK"), {"text": "把杯子改为蓝色磨砂陶瓷"}]
+config = {"imageSize": "2K"}
+```
+
+### Chat 兼容与常见错误
+
+`/v1/chat/completions` 可做普通生图和参考图，图片放在用户消息的 `image_url.url` 中，支持公网地址或 `data:image/png;base64,...`，最多 16 张。返回内容是 Markdown 图片，格式由线路决定。Chat 要求 8K 时使用旧名 `gemini-nano-banana-3-8k`。拆层、SVG 和蒙版请用本站异步任务或原生接口，避免在不支持的协议里丢失字段。
+
+```bash
+curl --max-time 900 "$BASE_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"gemini-nano-banana-3","messages":[{"role":"user","content":[{"type":"text","text":"将参考图改为水彩画"},{"type":"image_url","image_url":{"url":"https://example.com/reference.png"}}]}]}'
+```
+
+遇到 400 请核对模型、档位、层数和图片比例。401 或 403 请检查 Key 和分组权限。内容被拦截时请修改提示词或换图。429 或 503 表示暂时繁忙。已收到任务 ID 时继续查询原任务，避免重复生成。若对象存储不可用，可改用原生接口并自行保存结果。
 
 ## 异步任务与结果
 

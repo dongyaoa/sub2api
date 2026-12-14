@@ -96,12 +96,38 @@ func TestIntelligenceAnthropicArtworkPreservesAnimationOutsideDrawing(t *testing
 	for _, fragment := range []string{
 		`<style>@keyframes pedal{to{transform:rotate(360deg)}}</style><svg><circle/></svg><script>draw()</script>`,
 		`<canvas id="scene"></canvas><script>animate()</script>`,
+		"<STYLE type=\"text/css\">.wing{fill:red}</STYLE>\n<svg></svg>\n<script type=\"module\">drawWings()</script>\n<script>pedal()</script>",
 	} {
-		raw := "\u212a: ```HTML\n" + fragment + "\n```"
+		for _, language := range []string{"HTML", "svg", "XML", ""} {
+			raw := "\u212a: ```" + language + "\r\n" + fragment + "\n```\n说明"
+			require.Contains(t, extractIntelligenceHTML(raw), "<body>"+fragment+"</body>", language)
+		}
+		raw := "画面说明 \u212a\n" + fragment + "\n动画将循环播放。"
 		require.Contains(t, extractIntelligenceHTML(raw), "<body>"+fragment+"</body>")
 	}
 	document := "<HTML><title>\u212a</title><svg></svg></HTML>"
 	require.Equal(t, document, extractIntelligenceHTML("\u212a: "+document))
+}
+
+func TestIntelligenceArtworkKeepsExamplesSeparate(t *testing.T) {
+	const drawing = "<svg></svg><script>pedal()</script>"
+	const example = "<script>example()</script>"
+	for _, raw := range []string{
+		"示例 " + example + "\n作品如下\n" + drawing + "\n另一个示例 " + example,
+		"```js\n" + example + "\n```\n```svg\n" + drawing + "\n```\n```js\n" + example + "\n```",
+	} {
+		got := extractIntelligenceHTML(raw)
+		require.Contains(t, got, "<body>"+drawing+"</body>")
+		require.NotContains(t, got, example)
+	}
+	const document = "<html><body>" + drawing + "</body></html>"
+	const preview = "```svg\n<svg></svg>\n```\n"
+	for _, language := range []string{"html", "html5", "htm", "HTML filename=index.html", ""} {
+		require.Equal(t, document, extractIntelligenceHTML(preview+"```"+language+"\n"+document+"\n```"))
+	}
+	require.Equal(t, document, extractIntelligenceHTML(preview+document))
+	require.Equal(t, document, extractIntelligenceHTML(document+"\n"+preview))
+	require.Empty(t, extractIntelligenceHTML("```html\n<html><body>"+drawing+"\n```"))
 }
 
 func TestIntelligenceAnthropicMalformedOrInterruptedOutputIsNotPublished(t *testing.T) {

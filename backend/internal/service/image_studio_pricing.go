@@ -36,6 +36,10 @@ func resolveImagePricingForAPIKey(ctx context.Context, resolver *ModelPricingRes
 }
 
 func buildImageStudioPricing(ctx context.Context, billing *BillingService, resolver *ModelPricingResolver, apiKey *APIKey, model string, baseMultiplier float64) (*ImageStudioPricing, error) {
+	return quoteImageStudioModel(ctx, billing, resolver, apiKey, model, baseMultiplier, GeminiImageCapabilities(model))
+}
+
+func quoteImageStudioModel(ctx context.Context, billing *BillingService, resolver *ModelPricingResolver, apiKey *APIKey, model string, baseMultiplier float64, profile *ImageStudioCapabilities) (*ImageStudioPricing, error) {
 	if billing == nil || apiKey == nil || apiKey.Group == nil {
 		return nil, errors.New("image pricing is unavailable")
 	}
@@ -47,6 +51,9 @@ func buildImageStudioPricing(ctx context.Context, billing *BillingService, resol
 	if resolver != nil && resolver.channelService != nil {
 		gid := apiKey.Group.ID
 		mapping, _ := resolver.channelService.ResolveChannelMappingAndRestrict(ctx, &gid, model)
+		if profile == nil {
+			profile = GeminiImageCapabilities(mapping.MappedModel, model)
+		}
 		restrictedModel := billingModelForRestriction(mapping.BillingModelSource, model, mapping.MappedModel)
 		if restrictedModel != "" && resolver.channelService.IsModelRestricted(ctx, gid, restrictedModel) {
 			return nil, ErrImageStudioModelNotAllowed
@@ -86,8 +93,12 @@ func buildImageStudioPricing(ctx context.Context, billing *BillingService, resol
 			return quote, nil
 		}
 	}
-	quote.Tiers = make(map[string]ImageStudioTierPrice, 3)
-	for _, size := range []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K} {
+	sizes := []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K}
+	if apiKey.Group.Platform == PlatformGemini && profile != nil {
+		sizes = profile.Resolutions
+	}
+	quote.Tiers = make(map[string]ImageStudioTierPrice, len(sizes))
+	for _, size := range sizes {
 		cost := billing.CalculateImageCost(billingModel, size, 1, groupImagePrices, quote.RateMultiplier)
 		if resolved != nil {
 			gid := apiKey.Group.ID
@@ -111,7 +122,11 @@ func (s *GatewayService) ImageStudioPricing(ctx context.Context, apiKey *APIKey,
 		return nil, errors.New("image pricing is unavailable")
 	}
 	rate := s.ResolveUserGroupRateMultiplier(ctx, apiKey.UserID, apiKey.Group.ID, apiKey.Group.RateMultiplier)
-	return buildImageStudioPricing(ctx, s.billingService, s.resolver, apiKey, model, rate)
+	profile, err := s.ImageStudioProfile(ctx, apiKey.Group, model)
+	if err != nil {
+		return nil, err
+	}
+	return quoteImageStudioModel(ctx, s.billingService, s.resolver, apiKey, model, rate, profile)
 }
 
 func (s *OpenAIGatewayService) ImageStudioPricing(ctx context.Context, apiKey *APIKey, model string) (*ImageStudioPricing, error) {

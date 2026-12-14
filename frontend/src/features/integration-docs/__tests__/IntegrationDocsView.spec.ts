@@ -202,6 +202,23 @@ describe('Integration docs reading and navigation', () => {
     expect(wrapper.findAll('button[aria-controls^="docs-category-"]')).toHaveLength(4)
   })
 
+  it('publishes distinct Banana 3 native and asynchronous contracts in the image chapter', async () => {
+    const category = docCategories.find(item => item.id === 'image')!
+    const section = category.sections.find(item => item.title.includes('Banana 3'))!
+    const { wrapper } = await openDocs({ path: '/integration-docs', query: { category: 'image', section: section.id } })
+    expect(wrapper.get('#docs-section-title').text()).toContain('8K')
+    const snippets = wrapper.findAll('pre code').map(block => block.text())
+    const native = snippets.find(code => code.includes('gemini-nano-banana-3:generateContent') && code.includes('curl'))!
+    const request = JSON.parse(native.split("-d '")[1].split("'")[0])
+    expect(request.generationConfig.imageConfig).toMatchObject({ imageSize: '8K', layer: true, layer_max_count: 3 })
+    expect(request.response_format).toBe('url')
+    expect(snippets.some(code => code.includes('mask=@mask.png') && code.includes('/edits/async'))).toBe(true)
+    expect(snippets.some(code => code.includes('SVG_LAYERING') && code.includes('/generations/async'))).toBe(true)
+    expect(section.markdown).toContain('image/svg+xml')
+    expect(section.markdown).toContain('BASE_IMAGE')
+    expect(section.markdown).not.toContain('yy2img')
+  })
+
   it('copies the complete original code without language labels or button text', async () => {
     const { wrapper } = await openDocs({ path: '/integration-docs', query: { category: 'image' } })
     const codeBlock = wrapper.get('.docs-code-block')

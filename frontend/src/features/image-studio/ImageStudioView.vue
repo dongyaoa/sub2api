@@ -112,9 +112,33 @@
                   :empty-text="t('imageStudio.noModels')"
                 />
               </div>
+            <section v-if="modes.length > 1" class="space-y-2" :aria-label="t('imageStudio.outputMode')">
+              <span class="input-label">{{ t('imageStudio.outputMode') }}</span>
+              <div class="grid gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-800" :class="modes.length === 4 ? 'grid-cols-2' : 'grid-cols-3'">
+                <button
+                  v-for="option in modes" :key="option" type="button" :data-mode="option" :aria-pressed="mode === option"
+                  class="min-h-8 rounded-md px-1 text-xs font-medium transition-colors"
+                  :class="mode === option ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-700 dark:text-primary-300' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'"
+                  :disabled="isWorking" @click="mode = option"
+                >{{ t('imageStudio.modes.' + option) }}</button>
+              </div>
+              <div v-if="mode === 'layers'" class="flex items-center gap-2">
+                <span class="text-xs text-gray-600 dark:text-gray-300">{{ t('imageStudio.layerCount') }}</span>
+                <div class="flex flex-1 gap-1">
+                  <button
+                    v-for="count in layerCounts" :key="count" type="button" :data-layer-count="count"
+                    class="h-8 flex-1 rounded-md border text-xs font-semibold"
+                    :class="layerCount === count ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-950/30 dark:text-primary-300' : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-gray-300'"
+                    :aria-pressed="layerCount === count" :disabled="isWorking" @click="layerCount = count"
+                  >{{ count }}</button>
+                </div>
+              </div>
+              <p v-if="mode !== 'standard'" class="text-xs leading-5 text-gray-500 dark:text-gray-400">{{ t('imageStudio.modeHints.' + mode) }}</p>
+              <p v-if="resolution === '8K'" class="text-xs leading-5 text-amber-700 dark:text-amber-400">{{ t('imageStudio.largeImageHint') }}</p>
+            </section>
             <div v-if="operation === 'edit'">
               <div class="mb-1 flex items-center justify-between gap-2">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('imageStudio.sourceImage') }}</span>
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t(mode === 'mask' ? 'imageStudio.baseImage' : 'imageStudio.sourceImage') }}</span>
                 <span class="text-[11px] text-gray-400">{{ t('imageStudio.sourceImageLimit', { max: maxSourceImages }) }}</span>
               </div>
               <input
@@ -188,6 +212,18 @@
                   <span class="mt-0.5 block text-[11px] opacity-75">{{ t('imageStudio.uploadSourceHint') }}</span>
                 </span>
               </button>
+              <ImageMaskEditor
+                v-if="mode === 'mask'" v-model="maskFile" :base-url="sourcePreviewUrls[0]" :disabled="isWorking"
+              />
+              <details v-else-if="profile" class="mt-2 text-xs text-gray-500 dark:text-gray-400" :open="!!referenceUrls">
+                <summary class="cursor-pointer">{{ t('imageStudio.referenceLinks') }}</summary>
+                <textarea
+                  v-model="referenceUrls" class="input mt-1 text-xs" rows="2" :disabled="isWorking"
+                  :aria-label="t('imageStudio.referenceLinks')" :placeholder="t('imageStudio.linksHint')"
+                />
+                <p v-if="invalidLink" class="mt-1 text-red-600">{{ t('imageStudio.invalidLink') }}</p>
+              </details>
+              <p v-if="referenceCount > maxSourceImages" class="mt-1 text-xs text-red-600">{{ t('imageStudio.sourceImageCountError', { max: maxSourceImages }) }}</p>
             </div>
 
             <div>
@@ -225,7 +261,7 @@
 
             <div class="min-w-0">
               <span class="input-label">{{ t('imageStudio.resolution') }}</span>
-              <div class="grid grid-cols-3 gap-2">
+              <div class="grid gap-2" :style="{ gridTemplateColumns: 'repeat(' + allResolutionTiers.length + ', minmax(0,1fr))' }">
                 <button
                   v-for="tier in allResolutionTiers"
                   :key="tier"
@@ -240,9 +276,15 @@
               </div>
             </div>
 
-            <div class="min-w-0">
-              <span class="input-label">{{ t('imageStudio.aspectRatio') }}</span>
-              <div class="grid grid-cols-4 gap-1.5">
+            <div v-if="mode !== 'mask'" class="min-w-0">
+              <div class="mb-1 flex items-center justify-between gap-2">
+                <span class="input-label">{{ t('imageStudio.aspectRatio') }}</span>
+                <label v-if="canMatchSource" class="flex cursor-pointer items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+                  <input v-model="matchSource" type="checkbox" :disabled="isWorking" class="accent-primary-600" />
+                  {{ t('imageStudio.matchBase') }}
+                </label>
+              </div>
+              <div v-if="!canMatchSource || !matchSource" class="grid grid-cols-4 gap-1.5">
                 <button
                   v-for="option in ratioOptions"
                   :key="option.value"
@@ -257,7 +299,7 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-[minmax(0,1fr)_132px] items-end gap-4">
+            <div v-if="!profile" class="grid grid-cols-[minmax(0,1fr)_132px] items-end gap-4">
               <div class="min-w-0">
                 <label class="input-label" for="image-studio-output-size">{{ t('imageStudio.outputSize') }}</label>
                 <input
@@ -298,7 +340,7 @@
                 <button type="button" class="shrink-0 font-medium underline" @click="loadPricing">{{ t('imageStudio.retryPricing') }}</button>
               </div>
               <p v-else-if="modelPricing?.billing_mode === 'token'" class="text-xs leading-5 text-gray-500 dark:text-gray-400">{{ t('imageStudio.tokenPricingHint') }}</p>
-              <div v-else class="grid grid-cols-3 gap-1.5">
+              <div v-else class="grid gap-1.5" :class="priceTiers.length === 4 ? 'grid-cols-2' : 'grid-cols-3'">
                 <div
                   v-for="price in priceTiers"
                   :key="price.tier"
@@ -386,12 +428,37 @@
               </button>
             </div>
 
-            <div v-else class="flex h-full min-h-0 min-w-0 p-3">
+            <div v-else class="flex h-full min-h-0 min-w-0 flex-col gap-2 p-3">
+              <div v-if="svgFile" class="flex flex-wrap items-center justify-between gap-2 rounded-md bg-primary-50 px-3 py-2 text-xs text-primary-800 dark:bg-primary-950/30 dark:text-primary-200">
+                <span>{{ t(activeImage ? 'imageStudio.svgPreview' : 'imageStudio.svgReady') }}</span>
+                <button type="button" class="inline-flex items-center gap-1 rounded-md bg-primary-600 px-3 py-2 font-medium text-white hover:bg-primary-700" @click="downloadImage(svgFile.url, -1)">
+                  <Icon name="download" size="sm" />{{ t('imageStudio.downloadSvg') }}
+                </button>
+              </div>
+              <div v-if="isLayerResult" class="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600 dark:text-gray-300">
+                <span class="mr-auto">{{ t('imageStudio.layerResult', { count: images.length }) }}</span>
+                <button v-if="images.length > 1" type="button" :disabled="archiving" class="inline-flex items-center gap-1 rounded-md bg-primary-50 px-3 py-1.5 font-medium text-primary-700 dark:bg-primary-950/30 dark:text-primary-300" @click="saveLayers">
+                  <Icon :name="archiving ? 'refresh' : 'download'" size="xs" :class="{ 'animate-spin': archiving }" />
+                  {{ t(archiving ? 'imageStudio.archiving' : 'imageStudio.downloadLayers') }}
+                </button>
+                <button v-if="images.length > 1" type="button" :aria-pressed="showStack" class="rounded-md border border-gray-200 px-3 py-1.5 dark:border-dark-600" @click="showStack = !showStack">
+                  {{ t(showStack ? 'imageStudio.singleLayer' : 'imageStudio.stackLayers') }}
+                </button>
+                <p v-if="showStack" class="w-full text-gray-500 dark:text-gray-400">{{ t('imageStudio.stackHint') }}</p>
+                <p v-if="images.length === 1" class="text-amber-600">{{ t('imageStudio.singleLayerHint') }}</p>
+              </div>
               <div v-if="activeImage" class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
                 <figure class="group flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-gray-200 bg-gray-50 dark:border-dark-700 dark:bg-dark-800">
-                  <div class="studio-single-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-gray-100 dark:bg-dark-950">
+                  <div class="studio-single-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-gray-100 dark:bg-dark-950" :class="{ 'layer-checkerboard': isLayerResult }">
+                    <template v-if="showStack">
+                      <img
+                        v-for="(image, index) in images" v-show="visibleLayers.includes(index)" :key="index"
+                        :src="imageSource(image.url, index)" :alt="resultLabel(index)"
+                        class="absolute inset-0 h-full w-full object-contain" @error="markImageError(index)"
+                      />
+                    </template>
                     <img
-                      v-if="!imageLoadErrors[activeImageIndex]"
+                      v-else-if="!imageLoadErrors[activeImageIndex]"
                       :src="imageSource(activeImage.url, activeImageIndex)"
                       :alt="t('imageStudio.imageAlt', { index: activeImageIndex + 1 })"
                       class="absolute inset-0 h-full w-full object-contain"
@@ -408,7 +475,7 @@
                     </div>
 
                     <button
-                      v-if="images.length > 1"
+                      v-if="!showStack && images.length > 1"
                       type="button"
                       class="absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md bg-black/65 text-white transition-colors hover:bg-black/80"
                       :title="t('imageStudio.previousImage')"
@@ -418,7 +485,7 @@
                       <Icon name="chevronLeft" size="md" />
                     </button>
                     <button
-                      v-if="images.length > 1"
+                      v-if="!showStack && images.length > 1"
                       type="button"
                       class="absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md bg-black/65 text-white transition-colors hover:bg-black/80"
                       :title="t('imageStudio.nextImage')"
@@ -428,7 +495,7 @@
                       <Icon name="chevronRight" size="md" />
                     </button>
 
-                    <div v-if="!imageLoadErrors[activeImageIndex]" class="absolute right-3 top-3 flex gap-2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                    <div v-if="!showStack && !imageLoadErrors[activeImageIndex]" class="absolute right-3 top-3 flex gap-2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                       <button type="button" class="flex h-9 w-9 items-center justify-center rounded-md bg-black/65 text-white hover:bg-black/80" :title="t('imageStudio.createVideo')" @click="createVideoFromImage(activeImage.url)">
                         <Icon name="play" size="sm" />
                       </button>
@@ -441,7 +508,7 @@
                     </div>
                   </div>
                   <figcaption class="flex min-h-11 shrink-0 items-center justify-between gap-3 px-3 py-2">
-                    <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('imageStudio.imagePosition', { current: activeImageIndex + 1, total: images.length }) }}</span>
+                    <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ showStack ? t('imageStudio.stackLayers') : resultLabel(activeImageIndex) }}</span>
                     <span class="text-xs text-gray-400">{{ displayResolution }} · {{ displayRatio }}</span>
                   </figcaption>
                 </figure>
@@ -456,8 +523,8 @@
 
                 <div
                   v-if="images.length > 1"
-                  class="flex h-16 shrink-0 items-center justify-center gap-2 overflow-x-auto"
-                  role="tablist"
+                  class="flex h-16 shrink-0 items-center gap-2 overflow-x-auto"
+                  :role="showStack ? 'group' : 'tablist'"
                   :aria-label="t('imageStudio.resultNavigation')"
                 >
                   <button
@@ -465,11 +532,15 @@
                     :key="'thumbnail-' + image.url + '-' + index"
                     type="button"
                     class="relative h-14 w-16 shrink-0 overflow-hidden rounded-md border-2 bg-gray-100 transition-colors dark:bg-dark-800"
-                    :class="activeImageIndex === index ? 'border-primary-500' : 'border-transparent hover:border-gray-300 dark:hover:border-dark-500'"
-                    :title="t('imageStudio.imagePosition', { current: index + 1, total: images.length })"
-                    :aria-selected="activeImageIndex === index"
-                    role="tab"
-                    @click="selectResultImage(index)"
+                    :class="[
+                      (showStack ? visibleLayers.includes(index) : activeImageIndex === index) ? 'border-primary-500' : 'border-transparent hover:border-gray-300 dark:hover:border-dark-500',
+                      { 'layer-checkerboard': isLayerResult, 'opacity-40': showStack && !visibleLayers.includes(index), 'ml-auto': index === 0, 'mr-auto': index === images.length - 1 },
+                    ]"
+                    :title="resultLabel(index)" :aria-label="resultLabel(index)"
+                    :aria-selected="showStack ? undefined : activeImageIndex === index"
+                    :aria-pressed="showStack ? visibleLayers.includes(index) : undefined"
+                    :role="showStack ? 'button' : 'tab'"
+                    @click="showStack ? toggleLayer(index) : selectResultImage(index)"
                   >
                     <img :src="imageSource(image.url, index)" :alt="t('imageStudio.imageAlt', { index: index + 1 })" class="h-full w-full object-cover" />
                     <span class="absolute bottom-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded bg-black/70 px-1 text-[10px] font-medium text-white">{{ index + 1 }}</span>
@@ -546,7 +617,7 @@
                   <div class="min-w-0 flex-1">
                     <p class="truncate text-xs font-medium text-gray-800 dark:text-gray-200">{{ item.prompt }}</p>
                     <div class="mt-1 truncate text-[11px] text-gray-400">
-                      <span>{{ operationLabel(item.operation) }} · {{ item.resolution }} · {{ item.ratio }}</span>
+                      <span>{{ itemOperationLabel(item) }} · {{ item.resolution }} · {{ itemRatioLabel(item) }}</span>
                     </div>
                   </div>
                 </button>
@@ -570,7 +641,7 @@
     <BaseDialog :show="previewIndex !== null" :title="t('imageStudio.previewTitle')" width="full" @close="previewIndex = null">
       <div v-if="previewImage && activeHistoryItem" class="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div class="relative flex min-h-[280px] min-w-0 items-center justify-center overflow-hidden rounded-xl bg-gray-100 p-3 dark:bg-dark-950">
-          <img :src="previewImage.url" :alt="activeHistoryItem.prompt || t('imageStudio.previewTitle')" class="max-h-[68vh] w-full object-contain" />
+          <img :src="previewImage.url" :alt="activeHistoryItem.prompt || t('imageStudio.previewTitle')" class="max-h-[68vh] w-full object-contain" :class="{ 'layer-checkerboard': isLayerResult }" />
           <div v-if="images.length > 1" class="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full bg-black/70 px-3 py-2 text-xs text-white">
             <button type="button" :aria-label="t('imageStudio.previousImage')" @click="previewIndex = ((previewIndex || 0) - 1 + images.length) % images.length"><Icon name="chevronLeft" size="sm" /></button>
             <span>{{ (previewIndex || 0) + 1 }} / {{ images.length }}</span>
@@ -586,8 +657,8 @@
           <dl class="grid grid-cols-2 gap-x-3 gap-y-4 rounded-lg bg-gray-50 p-3 text-xs dark:bg-dark-800">
             <div><dt class="text-gray-400">{{ t('imageStudio.generatedAt') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ formatHistoryTime(activeHistoryItem.createdAt) }}</dd></div>
             <div><dt class="text-gray-400">{{ t('imageStudio.duration') }}</dt><dd class="mt-1 tabular-nums text-gray-800 dark:text-gray-200">{{ itemDurationLabel(activeHistoryItem) }}</dd></div>
-            <div><dt class="text-gray-400">{{ t('imageStudio.resolution') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ activeHistoryItem.resolution }} · {{ activeHistoryItem.ratio }}</dd></div>
-            <div><dt class="text-gray-400">{{ t('imageStudio.operationMode') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ operationLabel(activeHistoryItem.operation) }}</dd></div>
+            <div><dt class="text-gray-400">{{ t('imageStudio.resolution') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ activeHistoryItem.resolution }} · {{ displayRatio }}</dd></div>
+            <div><dt class="text-gray-400">{{ t('imageStudio.operationMode') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ itemOperationLabel(activeHistoryItem) }}</dd></div>
           </dl>
           <div class="min-h-0">
             <h4 class="mb-2 text-xs font-medium text-gray-500">{{ t('imageStudio.prompt') }}</h4>
@@ -618,6 +689,8 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import ImageMaskEditor from './ImageMaskEditor.vue'
+import { downloadLayerArchive, imageExtension } from './downloads'
 import MediaStudioHeader from '@/features/media-studio/MediaStudioHeader.vue'
 import '@/features/media-studio/workspace.css'
 import { saveVideoStudioImageDraft } from '@/features/video-studio/draft'
@@ -634,6 +707,8 @@ import {
   buildGenerateImageRequest,
   filterImageModels,
   getAspectRatioOptions,
+  getImageModes,
+  imageModeOf,
   getMaxImageQuantity,
   getMaxSourceImageQuantity,
   getOpenAIImageSize,
@@ -650,6 +725,7 @@ import type {
   ImageAspectRatio,
   ImageModel,
   ImageModelPricing,
+  ImageMode,
   ImageQuality,
   ImageResolutionTier,
   ImageStudioError,
@@ -665,6 +741,7 @@ const GEMINI_IMAGE_MODEL_NAMES: Record<string, string> = {
   'gemini-3-pro-image': 'Nano banana Pro',
   'gemini-3-pro-image-preview': 'Nano banana Pro',
   'gemini-3.1-flash-image': 'Nano banana 2',
+  'gemini-nano-banana-3': 'Nano Banana 3',
 }
 
 const { t } = useI18n()
@@ -672,6 +749,11 @@ const router = useRouter()
 const appStore = useAppStore()
 
 const operation = ref<StudioOperation>('generate')
+const mode = ref<ImageMode>('standard')
+const layerCount = ref(4)
+const matchSource = ref(true)
+const maskFile = ref<File | null>(null)
+const referenceUrls = ref('')
 const sourceImageFiles = ref<File[]>([])
 const sourcePreviewUrls = ref<string[]>([])
 const sourceInput = ref<HTMLInputElement | null>(null)
@@ -745,36 +827,82 @@ const qualityOptions = computed<Array<{ value: ImageQuality; label: string }>>((
   { value: 'medium', label: t('imageStudio.qualityMedium') },
   { value: 'high', label: t('imageStudio.qualityHigh') },
 ])
-const allResolutionTiers: ImageResolutionTier[] = ['1K', '2K', '4K']
+const profile = computed(() => platform.value === 'gemini'
+  ? models.value.find(item => item.id === model.value)?.image_capabilities : undefined)
+const modes = computed(() => getImageModes(profile.value, operation.value === 'edit'))
+const canMatchSource = computed(() => operation.value === 'edit' && (mode.value === 'layers' || mode.value === 'svg'))
+const layerCounts = computed(() => Array.from({ length: (profile.value?.max_layers || 1) - 1 }, (_, index) => index + 2))
 const maxQuantity = computed(() => getMaxImageQuantity(platform.value))
-const maxSourceImages = computed(() => getMaxSourceImageQuantity(platform.value))
-const openAI4KEnabled = computed(() => (
-  platform.value === 'openai' &&
-  modelPricing.value?.openai4k_allowed === true
-))
-const resolutionOptions = computed(() => getResolutionOptions(platform.value, openAI4KEnabled.value))
-const ratioOptions = computed(() => getAspectRatioOptions(platform.value))
+const maxSourceImages = computed(() => ['mask', 'svg'].includes(mode.value) ? 1 : getMaxSourceImageQuantity(platform.value))
+const imageUrls = computed(() => profile.value && operation.value === 'edit' && mode.value !== 'mask'
+  ? referenceUrls.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean) : [])
+const referenceCount = computed(() => sourceImageFiles.value.length + imageUrls.value.length)
+const invalidLink = computed(() => imageUrls.value.some(value => {
+  try {
+    const url = new URL(value)
+    return !['https:', 'http:'].includes(url.protocol) || !!url.username || !!url.password
+  } catch { return true }
+}))
+const openAI4KEnabled = computed(() => platform.value === 'openai' && modelPricing.value?.openai4k_allowed === true)
+const resolutionOptions = computed(() => getResolutionOptions(platform.value, openAI4KEnabled.value, profile.value, mode.value))
+const allResolutionTiers = computed<ImageResolutionTier[]>(() => profile.value ? resolutionOptions.value : ['1K', '2K', '4K'])
+const ratioOptions = computed(() => getAspectRatioOptions(platform.value, profile.value))
 const outputSizeLabel = computed(() => platform.value === 'openai'
   ? getOpenAIImageSize(ratio.value, resolution.value).replace('x', ' x ')
-  : resolution.value + ' · ' + ratio.value)
-const priceTiers = computed(() => getImagePriceTiers(modelPricing.value))
-const estimatedCost = computed(() => estimateImageCost(modelPricing.value, resolution.value, quantity.value))
-const images = computed(() => task.value ? extractTaskImageData(task.value) : [])
+  : resolution.value + ' · ' + (mode.value === 'mask' ? t('imageStudio.matchBase') : ratio.value))
+const priceTiers = computed(() => getImagePriceTiers(modelPricing.value).filter(price => allResolutionTiers.value.includes(price.tier)))
+const estimatedUnits = computed(() => mode.value === 'layers' ? layerCount.value : mode.value === 'svg' ? 2 : quantity.value)
+const estimatedCost = computed(() => estimateImageCost(modelPricing.value, resolution.value, estimatedUnits.value))
+const outputs = computed(() => task.value ? extractTaskImageData(task.value) : [])
+const svgFile = computed(() => outputs.value.find(item => item.mimeType === 'image/svg+xml'))
+const images = computed(() => outputs.value.filter(item => item.mimeType !== 'image/svg+xml'))
+const isLayerResult = computed(() => {
+  const item = activeHistoryItem.value
+  if (item?.request.layer) return true
+  const capabilities = item && modelCatalogs.value.get(item.apiKeyId)?.find(model => model.id === item.model)?.image_capabilities
+  return !!capabilities && !svgFile.value && images.value.length > 1
+})
+const showStack = ref(false)
+const visibleLayers = ref<number[]>([])
+watch(activeHistoryId, () => { showStack.value = false })
+watch(showStack, enabled => { if (enabled) visibleLayers.value = images.value.map((_, i) => i) })
+function toggleLayer(index: number) {
+  const layers = visibleLayers.value
+  const position = layers.indexOf(index)
+  if (position < 0) layers.push(index)
+  else if (layers.length > 1) layers.splice(position, 1)
+}
+watch(modes, available => { if (!available.includes(mode.value)) mode.value = 'standard' }, { flush: 'sync' })
+watch([profile, mode], () => {
+  if (loadingModels.value) return
+  if (!resolutionOptions.value.includes(resolution.value)) resolution.value = resolutionOptions.value[0]
+  if (!ratioOptions.value.some(option => option.value === ratio.value)) ratio.value = '1:1'
+  if (!layerCounts.value.includes(layerCount.value)) layerCount.value = Math.min(4, profile.value?.max_layers || 4)
+}, { flush: 'sync' })
+const editDefaultPrompt = computed(() => {
+  if (operation.value !== 'edit') return ''
+  if (mode.value === 'layers') return t('imageStudio.layerPrompt')
+  if (mode.value === 'svg') return t('imageStudio.svgPrompt')
+  return ''
+})
 const activeImage = computed(() => images.value[activeImageIndex.value] || images.value[0] || null)
 const isWorking = computed(() => submitting.value || reusing.value)
 const canGenerate = computed(() => {
-  if (isWorking.value || !model.value.trim() || !prompt.value.trim()) return false
+  if (isWorking.value || !model.value.trim() || !(prompt.value.trim() || editDefaultPrompt.value)) return false
   if (loadingModels.value || loadingPricing.value || !modelPricing.value || pricingError.value) return false
-  if (operation.value === 'edit' && (!supportsImageEditing(platform.value) || (sourceImageFiles.value.length === 0 || sourceImageFiles.value.length > maxSourceImages.value))) return false
+  if (!resolutionOptions.value.includes(resolution.value) || !modes.value.includes(mode.value)) return false
+  if (operation.value === 'edit' && (!supportsImageEditing(platform.value) || referenceCount.value === 0 || referenceCount.value > maxSourceImages.value || invalidLink.value)) return false
+  if (mode.value === 'mask' && !maskFile.value) return false
   return !!selectedKey.value
 })
 const statusOperation = computed<StudioOperation>(() => (
   history.value.find((item) => item.id === activeHistoryId.value)?.operation || operation.value
 ))
 const promptLabel = computed(() => t(operation.value === 'edit' ? 'imageStudio.editPrompt' : 'imageStudio.prompt'))
-const promptPlaceholder = computed(() => t(operation.value === 'edit' ? 'imageStudio.editPromptPlaceholder' : 'imageStudio.promptPlaceholder'))
+const promptPlaceholder = computed(() => editDefaultPrompt.value || t(operation.value === 'edit' ? 'imageStudio.editPromptPlaceholder' : 'imageStudio.promptPlaceholder'))
 const actionButtonLabel = computed(() => {
   if (isWorking.value) return t(operation.value === 'edit' ? 'imageStudio.editing' : 'imageStudio.generating')
+  if (mode.value !== 'standard') return t('imageStudio.actions.' + mode.value)
   return t(operation.value === 'edit' ? 'imageStudio.startEdit' : 'imageStudio.generate')
 })
 const emptyStateTitle = computed(() => t(operation.value === 'edit' ? 'imageStudio.editEmpty' : 'imageStudio.empty'))
@@ -795,7 +923,22 @@ const statusDotClass = computed(() => {
 })
 const previewImage = computed(() => previewIndex.value == null ? null : images.value[previewIndex.value] || null)
 const displayResolution = computed(() => activeHistoryItem.value?.resolution || resolution.value)
-const displayRatio = computed(() => activeHistoryItem.value?.ratio || ratio.value)
+const displayRatio = computed(() => activeHistoryItem.value ? itemRatioLabel(activeHistoryItem.value) : ratio.value)
+
+function itemRatioLabel(item: StudioHistoryItem) {
+  const automatic = item.operation === 'edit' && !item.request.aspect_ratio && imageModeOf(item.request) !== 'standard'
+  return automatic ? t('imageStudio.matchBase') : item.ratio
+}
+
+function itemOperationLabel(item: StudioHistoryItem) {
+  const type = imageModeOf(item.request)
+  return type === 'standard' ? operationLabel(item.operation) : t('imageStudio.modes.' + type)
+}
+
+function resultLabel(index: number) {
+  if (isLayerResult.value && images.value.length > 1) return index === 0 ? t('imageStudio.background') : t('imageStudio.transparentLayer', { index })
+  return t('imageStudio.imagePosition', { current: index + 1, total: images.value.length })
+}
 
 function resetCanvas() {
   activeHistoryId.value = ''
@@ -854,7 +997,7 @@ async function handleKeySelection() {
   if (!selectedKey.value || isWorking.value) return
   rememberKey()
   if (operation.value === 'edit' && !supportsImageEditing(platform.value)) operation.value = 'generate'
-  const normalized = normalizeStudioSelection(platform.value, ratio.value, resolution.value, openAI4KEnabled.value)
+  const normalized = normalizeStudioSelection(platform.value, ratio.value, resolution.value, openAI4KEnabled.value, profile.value, mode.value)
   ratio.value = normalized.ratio
   resolution.value = normalized.resolution
   // Keep the user's uploaded files when changing groups; require explicit removal if over the new limit.
@@ -879,7 +1022,7 @@ function addSourceImages(files: File[]) {
   sourceDragActive.value = false
   if (isWorking.value || files.length === 0) return
 
-  const remaining = maxSourceImages.value - sourceImageFiles.value.length
+  const remaining = maxSourceImages.value - referenceCount.value
   if (remaining <= 0) {
     appStore.showError(t('imageStudio.sourceImageCountError', { max: maxSourceImages.value }))
     return
@@ -918,6 +1061,7 @@ function handleSourceDrop(event: DragEvent) {
 }
 
 function removeSourceImage(index: number) {
+  if (index === 0) maskFile.value = null
   const previewUrl = sourcePreviewUrls.value[index]
   if (previewUrl) URL.revokeObjectURL(previewUrl)
   sourceImageFiles.value.splice(index, 1)
@@ -925,6 +1069,8 @@ function removeSourceImage(index: number) {
 }
 
 function clearSourceImages() {
+  referenceUrls.value = ''
+  maskFile.value = null
   sourcePreviewUrls.value.forEach(url => URL.revokeObjectURL(url))
   sourcePreviewUrls.value = []
   sourceImageFiles.value = []
@@ -997,7 +1143,7 @@ async function loadPricing() {
     const quote = await getImageModelPricing(key.key, selectedModel, controller.signal)
     if (pricingController !== controller || selectedKey.value?.id !== key.id || model.value.trim() !== selectedModel) return
     modelPricing.value = quote
-    const normalized = normalizeStudioSelection(platform.value, ratio.value, resolution.value, openAI4KEnabled.value)
+    const normalized = normalizeStudioSelection(platform.value, ratio.value, resolution.value, openAI4KEnabled.value, profile.value, mode.value)
     ratio.value = normalized.ratio
     resolution.value = normalized.resolution
   } catch (error) {
@@ -1066,20 +1212,27 @@ async function reuseParameters(item: StudioHistoryItem, promptOnly = false) {
       return
     }
     operation.value = item.operation
+    const previousMode = imageModeOf(item.request)
+    mode.value = modes.value.includes(previousMode) ? previousMode : 'standard'
+    matchSource.value = !item.request.aspect_ratio
+    layerCount.value = Math.min(profile.value?.max_layers || 4, item.request.layer_max_count || 4)
     prompt.value = item.prompt
     quality.value = item.request.quality || 'auto'
     quantity.value = Math.min(item.quantity, maxQuantity.value)
-    const normalized = normalizeStudioSelection(platform.value, item.ratio, item.resolution, openAI4KEnabled.value)
+    const normalized = normalizeStudioSelection(platform.value, item.ratio, item.resolution, openAI4KEnabled.value, profile.value, mode.value)
     ratio.value = normalized.ratio
     resolution.value = normalized.resolution
-    if (ratio.value !== item.ratio || resolution.value !== item.resolution) {
+    if (ratio.value !== item.ratio || resolution.value !== item.resolution || mode.value !== previousMode) {
       appStore.showError(t('imageStudio.reuseAdjusted'))
     }
     clearSourceImages()
     if (item.operation === 'edit') {
-      sourceImageFiles.value = (item.sourceFiles || []).slice(0, maxSourceImages.value)
+      const files = item.sourceFiles || []
+      if (mode.value === 'mask') maskFile.value = files[1] || null
+      referenceUrls.value = item.request.image_urls?.join('\n') || ''
+      sourceImageFiles.value = files.slice(0, item.request.mask_edit ? 1 : maxSourceImages.value)
       sourcePreviewUrls.value = sourceImageFiles.value.map(file => URL.createObjectURL(file))
-      if (!sourceImageFiles.value.length) appStore.showError(t('imageStudio.reuploadReferences'))
+      if (!referenceCount.value) appStore.showError(t('imageStudio.reuploadReferences'))
     }
     previewIndex.value = null
   } finally { reusing.value = false }
@@ -1105,7 +1258,12 @@ function currentRequest(): GenerateImageRequest {
   return buildGenerateImageRequest({
     platform: platform.value,
     model: model.value,
-    prompt: prompt.value,
+    prompt: prompt.value.trim() || editDefaultPrompt.value,
+    profile: profile.value,
+    mode: mode.value,
+    layerCount: layerCount.value,
+    imageUrls: imageUrls.value,
+    matchSource: canMatchSource.value && matchSource.value,
     quantity: quantity.value,
     ratio: ratio.value,
     resolution: resolution.value,
@@ -1127,7 +1285,8 @@ async function generateImages() {
     platform: platform.value,
     ratio: ratio.value,
     resolution: resolution.value,
-    sourceFiles: operation.value === 'edit' ? [...sourceImageFiles.value] : [],
+    sourceFiles: operation.value === 'edit'
+      ? [...sourceImageFiles.value, ...(mode.value === 'mask' && maskFile.value ? [maskFile.value] : [])] : [],
   })
 }
 
@@ -1150,6 +1309,7 @@ function openPreview(index: number) {
 
 function selectResultImage(index: number) {
   if (index < 0 || index >= images.value.length) return
+  showStack.value = false
   activeImageIndex.value = index
 }
 
@@ -1192,17 +1352,44 @@ function imageSource(url: string, index: number): string {
   }
 }
 
-async function downloadImage(url: string, index: number) {
-  const filename = 'image-studio-' + Date.now() + '-' + (index + 1) + '.png'
+const archiving = ref(false)
+let archiveController: AbortController | undefined
+async function saveLayers() {
+  if (archiving.value || !activeHistoryItem.value) return
+  const id = activeHistoryItem.value.id
+  archiveController = new AbortController()
+  archiving.value = true
   try {
-    const response = await fetch(url)
+    const archive = await downloadLayerArchive(images.value, archiveController.signal)
+    if (!disposed) saveImageBlob(archive, 'layers-' + id + '.zip')
+  } catch {
+    if (!disposed) appStore.showError(t('imageStudio.archiveFailed'))
+  } finally {
+    archiving.value = false
+    archiveController = undefined
+  }
+}
+
+function saveImageBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  triggerDownload(url, filename)
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+}
+
+async function downloadImage(url: string, index: number) {
+  const name = 'image-studio-' + (activeHistoryItem.value?.id || Date.now()) + '-'
+    + (index === -1 ? 'layers' : isLayerResult.value ? 'layer-' + index : index + 1)
+  const type = index === -1 ? 'image/svg+xml' : images.value[index]?.mimeType
+  try {
+    const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' })
     if (!response.ok) throw new Error(response.statusText)
-    const objectUrl = URL.createObjectURL(await response.blob())
-    triggerDownload(objectUrl, filename)
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+    const blob = await response.blob()
+    saveImageBlob(blob, name + '.' + imageExtension(type || blob.type))
   } catch {
     const anchor = document.createElement('a')
+    if (!/^https?:\/\//i.test(url)) return
     anchor.href = url
+    anchor.download = name + '.' + imageExtension(type)
     anchor.target = '_blank'
     anchor.rel = 'noopener noreferrer'
     anchor.click()
@@ -1248,6 +1435,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   catalogsController.abort()
+  archiveController?.abort()
   modelController?.abort()
   pricingController?.abort()
   if (elapsedTimer) clearInterval(elapsedTimer)
@@ -1256,6 +1444,11 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.layer-checkerboard {
+  background-image: conic-gradient(from 90deg, transparent 25%, rgb(148 163 184 / 20%) 0 50%, transparent 0 75%, rgb(148 163 184 / 20%) 0);
+  background-size: 20px 20px;
+}
+
 .image-studio-panel :deep(.select-trigger) {
   min-height: 40px;
   border-radius: 8px;

@@ -1,9 +1,11 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -17,10 +19,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
 
-const defaultImageMaxDownloadBytes int64 = 32 << 20 // 32 MiB
+const defaultImageMaxDownloadBytes = config.DefaultImageMaxDownloadBytes
 
 // ImageStorage 把图片字节写入对象存储并返回可访问 URL。
 //
@@ -74,7 +77,7 @@ func newImageDownloadHTTPClient(proxy func(*http.Request) (*url.URL, error)) *ht
 	proxied := newImageDownloadBaseTransport(nil)
 	proxied.Proxy = proxy
 	return &http.Client{
-		Timeout:   60 * time.Second,
+		Timeout:   180 * time.Second,
 		Transport: &imageDownloadTransport{direct: direct, proxied: proxied, proxy: proxy, resolvesPrivate: isPrivateOrLoopbackHost},
 	}
 }
@@ -206,7 +209,13 @@ func (u *ImageResultUploader) Rewrite(ctx context.Context, taskID string, result
 		if err != nil {
 			return nil, fmt.Errorf("image %d: %w", i, err)
 		}
+		if string(item["mime_type"]) == `"image/svg+xml"` && contentType != "image/svg+xml" {
+			return nil, fmt.Errorf("image %d: expected a layered SVG file", i)
+		}
 		key := u.buildKey(taskID, i, contentType)
+		if _, ok := item["mime_type"]; ok {
+			item["mime_type"], _ = json.Marshal(contentType)
+		}
 		url, err := u.storage.Save(ctx, key, contentType, data)
 		if err != nil {
 			return nil, fmt.Errorf("image %d: upload to object storage: %w", i, err)
@@ -329,6 +338,9 @@ func (u *ImageResultUploader) download(ctx context.Context, rawURL string) ([]by
 	if limit <= 0 {
 		limit = defaultImageMaxDownloadBytes
 	}
+	if resp.ContentLength > limit {
+		return nil, "", fmt.Errorf("downloaded image exceeds %d bytes", limit)
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("read image body: %w", err)
@@ -337,11 +349,11 @@ func (u *ImageResultUploader) download(ctx context.Context, rawURL string) ([]by
 		return nil, "", fmt.Errorf("downloaded image exceeds %d bytes", limit)
 	}
 	contentType := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
-	if !strings.HasPrefix(contentType, "image/") {
+	if detected := detectedImageContentType(data); detected != "" {
+		contentType = detected
+	} else if !strings.HasPrefix(contentType, "image/") || contentType == "image/svg+xml" {
 		// 声明与嗅探都不是图片时拒绝，避免把任意响应体（内部接口的 JSON/HTML 等）转存给租户。
-		if contentType = detectedImageContentType(data); contentType == "" {
-			return nil, "", errors.New("download image: content is not an image")
-		}
+		return nil, "", errors.New("download image: content is not an image")
 	}
 	return data, contentType, nil
 }
@@ -362,11 +374,30 @@ func detectedImageContentType(data []byte) string {
 	if strings.HasPrefix(ct, "image/") {
 		return ct
 	}
+	// DetectContentType sees SVG as plain text or XML. Read only the root,
+	// never render user-generated SVG markup in the application.
+	if bytes.Contains(data[:min(len(data), 4096)], []byte("<svg")) {
+		decoder := xml.NewDecoder(bytes.NewReader(data))
+		for {
+			token, err := decoder.Token()
+			if err != nil {
+				break
+			}
+			if start, ok := token.(xml.StartElement); ok {
+				if start.Name.Local == "svg" {
+					return "image/svg+xml"
+				}
+				break
+			}
+		}
+	}
 	return ""
 }
 
 func extensionForContentType(ct string) string {
 	switch {
+	case ct == "image/svg+xml":
+		return ".svg"
 	case strings.Contains(ct, "png"):
 		return ".png"
 	case strings.Contains(ct, "jpeg"), strings.Contains(ct, "jpg"):

@@ -260,7 +260,7 @@ func TestIntelligenceOAuthFailureIsNotRetriedAndBodyIsNotPersisted(t *testing.T)
 func TestIntelligenceOAuthResponseCapAndRequestReadLimit(t *testing.T) {
 	svc, _, slots := intelligenceOAuthFixture()
 	svc.oauthForward = intelligenceOAuthForwardFunc(func(ctx context.Context, c *gin.Context, _ *Account, _ []byte) (*OpenAIForwardResult, error) {
-		_, err := ReadUpstreamResponseBody(strings.NewReader(strings.Repeat("x", intelligenceResponseMaxBytes+1)), nil, c, nil)
+		_, err := ReadUpstreamResponseBody(strings.NewReader(strings.Repeat("x", intelligenceStreamMaxBytes+1)), nil, c, nil)
 		require.ErrorIs(t, err, ErrUpstreamResponseBodyTooLarge)
 		_, err = c.Writer.Write(bytes.Repeat([]byte("x"), intelligenceResponseMaxBytes+1))
 		require.ErrorIs(t, err, ErrUpstreamResponseBodyTooLarge)
@@ -278,7 +278,11 @@ func TestIntelligenceOAuthRealGatewayUsesTokenProviderAndAccountProxy(t *testing
 	proxyID := int64(9)
 	accounts.account.ProxyID = &proxyID
 	accounts.account.Proxy = &Proxy{ID: 9, Protocol: "http", Host: "proxy.example", Port: 3128, Status: StatusActive}
-	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"<html><svg>pelican</svg></html>\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":9}}}\n\n"))}}
+	// The upstream stream exceeds 4 MiB, but the compact JSON and artwork do not.
+	heartbeat := ": " + strings.Repeat("x", 1020) + "\n\n"
+	body := strings.Repeat(heartbeat, intelligenceResponseMaxBytes/len(heartbeat)) +
+		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"<html><svg>pelican</svg></html>\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":9}}}\n\n"
+	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}}
 	gateway := newOpenAIImageGenerationControlTestService(upstream)
 	cache := newOpenAITokenCacheStub()
 	cache.tokens[OpenAITokenCacheKey(accounts.account)] = "refreshed-cache-token"

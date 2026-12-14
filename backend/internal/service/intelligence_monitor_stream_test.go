@@ -120,16 +120,93 @@ func TestIntelligenceStreamingSupportsJSONFallbackMultilineDataAndFinalText(t *t
 	}
 }
 
+func TestIntelligenceAstra63LongStreamRetainsOnlyArtwork(t *testing.T) {
+	const artwork = "<html><body><svg><g id='wing'/></svg></body></html>"
+	// Reasoning notifications and repeated per-token metadata can dwarf
+	// the actual assistant text, even when every event is small.
+	event := "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"ignored\",\"padding\":\"" + strings.Repeat("p", 250) + "\"}\n\n"
+	prefix := strings.Repeat(event, intelligenceResponseMaxBytes/len(event)+1)
+	body := prefix + "data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + artwork + "\"}\n\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n"
+	for _, source := range []string{"local_group", "external", "upstream"} {
+		t.Run(source, func(t *testing.T) {
+			repo := &intelligenceTestRepository{}
+			svc := NewIntelligenceMonitorService(repo, nil, nil, nil, nil, nil, nil)
+			if source == "upstream" {
+				svc.encryptor = upstreamTestEncryptor{}
+				svc.upstreams = &upstreamTestRepo{target: &UpstreamTarget{ID: 7, Provider: MonitorProviderOpenAI, Endpoint: "https://8.8.8.8", APIKeyEncrypted: "encrypted:private-fixture-key"}}
+			}
+			calls := 0
+			client := &http.Client{Transport: upstreamModelsTransport(func(req *http.Request) (*http.Response, error) {
+				calls++
+				var payload map[string]any
+				require.NoError(t, json.NewDecoder(req.Body).Decode(&payload))
+				require.Equal(t, "gpt-6.3-astra", payload["model"])
+				require.Equal(t, IntelligenceMonitorPrompt, payload["input"])
+				require.Equal(t, true, payload["stream"])
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			svc.externalClient, svc.localClient = client, client
+			run := &IntelligenceMonitorRun{TestKind: IntelligenceMonitorTestPelican, Model: IntelligenceMonitorAstra63Model, ReasoningEffort: "high", SourceType: source, SourceEndpoint: "https://8.8.8.8", APIMode: MonitorAPIModeResponses, SourceSnapshot: map[string]any{"local_api_key_id": int64(72), "upstream_target_id": int64(7)}}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			run.HTTPStatus, run.RawText, run.Error = svc.generate(ctx, run, "private-fixture-key")
+			require.Empty(t, run.Error)
+			require.Equal(t, 200, *run.HTTPStatus)
+			svc.finishIntelligenceRun(run)
+			require.Equal(t, "succeeded", repo.completed.Status)
+			require.Equal(t, artwork, repo.completed.RawText)
+			require.Equal(t, artwork, repo.completed.HTML)
+			require.Equal(t, 1, calls)
+		})
+	}
+	text, message := readIntelligenceGenerationBody(strings.NewReader(prefix+"data: [DONE]\n\n"), "responses", "text/event-stream", "", false)
+	require.Empty(t, text)
+	require.Contains(t, message, "before completion")
+}
+
 func TestIntelligenceStreamingBoundsWireBytesIncludingCommentsAndWhitespace(t *testing.T) {
 	for _, body := range []string{
 		strings.Repeat(" ", intelligenceResponseMaxBytes+1),
-		strings.Repeat(": heartbeat\n\n", intelligenceResponseMaxBytes/12+1),
 		`{"output_text":"` + strings.Repeat("x", intelligenceResponseMaxBytes) + `"}`,
 		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + strings.Repeat("x", intelligenceResponseMaxBytes) + "\"}\n\n",
 	} {
 		text, message := readIntelligenceGenerationBody(strings.NewReader(body), "responses", "text/event-stream", "", false)
 		require.Empty(t, text)
 		require.Contains(t, message, "4 MiB")
+	}
+	heartbeat := ": " + strings.Repeat("x", 1020) + "\n\n"
+	wire := strings.Repeat(heartbeat, intelligenceStreamMaxBytes/len(heartbeat))
+	text, message := readIntelligenceGenerationBody(strings.NewReader(" "+wire), "responses", "text/event-stream", "", false)
+	require.Empty(t, text)
+	require.Contains(t, message, "16 MiB")
+}
+
+func TestIntelligenceStreamingLimitsEventsAndAccumulatedTextSeparately(t *testing.T) {
+	chunk := strings.Repeat("w", intelligenceResponseMaxBytes/4)
+	multiLine := strings.Repeat("data: "+chunk+"\n", 4) + "\n"
+	text, message := readIntelligenceGenerationBody(strings.NewReader(multiLine), "responses", "text/event-stream", "", false)
+	require.Empty(t, text)
+	require.Contains(t, message, "event exceeded")
+	for _, tc := range []struct{ mode, start, part, end string }{
+		{MonitorAPIModeResponses, "", `{"type":"response.output_text.delta","delta":"` + chunk + `"}`, `{"type":"response.completed","response":{"status":"completed"}}`},
+		{MonitorAPIModeChatCompletions, "", `{"choices":[{"delta":{"content":"` + chunk + `"}}]}`, `{"choices":[{"finish_reason":"stop"}]}`},
+		{IntelligenceMonitorAPIModeMessages, "data: {\"type\":\"message_start\"}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n",
+			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + chunk + `"}}`,
+			"{\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\ndata: {\"type\":\"message_stop\"}"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			read := func(count int) (string, string) {
+				body := tc.start + strings.Repeat("data: "+tc.part+"\n\n", count) + "data: " + tc.end + "\n\n"
+				return readIntelligenceGenerationBody(strings.NewReader(body), tc.mode, "text/event-stream", "", false)
+			}
+			got, issue := read(4)
+			require.Empty(t, issue)
+			require.Len(t, got, intelligenceResponseMaxBytes)
+			got, issue = read(5)
+			require.Empty(t, got)
+			require.Contains(t, issue, "generated text exceeded")
+		})
 	}
 }
 

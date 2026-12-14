@@ -1,4 +1,4 @@
-import type { ImageModelPricing, ImageResolutionTier } from './types'
+import { imageResolutionTiers, type ImageModelPricing, type ImageResolutionTier } from './types'
 
 export interface ImagePriceTier {
   tier: ImageResolutionTier
@@ -11,7 +11,7 @@ export interface ImagePriceTier {
 // Never substitute flat group prices when a model quote is unavailable.
 export function getImagePriceTiers(pricing: ImageModelPricing | null): ImagePriceTier[] {
   if (!pricing?.tiers) return []
-  return (['1K', '2K', '4K'] as ImageResolutionTier[]).flatMap((tier) => {
+  return imageResolutionTiers.flatMap((tier) => {
     const price = pricing.tiers?.[tier]
     if (!price || !Number.isFinite(price.base_price) || !Number.isFinite(price.unit_price)) return []
     return [{

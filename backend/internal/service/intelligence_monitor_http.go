@@ -13,8 +13,6 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-const intelligenceResponseMaxBytes = 4 * 1024 * 1024
-
 func (s *IntelligenceMonitorService) clientAndEndpoint(run *IntelligenceMonitorRun) (*http.Client, string) {
 	if run.SourceType == "local_group" {
 		return s.localClient, s.localEndpoint
@@ -143,21 +141,14 @@ func (s *IntelligenceMonitorService) generate(ctx context.Context, run *Intellig
 }
 
 func extractIntelligenceModelText(raw []byte, mode string, stream bool) (string, string) {
-	return extractIntelligenceModelTextWithKey(raw, mode, stream, "")
+	contentType := "application/json"
+	if stream {
+		contentType = "text/event-stream"
+	}
+	return readIntelligenceGenerationBody(bytes.NewReader(raw), mode, contentType, "", false)
 }
 
-func extractIntelligenceModelTextWithKey(raw []byte, mode string, stream bool, key string) (string, string) {
-	if len(raw) > intelligenceResponseMaxBytes {
-		return "", "generation response exceeded the 4 MiB limit"
-	}
-	// A gateway may assemble OAuth SSE into JSON while preserving the upstream
-	// content type. Valid complete JSON takes precedence over that stale header.
-	if gjson.ValidBytes(raw) {
-		stream = false
-	}
-	if stream || intelligenceLooksLikeSSE(raw) {
-		return readIntelligenceEventStream(bytes.NewReader(raw), mode, key, false)
-	}
+func extractIntelligenceJSONText(raw []byte, mode, key string) (string, string) {
 	if !gjson.ValidBytes(raw) {
 		return "", "generation endpoint did not return valid JSON"
 	}
@@ -190,6 +181,44 @@ func extractIntelligenceModelTextWithKey(raw []byte, mode string, stream bool, k
 }
 
 func extractIntelligenceHTML(raw string) string {
+	// Keep examples separate. Prefer a complete document over any drawing
+	// fragment, and a fenced drawing over SVG mentioned in the surrounding text.
+	var fencedDrawing, plainDrawing string
+	inCode := false
+	for part := range strings.SplitSeq(raw, "```") {
+		fenced := inCode
+		inCode = !inCode
+		if fenced {
+			split := strings.IndexAny(part, "\n<")
+			if split < 0 {
+				continue
+			}
+			if info := strings.Fields(part[:split]); len(info) > 0 {
+				switch strings.ToLower(info[0]) {
+				case "html", "html5", "htm", "svg", "xml":
+				default:
+					continue
+				}
+			}
+			part = part[split:]
+		}
+		artwork, fullDocument := intelligenceArtworkDocument(part)
+		if fullDocument {
+			return artwork
+		}
+		if fenced && fencedDrawing == "" {
+			fencedDrawing = artwork
+		} else if !fenced && plainDrawing == "" {
+			plainDrawing = artwork
+		}
+	}
+	if fencedDrawing != "" {
+		return fencedDrawing
+	}
+	return plainDrawing
+}
+
+func intelligenceArtworkDocument(raw string) (artwork string, fullDocument bool) {
 	text := strings.TrimSpace(raw)
 	// Match ASCII markup without changing byte offsets in Unicode artwork.
 	lowerMarkup := func(r rune) rune {
@@ -199,22 +228,15 @@ func extractIntelligenceHTML(raw string) string {
 		return r
 	}
 	lower := strings.Map(lowerMarkup, text)
-	if start := strings.Index(lower, "```html"); start >= 0 {
-		rest := text[start+7:]
-		if end := strings.Index(rest, "```"); end >= 0 {
-			text = strings.TrimSpace(rest[:end])
-			lower = strings.Map(lowerMarkup, text)
-		}
-	}
 	start := strings.Index(lower, "<!doctype html")
 	if start < 0 {
 		start = strings.Index(lower, "<html")
 	}
 	if start >= 0 {
 		if end := strings.LastIndex(lower, "</html>"); end >= start {
-			return strings.TrimSpace(text[start : end+7])
+			return strings.TrimSpace(text[start : end+7]), true
 		}
-		return ""
+		return "", false
 	}
 	for _, tag := range []string{"svg", "canvas"} {
 		start = strings.Index(lower, "<"+tag)
@@ -223,14 +245,45 @@ func extractIntelligenceHTML(raw string) string {
 		if start < 0 || end < start {
 			continue
 		}
-		// A fragment can place animation styles and scripts beside the drawing.
-		// For a standalone drawing surrounded by prose, keep the drawing itself.
+		// Preserve complete markup fragments, including any layout wrappers.
 		if !strings.HasPrefix(text, "<") || !strings.HasSuffix(text, ">") {
-			text = text[start : end+len(closing)]
+			start, end = intelligenceArtworkBounds(lower, start, end+len(closing))
+			text = text[start:end]
 		}
-		return "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>" + text + "</body></html>"
+		return "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>" + text + "</body></html>", false
 	}
-	return ""
+	return "", false
+}
+
+// A model may put animation code beside the SVG or canvas. Keep only
+// contiguous style/script elements when trimming the surrounding prose.
+func intelligenceArtworkBounds(lower string, start, end int) (int, int) {
+	tags := []string{"style", "script"}
+	for previous := -1; previous != start; {
+		previous = start
+		before := strings.TrimRight(lower[:start], " \t\r\n")
+		for _, tag := range tags {
+			if !strings.HasSuffix(before, "</"+tag+">") {
+				continue
+			}
+			if i := strings.LastIndex(before, "<"+tag); i >= 0 {
+				start = i
+			}
+		}
+	}
+	for previous := -1; previous != end; {
+		previous = end
+		after := strings.TrimLeft(lower[end:], " \t\r\n")
+		for _, tag := range tags {
+			if !strings.HasPrefix(after, "<"+tag) {
+				continue
+			}
+			if _, tail, ok := strings.Cut(after, "</"+tag+">"); ok {
+				end = len(lower) - len(tail)
+			}
+		}
+	}
+	return start, end
 }
 
 func (s *IntelligenceMonitorService) fetchLocalBilling(ctx context.Context, run *IntelligenceMonitorRun, key string) *UpstreamRemoteBillingSnapshot {

@@ -1097,6 +1097,10 @@ func (s *GatewayService) calculateRecordUsageCost(
 	pricingAt time.Time,
 ) *CostBreakdown {
 	var tokenCost *CostBreakdown
+	if result.ImageEndpoint && result.ImageCount == 0 {
+		// An empty/blocked image response must not fall back to a per-request fee.
+		return &CostBreakdown{BillingMode: string(BillingModeImage)}
+	}
 	// 图片生成：渠道定价为 token 计费时走 token 路径，否则走图片计费。
 	// 分组按张计费开关只对专用图片端点生效，混合请求仍按 token 计费。
 	if result.ImageCount > 0 {

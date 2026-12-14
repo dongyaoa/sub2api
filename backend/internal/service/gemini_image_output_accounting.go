@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -10,18 +11,12 @@ import (
 // geminiImageOutputCounterKey 是请求级图片计数器挂在 gin.Context 上的键。
 const geminiImageOutputCounterKey = "gemini_image_output_counter"
 
-// geminiImageOutputCounter 记录一次转发里 Gemini 上游真正回吐的图片数量。
-//
-// 取「单个 payload 内的最大值」而不是累加：Gemini 兼容上游的 SSE 分片可能是
-// 累积式的（同一份内容在后续 chunk 里重复整段回来——本文件同目录的
-// computeGeminiTextDelta 就是为此存在的），逐 chunk 累加会把同一张图算很多次。
-// 计费上宁可少算不可多算，所以用 max 兜底：
-//   - 非流式：整份响应体只观测一次，max 即真实张数；
-//   - 累积式流：最后一个 chunk 含全部图片，max 仍是真实张数；
-//   - 增量式流且多图分散在不同 chunk：会低估到 1，与改动前的模型名启发式同值，
-//     不构成回退。
+// Keep the largest multiplicity of each image across SSE events. This handles
+// incremental and cumulative streams without retaining large image payloads.
 type geminiImageOutputCounter struct {
 	count int
+	svg   bool
+	seen  map[uint64]int
 }
 
 // beginGeminiImageOutputObservation 在每次 Forward 开头重置计数器。
@@ -55,9 +50,22 @@ func observeGeminiImageOutputs(c *gin.Context, payload []byte) {
 	if counter == nil {
 		return
 	}
-	if count := countGeminiImageOutputs(payload); count > counter.count {
-		counter.count = count
-	}
+	var inEvent map[uint64]int
+	VisitGeminiImageOutputs(payload, func(item GeminiImageOutput) {
+		if counter.seen == nil {
+			counter.seen = make(map[uint64]int)
+		}
+		if inEvent == nil {
+			inEvent = make(map[uint64]int)
+		}
+		key := xxhash.Sum64String(item.Data + item.URL)
+		inEvent[key]++
+		if inEvent[key] > counter.seen[key] {
+			counter.seen[key] = inEvent[key]
+			counter.count++
+		}
+		counter.svg = counter.svg || item.MimeType == "image/svg+xml"
+	})
 }
 
 func observedGeminiImageOutputs(c *gin.Context) int {
@@ -89,46 +97,73 @@ func resolveGeminiImageCount(c *gin.Context, originalModel, mappedModel string) 
 	return 0
 }
 
-// countGeminiImageOutputs 统计一段 Gemini 响应 JSON 里的图片 part。
-// 同时识别 inlineData、fileData 及 SDK/中转使用的 snake_case 字段。
 func countGeminiImageOutputs(payload []byte) int {
-	if len(payload) == 0 || !gjson.ValidBytes(payload) {
-		return 0
-	}
 	count := 0
-	gjson.GetBytes(payload, "candidates").ForEach(func(_, candidate gjson.Result) bool {
+	VisitGeminiImageOutputs(payload, func(GeminiImageOutput) { count++ })
+	return count
+}
+
+type GeminiImageOutput struct {
+	MimeType string
+	Data     string
+	URL      string
+	Text     string
+}
+
+// VisitGeminiImageOutputs keeps native response order. URL adapters may also
+// return Markdown for the same image. Only structured parts are assets.
+func VisitGeminiImageOutputs(payload []byte, visit func(GeminiImageOutput)) {
+	if !gjson.ValidBytes(payload) {
+		return
+	}
+	root := gjson.ParseBytes(payload)
+	if nested := root.Get("response"); nested.IsObject() {
+		root = nested
+	}
+	root.Get("candidates").ForEach(func(_, candidate gjson.Result) bool {
+		var text strings.Builder
 		candidate.Get("content.parts").ForEach(func(_, part gjson.Result) bool {
-			if geminiPartIsImage(part) {
-				count++
+			if part.Get("thought").Bool() {
+				return true
+			}
+			if value := part.Get("text").Str; value != "" && !strings.HasPrefix(strings.TrimSpace(value), "![") && text.Len()+len(value) <= 16384 {
+				_, _ = text.WriteString(value)
+			}
+			if item, ok := geminiImagePart(part); ok {
+				item.Text = strings.TrimSpace(text.String())
+				visit(item)
 			}
 			return true
 		})
 		return true
 	})
-	return count
 }
 
-func geminiPartIsImage(part gjson.Result) bool {
+func geminiImagePart(part gjson.Result) (GeminiImageOutput, bool) {
 	for _, key := range []string{"inlineData", "inline_data", "fileData", "file_data"} {
-		image := part.Get(key)
-		mimeType := image.Get("mimeType")
-		if !mimeType.Exists() {
-			mimeType = image.Get("mime_type")
-		}
-		if !isGeminiInlineImageMIMEType(strings.ToLower(strings.TrimSpace(mimeType.String()))) {
+		partData := part.Get(key)
+		if !partData.IsObject() {
 			continue
 		}
-		data := image.Get("data")
-		if key == "fileData" || key == "file_data" {
-			data = image.Get("fileUri")
-			if !data.Exists() {
-				data = image.Get("file_uri")
-			}
+		mimeType := partData.Get("mimeType").Str
+		if mimeType == "" {
+			mimeType = partData.Get("mime_type").Str
 		}
-		// 只认带有实际数据或 URI 的图片 part；同一个 part 最多计费一次。
-		if data.Type == gjson.String && strings.TrimSpace(data.String()) != "" {
-			return true
+		item := GeminiImageOutput{MimeType: strings.ToLower(strings.TrimSpace(mimeType))}
+		if !isGeminiInlineImageMIMEType(item.MimeType) && item.MimeType != "image/svg+xml" {
+			continue
+		}
+		if key == "fileData" || key == "file_data" {
+			item.URL = strings.TrimSpace(partData.Get("fileUri").Str)
+			if item.URL == "" {
+				item.URL = strings.TrimSpace(partData.Get("file_uri").Str)
+			}
+		} else {
+			item.Data = strings.TrimSpace(partData.Get("data").Str)
+		}
+		if item.Data != "" || item.URL != "" {
+			return item, true
 		}
 	}
-	return false
+	return GeminiImageOutput{}, false
 }

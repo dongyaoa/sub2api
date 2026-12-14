@@ -20,7 +20,7 @@ vi.mock('../api', () => ({
   submitImageEditTask: api.submitEdit,
   getImageTask: api.getTask,
   clearImageTasks: vi.fn(), deleteImageTask: vi.fn(),
-  extractTaskImageData: (task: ImageTask) => (task.result?.data || []).flatMap((image) => image.url ? [{ url: image.url }] : []),
+  extractTaskImageData: (task: ImageTask) => (task.result?.data || []).flatMap((image) => image.url ? [{ url: image.url, mimeType: image.mime_type }] : []),
 }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: api.showError, showSuccess: api.showSuccess }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1 }, isAuthenticated: true }) }))
@@ -74,6 +74,100 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('image studio independent tasks', () => {
+  it('estimates a layer target and renders every received layer even when fewer arrive', async () => {
+    const profile = { resolutions: ['1K', '2K', '4K', '8K'], aspect_ratios: ['1:1', '8:1'], max_layers: 6, svg_layering: true, mask_editing: true }
+    api.listModels.mockResolvedValue({ data: [{ id: 'gemini-nano-banana-3', image_capabilities: profile }, { id: 'gemini-3-pro-image' }] })
+    api.getPricing.mockResolvedValue({ billing_mode: 'image', tiers: {
+      '1K': { base_price: 0.1, unit_price: 0.1 }, '8K': { base_price: 0.25, unit_price: 0.25 },
+    } })
+    const completed = task('layers', 'completed')
+    completed.result = { data: ['bg.jpg', 'alpha.png', 'fg.png'].map(name => ({ url: 'https://images.example/' + name })) }
+    api.submitTask.mockResolvedValue(completed)
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      const button = (text: string) => wrapper.findAll('button').find(button => button.text() === text)!
+      await wrapper.get('[data-mode="layers"]').trigger('click')
+      await wrapper.get('[data-layer-count="6"]').trigger('click')
+      await button('8K').trigger('click')
+      await button('8:1').trigger('click')
+      await wrapper.get('#image-studio-prompt').setValue('Dawn')
+      expect(wrapper.get('button[type="submit"]').text()).toContain('$1.5')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(api.submitTask).toHaveBeenCalledWith('key-1', expect.objectContaining({
+        model: 'gemini-nano-banana-3', layer: true, layer_max_count: 6, n: 1, resolution: '8k', aspect_ratio: '8:1',
+      }), expect.any(AbortSignal))
+      expect(wrapper.text()).toContain('imageStudio.layerResult 3')
+      await button('imageStudio.stackLayers').trigger('click')
+      expect(wrapper.findAll('.studio-single-media img')).toHaveLength(3)
+      await wrapper.get('button[aria-label="imageStudio.transparentLayer 1"]').trigger('click')
+      expect(wrapper.findAll('.studio-single-media img')[1].attributes('style')).toContain('display: none')
+      await button('imageStudio.singleLayer').trigger('click')
+      await wrapper.get('[data-mode="svg"]').trigger('click')
+      expect(button('8K')).toBeUndefined()
+      expect(wrapper.find('[data-layer-count]').exists()).toBe(false)
+      await wrapper.get('#image-studio-model').setValue('gemini-3-pro-image')
+      await flushPromises()
+      expect(wrapper.find('[data-mode]').exists()).toBe(false)
+      expect(button('8K')).toBeUndefined()
+    } finally { wrapper.unmount() }
+  })
+
+  it('previews a raster instead of executing a returned SVG and restores SVG mode from history', async () => {
+    const profile = { resolutions: ['1K', '2K', '4K', '8K'], aspect_ratios: ['1:1'], svg_layering: true }
+    api.listModels.mockResolvedValue({ data: [{ id: 'gemini-nano-banana-3', image_capabilities: profile }] })
+    const historical = task('svg-file', 'completed')
+    historical.metadata = { ...historical.metadata, model: 'gemini-nano-banana-3', task: 'SVG_LAYERING', resolution: '4K' }
+    historical.result = { data: [
+      { url: 'https://images.example/layers.svg', mime_type: 'image/svg+xml' },
+      { url: 'https://images.example/preview.png', mime_type: 'image/png' },
+    ] }
+    api.listTasks.mockResolvedValue({ tasks: [historical], retentionDays: 7 })
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      await wrapper.get('button[title="svg-file"]').trigger('click')
+      expect(wrapper.get('.studio-single-media img').attributes('src')).toContain('preview.png')
+      expect(wrapper.find('img[src*=".svg"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain('imageStudio.downloadSvg')
+      await wrapper.findAll('button').find(button => button.text() === 'imageStudio.reuseParameters')!.trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-mode="svg"]').attributes('aria-pressed')).toBe('true')
+      expect(wrapper.get('button[type="submit"]').text()).toContain('$0.2')
+    } finally { wrapper.unmount() }
+  })
+
+  it('requires a separate mask and does not send a manually selected aspect ratio', async () => {
+    const profile = { resolutions: ['1K', '2K', '4K', '8K'], aspect_ratios: ['1:1'], mask_editing: true }
+    api.listModels.mockResolvedValue({ data: [{ id: 'gemini-nano-banana-3', image_capabilities: profile }] })
+    api.submitEdit.mockResolvedValue(task('mask-result', 'completed'))
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:test')
+      static revokeObjectURL = vi.fn()
+    })
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      await wrapper.findAll('[role="tab"]').find(tab => tab.text() === 'imageStudio.editMode')!.trigger('click')
+      await wrapper.get('[data-mode="mask"]').trigger('click')
+      await wrapper.get('#image-studio-prompt').setValue('Blue cup')
+      const files = [new File(['base'], 'base.jpg', { type: 'image/jpeg' }), new File(['mask'], 'mask.png', { type: 'image/png' })]
+      const inputs = wrapper.findAll('input[type="file"]')
+      expect(inputs).toHaveLength(2)
+      for (const [index, input] of inputs.entries()) {
+        expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+        Object.defineProperty(input.element, 'files', { value: [files[index]], configurable: true })
+        await input.trigger('change')
+      }
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(api.submitEdit).toHaveBeenCalledWith('key-1', files, expect.objectContaining({ mask_edit: true }), expect.any(AbortSignal))
+      expect(api.submitEdit.mock.calls[0][2]).not.toHaveProperty('aspect_ratio')
+    } finally { wrapper.unmount() }
+  })
+
   it('keeps history and polling for a hidden group while selecting an image-capable key', async () => {
     localStorage.setItem('image_studio_last_key_v1:1', '1')
     api.listModels.mockImplementation(async (key: string) => ({ object: 'list', data: key === 'key-1'

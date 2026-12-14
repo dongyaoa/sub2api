@@ -2762,6 +2762,8 @@ func (c *ImagePriceConfig) priceFor(model string, imageSize string) *float64 {
 		return c.Price2K
 	case ImageBillingSize4K:
 		return c.Price4K
+	case ImageBillingSize8K:
+		return nil
 	default:
 		return c.Price2K
 	}
@@ -2788,11 +2790,11 @@ func (s *BillingService) getDefaultImagePrice(model string, imageSize string) fl
 		basePrice = defaultImageGenerationPrice
 	}
 
-	// 2K 尺寸 1.5 倍，4K 尺寸翻倍
+	// 未配置模型价格时沿用现有最高档兜底，8K 专属价由模型定价卡设置。
 	if imageSize == "2K" {
 		return basePrice * 1.5
 	}
-	if imageSize == "4K" {
+	if imageSize == ImageBillingSize4K || imageSize == ImageBillingSize8K {
 		return basePrice * 2
 	}
 
