@@ -856,11 +856,17 @@ export default {
         responsesWebsocketsV2PassthroughHint: '当前已开启自动透传：仅影响 HTTP 透传链路，不影响 WS mode。',
         responsesMode: 'Responses API 支持',
         responsesModeDesc:
-          '仅对 OpenAI API Key 的文本转发链路生效。自动跟随探测结果，强制模式会覆盖自动探测。',
+          '控制 OpenAI API Key 的文本转发路由。自动模式跟随探测结果，强制模式覆盖自动探测。视频理解转发需要可用的 Responses 端点。',
         responsesModeAuto: '自动',
         responsesModeForceResponses: '强制 Responses',
         responsesModeForceChatCompletions: '强制 Chat Completions',
         responsesModeTextDisabledHint: '未启用 Responses / Chat Completions 端点时，此设置不适用。',
+        videoReadForward: '视频理解转发（video_read）',
+        videoReadForwardDesc:
+          '仅适用于自定义地址且兼容 Sub2API 视频读取协议的上游。启用后，网关会把完整 MP4 上传到上游，由上游抽帧并审核内容。仅支持非流式 /v1/responses 请求。',
+        videoReadForwardBaseUrlHint: '请填写上游的自定义 Base URL。使用默认地址 api.openai.com 时，视频理解转发不会生效。',
+        videoReadForwardUnavailable:
+          '当前路由无法处理视频理解请求。请启用文本端点，并确认上游支持 Responses。若自动探测有误，可选择「强制 Responses」。',
         imagesUrlToB64Json: '生图结果 URL 转 base64',
         imagesUrlToB64JsonDesc:
           '仅对 OpenAI API Key 的 Images 非流式响应生效。上游返回的图片缺少 b64_json 但带 url 时，网关下载该 url 并以 base64 回填 b64_json（url 保留），兼容按官方接口实现的客户端；下载失败则原样返回。',

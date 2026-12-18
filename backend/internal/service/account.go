@@ -123,11 +123,10 @@ const (
 	// OpenAIEndpointCapabilityResponses 表示上游确实提供 /v1/responses 端点。
 	// 与其他能力不同：支持状态来自 accounts.extra 的自动探测标记
 	// （openai_responses_supported / openai_responses_mode），而非
-	// credentials["openai_capabilities"] 配置集。仅用于生图意图的 /v1/responses
-	// 调度，避免把请求调度到会在 forward 阶段被降级为 Chat Completions 的账号（#4417）。
+	// credentials["openai_capabilities"] 配置集。生图与视频转发需要原生 Responses，
+	// 避免把请求调度到会在 forward 阶段被降级为 Chat Completions 的账号（#4417）。
 	OpenAIEndpointCapabilityResponses OpenAIEndpointCapability = "responses"
-	// OpenAIEndpointCapabilityCodexVideoRead 要求直连 OpenAI OAuth 凭据（具备 chatgpt_account_id，
-	// 排除 API Key / PAT / Agent Identity / 透传 / 影子账号）用于服务端 video_read 桥接。
+	// OpenAIEndpointCapabilityCodexVideoRead 支持直连 OAuth 桥接或显式启用视频转发的 OpenAI API Key。
 	OpenAIEndpointCapabilityCodexVideoRead OpenAIEndpointCapability = "codex_video_read"
 )
 
@@ -2108,6 +2107,18 @@ func (a *Account) GetOpenAISessionID() string {
 	return strings.TrimSpace(a.GetExtraString("openai_session_id"))
 }
 
+// IsOpenAIVideoReadForwardEnabled requires an explicit upstream destination and
+// an independent opt-in. Never default a staged video upload to api.openai.com.
+func (a *Account) IsOpenAIVideoReadForwardEnabled() bool {
+	if a == nil || a.Platform != PlatformOpenAI || a.Type != AccountTypeAPIKey || a.IsShadow() {
+		return false
+	}
+	enabled, _ := a.Extra[OpenAIVideoReadForwardExtraKey].(bool)
+	base := strings.TrimSpace(a.GetCredential("base_url"))
+	return enabled && base != "" && !isOfficialOpenAIModelsBaseURL(base) &&
+		a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityResponses)
+}
+
 func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapability) bool {
 	if a == nil {
 		return false
@@ -2156,6 +2167,9 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 			!a.IsOpenAIPersonalAccessToken() &&
 			!a.IsOpenAIAgentIdentity()
 	case OpenAIEndpointCapabilityCodexVideoRead:
+		if a.Type == AccountTypeAPIKey {
+			return a.IsOpenAIVideoReadForwardEnabled()
+		}
 		if a.Platform != PlatformOpenAI ||
 			a.Type != AccountTypeOAuth ||
 			a.IsOpenAIPersonalAccessToken() ||

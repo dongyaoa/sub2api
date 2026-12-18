@@ -2315,6 +2315,11 @@
           </div>
           <p class="input-hint">{{ t('admin.accounts.openai.endpointCapabilitiesDesc') }}</p>
         </div>
+        <OpenAIVideoReadForwardField
+          v-model="openAIVideoReadForwardEnabled"
+          :base-url="editBaseUrl"
+          :responses-unavailable="videoReadResponsesUnavailable"
+        />
       </div>
 
       <!-- OpenAI APIKey images: backfill b64_json from url -->
@@ -3621,6 +3626,7 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import OpenAIVideoReadForwardField from '@/components/account/OpenAIVideoReadForwardField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
   applyOpenAIImageSizeTiersToExtra,
@@ -4411,6 +4417,7 @@ const ignoreDefaultTierDowngrade = computed<boolean>(() =>
 const editPlanType = ref<string>('')
 const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
+const openAIVideoReadForwardEnabled = ref(false)
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
@@ -4632,6 +4639,11 @@ const openAIEndpointCapabilityOptions = computed<{ value: OpenAIEndpointCapabili
 ])
 const openAITextGenerationCapabilityEnabled = computed(() =>
   openAIEndpointCapabilities.value.includes('chat_completions')
+)
+const videoReadResponsesUnavailable = computed(() =>
+  !openAITextGenerationCapabilityEnabled.value ||
+  openAIResponsesMode.value === 'force_chat_completions' ||
+  (openAIResponsesMode.value === 'auto' && props.account?.extra?.openai_responses_supported === false)
 )
 
 const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>): OpenAIEndpointCapability[] => {
@@ -4997,6 +5009,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   editPlanType.value = ''
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
+  openAIVideoReadForwardEnabled.value = false
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
   openAICompactModelMappings.value = []
   openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
@@ -5024,6 +5037,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     openAICompactMode.value = (extra?.openai_compact_mode as OpenAICompactMode) || 'auto'
     if (newAccount.type === 'apikey') {
       openAIResponsesMode.value = normalizeOpenAIResponsesMode(extra?.openai_responses_mode)
+      openAIVideoReadForwardEnabled.value = extra?.openai_video_read_forward_enabled === true
       openAIEndpointCapabilities.value = readOpenAIEndpointCapabilities(
         newAccount.credentials as Record<string, unknown> | undefined
       )
@@ -6693,6 +6707,9 @@ const handleSubmit = async () => {
           delete newExtra.openai_responses_mode
         } else {
           newExtra.openai_responses_mode = openAIResponsesMode.value
+        }
+        if (openAIVideoReadForwardEnabled.value || 'openai_video_read_forward_enabled' in newExtra) {
+          newExtra.openai_video_read_forward_enabled = openAIVideoReadForwardEnabled.value
         }
         if (openAIImagesUrlToB64JsonEnabled.value) {
           newExtra.images_url_to_b64_json = true

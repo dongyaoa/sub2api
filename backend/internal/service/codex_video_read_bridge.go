@@ -32,9 +32,11 @@ const (
 	// CodexVideoReadBridgeLegacyExtraKey is the legacy alias for
 	// CodexVideoReadBridgeExtraKey.
 	CodexVideoReadBridgeLegacyExtraKey = "codex_video_read_bridge_enabled"
-	featureKeyCodexVideoReadBridge     = CodexVideoReadBridgeExtraKey
-	openAIVideoGroupOptInCacheTTL      = 5 * time.Second
-	openAIVideoGroupOptInCacheMaxSize  = 1024
+	// OpenAIVideoReadForwardExtraKey permits sending MP4s to this API key's upstream.
+	OpenAIVideoReadForwardExtraKey    = "openai_video_read_forward_enabled"
+	featureKeyCodexVideoReadBridge    = CodexVideoReadBridgeExtraKey
+	openAIVideoGroupOptInCacheTTL     = 5 * time.Second
+	openAIVideoGroupOptInCacheMaxSize = 1024
 	// maxOpenAIVideoTurnResponseBytes bounds a single inference turn's buffered
 	// SSE/JSON response (text, reasoning, and video_read tool call) so one turn
 	// can never claim the general 128 MiB response ceiling.
@@ -258,7 +260,7 @@ func (s *OpenAIGatewayService) isCodexVideoReadBridgeEnabledForGroupID(ctx conte
 // channel and global settings are consulted.
 func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabled(ctx context.Context, account *Account, apiKey *APIKey) bool {
 	if account != nil {
-		if account.Platform != PlatformOpenAI {
+		if account.Platform != PlatformOpenAI || account.Type != AccountTypeOAuth {
 			return false
 		}
 		if override := account.CodexVideoReadBridgeOverride(); override != nil {
@@ -270,6 +272,16 @@ func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabled(ctx context.Context
 		groupID = apiKey.GroupID
 	}
 	return s.isCodexVideoReadBridgeEnabledForGroupID(ctx, groupID)
+}
+
+// IsOpenAIVideoReadEnabled checks a selected account against its own video path.
+// Only direct OAuth accounts inherit the channel and global bridge settings.
+func (s *OpenAIGatewayService) IsOpenAIVideoReadEnabled(ctx context.Context, account *Account, apiKey *APIKey) bool {
+	if !account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityCodexVideoRead) {
+		return false
+	}
+	return account.Type == AccountTypeAPIKey ||
+		(!s.IsOpenAIOAuthRoutedToPlugin(account) && s.IsCodexVideoReadBridgeEnabled(ctx, account, apiKey))
 }
 
 func (s *OpenAIGatewayService) listPersistentOpenAIVideoCandidates(ctx context.Context, groupID *int64) ([]Account, error) {
@@ -330,6 +342,9 @@ func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabledForAPIKey(ctx contex
 			if !acc.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityCodexVideoRead) {
 				continue
 			}
+			if acc.Type == AccountTypeAPIKey {
+				return true, true
+			}
 			if s.IsOpenAIOAuthRoutedToPlugin(acc) {
 				continue
 			}
@@ -379,6 +394,14 @@ func openAIVideoReadAccountBridgeVetoReason(
 ) string {
 	if account == nil {
 		return "account_nil"
+	}
+	if pinned := openaivideo.BoundAccountID(ctx); pinned != 0 && (pinned != account.ID || !account.IsOpenAIApiKey()) {
+		return "video_read_file_bound"
+	}
+	// Both schedulers already verified the independent API key opt-in via
+	// SupportsOpenAIEndpointCapability. OAuth policy does not apply to this path.
+	if account.Type == AccountTypeAPIKey {
+		return ""
 	}
 	scope, hasScope := openAIVideoSchedulingChannelFromContext(ctx)
 	if svc == nil && hasScope {
@@ -430,8 +453,7 @@ func isOpenAIVideoReadModelUnsupportedForAccount(
 }
 
 // OpenAIVideoReadLacksCompatibleCredential reports whether the caller's group
-// has persistently configured OpenAI accounts, none of which is an enabled
-// direct (non-plugin) OAuth credential capable of executing video_read.
+// has persistently configured OpenAI accounts, none of which can run video_read.
 func (s *OpenAIGatewayService) OpenAIVideoReadLacksCompatibleCredential(ctx context.Context, apiKey *APIKey) bool {
 	if s == nil || apiKey == nil {
 		return false
@@ -442,20 +464,16 @@ func (s *OpenAIGatewayService) OpenAIVideoReadLacksCompatibleCredential(ctx cont
 	}
 	for i := range accounts {
 		acc := &accounts[i]
-		if !acc.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityCodexVideoRead) {
-			continue
+		if s.IsOpenAIVideoReadEnabled(ctx, acc, apiKey) {
+			return false
 		}
-		if s.IsOpenAIOAuthRoutedToPlugin(acc) || !s.IsCodexVideoReadBridgeEnabled(ctx, acc, apiKey) {
-			continue
-		}
-		return false
 	}
 	return true
 }
 
 // OpenAIVideoReadSparkModelUnsupported reports whether requestedModel failed
 // video_read account selection solely because every persistently eligible
-// video_read OAuth account in the group maps it to a Spark model (or the
+// video_read account in the group maps it to a Spark model (or the
 // request explicitly targets a Spark model with no non-Spark video candidate).
 func (s *OpenAIGatewayService) OpenAIVideoReadSparkModelUnsupported(ctx context.Context, apiKey *APIKey, requestedModel string) (string, bool) {
 	requestedModel = strings.TrimSpace(requestedModel)
@@ -470,10 +488,7 @@ func (s *OpenAIGatewayService) OpenAIVideoReadSparkModelUnsupported(ctx context.
 	sparkModel := ""
 	for i := range accounts {
 		acc := &accounts[i]
-		if !acc.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityCodexVideoRead) {
-			continue
-		}
-		if s.IsOpenAIOAuthRoutedToPlugin(acc) || !s.IsCodexVideoReadBridgeEnabled(ctx, acc, apiKey) {
+		if !s.IsOpenAIVideoReadEnabled(ctx, acc, apiKey) {
 			continue
 		}
 		hasVideoAccount = true

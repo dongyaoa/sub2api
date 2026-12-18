@@ -1318,6 +1318,29 @@
         </div>
       </div>
 
+      <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between gap-4">
+          <label class="input-label mb-0" for="bulk-edit-openai-video-read-forward-enabled">
+            {{ t('admin.accounts.openai.videoReadForward') }}
+          </label>
+          <input
+            id="bulk-edit-openai-video-read-forward-enabled"
+            v-model="enableOpenAIVideoReadForward"
+            type="checkbox"
+            aria-controls="bulk-edit-openai-video-read-forward-body"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <OpenAIVideoReadForwardField
+          id="bulk-edit-openai-video-read-forward-body"
+          v-model="openAIVideoReadForwardEnabled"
+          hide-label
+          :disabled="!enableOpenAIVideoReadForward"
+          :base-url="enableBaseUrl ? baseUrl : undefined"
+          :responses-unavailable="!openAIResponsesModeApplicable || (enableOpenAIResponsesMode && openAIResponsesMode === 'force_chat_completions')"
+        />
+      </div>
+
       <!-- OpenAI API Key WS mode -->
       <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1702,6 +1725,7 @@ import {
 } from '@/components/account/credentialsBuilder'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import OpenAIVideoReadForwardField from '@/components/account/OpenAIVideoReadForwardField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
   OPENAI_IMAGE_SIZE_TIERS_EXTRA_KEY,
@@ -1873,6 +1897,7 @@ const enableOpenAIIgnoreDefaultServiceTierDowngrade = ref(false)
 const enableOpenAIImageSizeTiers = ref(false)
 const enableOpenAIEndpointCapabilities = ref(false)
 const enableOpenAIResponsesMode = ref(false)
+const enableOpenAIVideoReadForward = ref(false)
 const enableOpenAIWSMode = ref(false)
 const enableOpenAIAPIKeyWSMode = ref(false)
 const enableUpstreamBillingAutoProbe = ref(false)
@@ -1915,6 +1940,7 @@ const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([
   'embeddings'
 ])
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
+const openAIVideoReadForwardEnabled = ref(false)
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const upstreamBillingAutoProbeMode = ref<'enabled' | 'disabled'>('enabled')
@@ -2227,6 +2253,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.openai_responses_flatten_namespaces = openaiFlattenNamespacesEnabled.value
   }
 
+  if (enableOpenAIVideoReadForward.value && allOpenAIAPIKey.value) {
+    ensureExtra().openai_video_read_forward_enabled = openAIVideoReadForwardEnabled.value
+  }
+
   if (applyOpenAILongContextBilling) {
     const extra = ensureExtra()
     extra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
@@ -2480,6 +2510,7 @@ const handleSubmit = async () => {
     (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
     (enableOpenAIResponsesMode.value && allOpenAIAPIKey.value) ||
+    (enableOpenAIVideoReadForward.value && allOpenAIAPIKey.value) ||
     enableModelRestriction.value ||
     enableCustomErrorCodes.value ||
     enableInterceptWarmup.value ||
@@ -2663,6 +2694,7 @@ watch(
       enableOpenAIImageSizeTiers.value = false
       enableOpenAIEndpointCapabilities.value = false
       enableOpenAIResponsesMode.value = false
+      enableOpenAIVideoReadForward.value = false
       enableOpenAIWSMode.value = false
       enableOpenAIAPIKeyWSMode.value = false
       enableUpstreamBillingAutoProbe.value = false
@@ -2689,6 +2721,7 @@ watch(
       openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openAIResponsesMode.value = 'auto'
+      openAIVideoReadForwardEnabled.value = false
       modelRestrictionMode.value = 'whitelist'
       allowedModels.value = []
       modelMappings.value = []

@@ -748,6 +748,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		requiredTransport = service.OpenAIUpstreamTransportHTTPSSE
 	}
 	videoSkippedIncompatible := false
+	videoReselected := false
 	imageSizeRouted := imageIntent && requestPlatform == service.PlatformOpenAI
 	imageSize := ""
 	if imageSizeRouted {
@@ -805,6 +806,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)),
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
+			if videoRead && openaivideo.BoundAccountID(selectionCtx) != 0 {
+				markOpsRoutingCapacityLimited(c)
+				h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "server_error", "The upstream holding this video is unavailable for the requested model. Retry later or stage a new file.", streamStarted)
+				return
+			}
 			if videoRead && lastFailoverErr == nil && videoSkippedIncompatible {
 				h.handleStreamingAwareError(c, http.StatusUnprocessableEntity, "invalid_request_error", openaivideo.ErrUnsupported.Error(), streamStarted)
 				return
@@ -874,7 +880,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			zap.Float64("load_skew", scheduleDecision.LoadSkew),
 		)
 		account := selection.Account
-		if videoRead && (!h.gatewayService.IsCodexVideoReadBridgeEnabled(selectionCtx, account, apiKey) || h.gatewayService.IsOpenAIOAuthRoutedToPlugin(account)) {
+		if videoRead && !h.gatewayService.IsOpenAIVideoReadEnabled(selectionCtx, account, apiKey) {
 			failedAccountIDs[account.ID] = struct{}{}
 			if selection.ReleaseFunc != nil {
 				selection.ReleaseFunc()
@@ -1055,6 +1061,12 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			}
 			return h.gatewayService.Forward(forwardCtx, c, account, monitorBody)
 		}()
+		// Another reader may have finished the first upload while this attempt
+		// waited for a slot. Re-select the winning account before sending bytes.
+		if videoRead && errors.Is(err, openaivideo.ErrBoundElsewhere) && !videoReselected {
+			videoReselected = true
+			continue
+		}
 		if videoSlotErr != nil {
 			h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "server_error", videoSlotErr.Error(), streamStarted)
 			return

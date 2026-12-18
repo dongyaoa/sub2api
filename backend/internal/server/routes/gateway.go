@@ -784,7 +784,7 @@ func compositeTargetPlatformMiddleware(
 					return
 				}
 			} else if isVideoReadEnabled != nil && isCompositePoolResponsesVideoRead(c, decision, body) && isVideoReadEnabled(c.Request.Context(), apiKey) {
-				// 服务端 video_read 桥接仅支持直连 OpenAI OAuth 账号：跨族候选池收窄到 openai，
+				// 服务端 video_read 支持直连 OAuth 桥接和显式启用的 API Key 转发，候选池收窄到 OpenAI，
 				// 避免落入通用网关或其他不具备服务端视频抽帧能力的平台。
 				decision.CandidatePlatforms = openAIOnlyCandidatePlatforms(decision.CandidatePlatforms)
 				if len(decision.CandidatePlatforms) == 0 {

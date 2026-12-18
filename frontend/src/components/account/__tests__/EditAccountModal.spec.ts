@@ -1213,6 +1213,38 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('upstream_request_id_header')
   })
 
+  it.each([false, true])('edits API key video_read forwarding from %s without changing unrelated settings', async (enabled) => {
+    const account = buildAccount()
+    account.credentials.base_url = 'https://relay.example/v1'
+    account.extra = { openai_video_read_forward_enabled: enabled, unrelated_setting: 'keep' }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+
+    const wrapper = mountModal(account)
+    const toggle = wrapper.get('[data-testid="openai-video-read-forward-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe(String(enabled))
+    await toggle.trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra).toMatchObject({ openai_video_read_forward_enabled: !enabled, unrelated_setting: 'keep' })
+    expect(extra).not.toHaveProperty('codex_video_read_bridge')
+  })
+
+  it('warns when video_read forwarding lacks a Responses endpoint without changing the route', async () => {
+    const account = buildAccount()
+    account.extra = { openai_video_read_forward_enabled: true, openai_responses_supported: false }
+    const wrapper = mountModal(account)
+    const warning = '[data-testid="openai-video-read-forward-unavailable"]'
+    expect(wrapper.find(warning).exists()).toBe(true)
+    await wrapper.get('[data-testid="openai-responses-mode-select"]').setValue('force_chat_completions')
+    expect(wrapper.find(warning).exists()).toBe(true)
+    await wrapper.get('[data-testid="openai-responses-mode-select"]').setValue('force_responses')
+    expect(wrapper.find(warning).exists()).toBe(false)
+    await wrapper.get('[data-testid="openai-endpoint-capability-chat_completions"]').setValue(false)
+    expect(wrapper.find(warning).exists()).toBe(true)
+  })
+
   it('writes images_url_to_b64_json into extra when toggled on', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()
@@ -1879,12 +1911,14 @@ describe('EditAccountModal', () => {
     const wrapper = mountModal(account)
     expect(wrapper.text()).toContain('admin.accounts.openai.codexVideoReadBridge')
     expect(wrapper.text()).toContain('admin.accounts.openai.codexVideoReadBridgeBadgeEnabled')
+    expect(wrapper.find('[data-testid="openai-video-read-forward-toggle"]').exists()).toBe(false)
 
     await wrapper.get('button[data-testid="codex-video-read-bridge-disabled"]').trigger('click')
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.codex_video_read_bridge).toBe(false)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_video_read_forward_enabled')
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('codex_video_read_bridge_enabled')
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai).toEqual({ keep_me: 'ok' })
 

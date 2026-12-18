@@ -108,7 +108,16 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 	if !matched {
 		return false, nil, false
 	}
+	owner, ownerOK := videoCallerOwner(subject, apiKey)
+	store := h.gatewayService.VideoStore()
 	if !h.gatewayService.IsCodexVideoReadBridgeEnabledForAPIKey(c.Request.Context(), apiKey) {
+		// A live local ID must never fall through to ordinary Responses when
+		// the last eligible account is disabled after staging.
+		if store.HasFile(owner, ownerOK, fileID) {
+			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
+			h.errorResponse(c, http.StatusServiceUnavailable, "server_error", "Video reading is no longer enabled for this file")
+			return true, nil, true
+		}
 		return false, nil, false
 	}
 	if legacyCompact || nativeV2 {
@@ -123,9 +132,7 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", refErr.Error())
 		return true, nil, true
 	}
-	owner, ownerOK := videoCallerOwner(subject, apiKey)
-	store := h.gatewayService.VideoStore()
-	videoBytes, releaseFileLease, found := store.Acquire(owner, ownerOK, fileID)
+	ctx, releaseFileLease, found := store.AcquireContext(c.Request.Context(), owner, ownerOK, fileID)
 	if !found {
 		h.errorResponse(c, http.StatusNotFound, "invalid_request_error", "Video file not found")
 		return true, nil, true
@@ -134,7 +141,7 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 		if releaseFileLease != nil {
 			releaseFileLease()
 		}
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "video_read requires an OpenAI OAuth model")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", openaivideo.ErrUnsupported.Error())
 		return true, nil, true
 	}
 	releaseAll := sync.OnceFunc(func() {
@@ -142,7 +149,6 @@ func (h *OpenAIGatewayHandler) prepareResponsesVideoRead(
 			releaseFileLease()
 		}
 	})
-	ctx := openaivideo.WithFile(c.Request.Context(), fileID, videoBytes)
 	ctx = openaivideo.WithClientModel(ctx, clientRequestedModel(c, reqModel))
 	if h.securityAuditCoordinator != nil || h.contentModerationService != nil {
 		ctx = openaivideo.WithFrameModerator(ctx, h.buildVideoFrameModerator(c, reqLog, apiKey, subject, reqModel))

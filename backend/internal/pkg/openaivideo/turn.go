@@ -25,8 +25,9 @@ type (
 type FrameModeratorFunc func(ctx context.Context, frames []string) error
 
 type stagedFile struct {
-	id   string
-	data []byte
+	id      string
+	data    []byte
+	forward *forwardFile
 }
 
 // WithFile attaches a caller-verified staged video file to ctx without placing

@@ -446,6 +446,7 @@ describe('BulkEditAccountModal', () => {
     expect(mixed.find('#bulk-edit-openai-long-context-billing-enabled').exists()).toBe(false)
     expect(mixed.find('#bulk-edit-openai-endpoint-capabilities-enabled').exists()).toBe(false)
     expect(mixed.find('#bulk-edit-openai-responses-mode-enabled').exists()).toBe(false)
+    expect(mixed.find('#bulk-edit-openai-video-read-forward-enabled').exists()).toBe(false)
   })
 
   it('端点能力与 Responses 路由仅对全部 OpenAI API Key 目标展示', () => {
@@ -463,6 +464,32 @@ describe('BulkEditAccountModal', () => {
     })
     expect(oauth.find('#bulk-edit-openai-endpoint-capabilities-enabled').exists()).toBe(false)
     expect(oauth.find('#bulk-edit-openai-responses-mode-enabled').exists()).toBe(false)
+    expect(oauth.find('#bulk-edit-openai-video-read-forward-enabled').exists()).toBe(false)
+  })
+
+  it.each([true, false])('批量修改 OpenAI API Key 视频理解转发为 %s 时仅提交独立开关', async (enabled) => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    const toggle = wrapper.get('[data-testid="openai-video-read-forward-toggle"]')
+    expect(toggle.attributes('disabled')).toBeDefined()
+    await wrapper.get('#bulk-edit-openai-video-read-forward-enabled').setValue(true)
+    if (enabled) await toggle.trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_video_read_forward_enabled: enabled }
+    })
+  })
+
+  it('批量勾选后改选混合类型时不写入视频理解转发配置', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-openai-video-read-forward-enabled').setValue(true)
+    await wrapper.get('[data-testid="openai-video-read-forward-toggle"]').trigger('click')
+    await wrapper.setProps({ selectedTypes: ['apikey', 'oauth'] })
+    expect(wrapper.find('#bulk-edit-openai-video-read-forward-enabled').exists()).toBe(false)
+    await wrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], { status: 'active' })
   })
 
   it('长上下文设置独立启用并提交布尔值', async () => {

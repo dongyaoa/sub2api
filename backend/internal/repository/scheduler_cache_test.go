@@ -114,6 +114,23 @@ func TestSchedulerMetadataAccountKeepsOpenAIVideoReadBridgeProjection(t *testing
 	require.False(t, *disabledOverride)
 }
 
+func TestSchedulerMetadataAccountKeepsOpenAIVideoReadForwardProjection(t *testing.T) {
+	account := service.Account{
+		ID: 27, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+		Credentials: map[string]any{"base_url": "https://video.test/v1"},
+		Extra:       map[string]any{service.OpenAIVideoReadForwardExtraKey: true},
+	}
+	_, payload, err := marshalSchedulerCacheAccount(account)
+	require.NoError(t, err)
+	var metadata service.Account
+	require.NoError(t, json.Unmarshal([]byte(payload), &metadata))
+	require.True(t, metadata.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityCodexVideoRead))
+
+	account.Extra["openai_responses_mode"] = "force_chat_completions"
+	chatOnly := buildSchedulerMetadataAccount(account)
+	require.False(t, chatOnly.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityCodexVideoRead))
+}
+
 func TestSchedulerMetadataAccountKeepsProArgonQuotaIsolation(t *testing.T) {
 	account := service.Account{
 		ID: 25, Platform: service.PlatformAntigravity, Type: service.AccountTypeOAuth,

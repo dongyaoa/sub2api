@@ -224,6 +224,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       },
     })
     expect(createAccountMock.mock.calls[0]?.[0]?.credentials).not.toHaveProperty('openai_capabilities')
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra).not.toHaveProperty('openai_video_read_forward_enabled')
   })
 
   beforeEach(() => {
@@ -399,6 +400,28 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
     expect(createAccountMock).toHaveBeenCalledTimes(1)
     expect(createAccountMock.mock.calls[0]?.[0]?.extra?.upstream_request_id_header).toBe('X-Oneapi-Request-Id')
+  })
+
+  it('opts in to upstream video_read only for OpenAI API keys', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.find('[data-testid="openai-video-read-forward-toggle"]').exists()).toBe(false)
+    await selectButtonByText(wrapper, 'API Key')
+    const toggle = wrapper.get('[data-testid="openai-video-read-forward-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await toggle.trigger('click')
+    expect(wrapper.text()).toContain('admin.accounts.openai.videoReadForwardBaseUrlHint')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('video account')
+    await wrapper.get('input[placeholder="https://api.openai.com"]').setValue('https://relay.example/v1')
+    expect(wrapper.text()).not.toContain('admin.accounts.openai.videoReadForwardBaseUrlHint')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    const extra = createAccountMock.mock.calls[0]?.[0]?.extra
+    expect(extra?.openai_video_read_forward_enabled).toBe(true)
+    expect(extra).not.toHaveProperty('codex_video_read_bridge')
+    expect(extra).not.toHaveProperty('openai_responses_mode')
   })
 
   it('omits images_url_to_b64_json from extra by default', async () => {

@@ -144,6 +144,7 @@ type ownerUsage struct {
 }
 
 type storedFile struct {
+	forward  *forwardFile
 	owner    OwnerHash
 	data     []byte
 	size     int64 // accounted bytes (buffer capacity)
@@ -992,6 +993,7 @@ func (s *Store) commit(owner OwnerHash, data []byte, filename string, reserved i
 		return "", nil, false
 	}
 	entry := &storedFile{
+		forward:  &forwardFile{gate: make(chan struct{}, 1)},
 		owner:    owner,
 		data:     data,
 		size:     int64(cap(data)),
@@ -1011,6 +1013,24 @@ func (s *Store) commit(owner OwnerHash, data []byte, filename string, reserved i
 // immediately, while owner and global memory quotas are refunded only after the
 // last active lease is released.
 func (s *Store) Acquire(owner OwnerHash, hasOwner bool, id string) ([]byte, func(), bool) {
+	entry, release, ok := s.acquire(owner, hasOwner, id)
+	if !ok {
+		return nil, nil, false
+	}
+	return entry.data, release, true
+}
+
+// AcquireContext keeps remote file affinity behind the same ownership and
+// lifetime checks as the MP4 bytes. No lookup by untrusted file ID alone.
+func (s *Store) AcquireContext(ctx context.Context, owner OwnerHash, hasOwner bool, id string) (context.Context, func(), bool) {
+	entry, release, ok := s.acquire(owner, hasOwner, id)
+	if !ok {
+		return ctx, nil, false
+	}
+	return context.WithValue(ctx, fileKey{}, stagedFile{id: id, data: entry.data, forward: entry.forward}), release, true
+}
+
+func (s *Store) acquire(owner OwnerHash, hasOwner bool, id string) (*storedFile, func(), bool) {
 	if s == nil || !hasOwner || !validStoreFileID(id) {
 		return nil, nil, false
 	}
@@ -1026,9 +1046,8 @@ func (s *Store) Acquire(owner OwnerHash, hasOwner bool, id string) ([]byte, func
 		return nil, nil, false
 	}
 	entry.refs++
-	data := entry.data
 	s.mu.Unlock()
-	return data, sync.OnceFunc(func() {
+	return entry, sync.OnceFunc(func() {
 		s.releaseLease(entry)
 	}), true
 }
@@ -1045,6 +1064,7 @@ func (s *Store) releaseLease(entry *storedFile) {
 	entry.refs--
 	if entry.refs == 0 && entry.removed {
 		s.retained--
+		entry.forward.close()
 		entry.data = nil
 		s.chargeLocked(entry.owner, -entry.size, -1)
 	}
@@ -1127,6 +1147,7 @@ func (s *Store) removeLocked(id string) {
 		delete(s.files, id)
 		entry.removed = true
 		if entry.refs == 0 {
+			entry.forward.close()
 			entry.data = nil
 			s.chargeLocked(entry.owner, -entry.size, -1)
 		} else {

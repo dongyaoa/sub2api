@@ -25,6 +25,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	defer func() { finishRecentRequest(recentResult != nil && recentResult.SucceededForScheduling(), recentErr) }()
 
 	if openaivideo.File(ctx) != nil {
+		if pinned := openaivideo.BoundAccountID(ctx); pinned != 0 && (account == nil || account.ID != pinned || !account.IsOpenAIApiKey()) {
+			return nil, openaivideo.ErrBoundElsewhere
+		}
+		if account != nil && account.IsOpenAIApiKey() {
+			return s.forwardOpenAIAPIKeyVideoRead(ctx, c, account, body)
+		}
 		return s.forwardOpenAICodexVideoRead(ctx, c, account, body)
 	}
 	beginUpstreamResponseModelObservation(c)
