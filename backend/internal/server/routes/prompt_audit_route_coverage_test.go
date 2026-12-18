@@ -63,6 +63,7 @@ func TestEveryGatewayPOSTRouteIsClassifiedForPromptAuditCoverage(t *testing.T) {
 		"/tools/asr":                 "speech transcription accepts an audio file without a prompt",
 		"/tools/ocr":                 "document recognition accepts a file and a fixed recognition mode",
 		"/custom-voices":             "voice profile management has no model prompt",
+		"/files":                     "temporary MP4 staging upload only; prompt inspection occurs on the referencing model request",
 	}
 
 	unclassified := make([]string, 0)
