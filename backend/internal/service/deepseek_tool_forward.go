@@ -82,9 +82,7 @@ func (s *OpenAIGatewayService) ForwardDeepSeekTool(ctx context.Context, c *gin.C
 	if s == nil || c == nil || c.Request == nil || !SupportsDeepSeekToolAccount(account) {
 		return nil, errors.New("DeepSeek tools require a supported API key account")
 	}
-	switch tool {
-	case "search", "fetch", "ocr", "tts", "asr":
-	default:
+	if _, ok := deepSeekToolTariffs[tool]; !ok {
 		return nil, errors.New("unknown DeepSeek tool")
 	}
 	if ctx == nil {
@@ -93,14 +91,15 @@ func (s *OpenAIGatewayService) ForwardDeepSeekTool(ctx context.Context, c *gin.C
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	model, endpoint := "deepseek-tools-"+tool, "/v1/tools/"+tool
+	model, endpoint := DeepSeekToolModel(tool), "/v1/tools/"+tool
+	upstreamModel := deepSeekToolUpstreamModel(account, model)
 	finish := beginAccountRecentRequest(ctx, c, s.cache, account, model)
 	defer func() { finish(result != nil, forwardErr) }()
 	target, err := s.deepSeekToolURL(account, endpoint)
 	if err != nil {
 		return nil, err
 	}
-	SetOpsUpstreamModel(c, model)
+	SetOpsUpstreamModel(c, upstreamModel)
 	SetActualOpenAIUpstreamEndpoint(c, endpoint)
 	started := time.Now()
 	upstreamCtx := ctx
@@ -159,7 +158,7 @@ func (s *OpenAIGatewayService) ForwardDeepSeekTool(ctx context.Context, c *gin.C
 	}
 	result = &OpenAIForwardResult{
 		RequestID: "deepseek_tool:" + uuid.NewString(), UpstreamHeaders: resp.Header.Clone(),
-		Model: model, BillingModel: model, UpstreamModel: model, UpstreamEndpoint: endpoint,
+		Model: model, BillingModel: model, UpstreamModel: upstreamModel, UpstreamEndpoint: endpoint,
 		DeepSeekToolUsage: &DeepSeekToolUsage{Tool: tool},
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
@@ -240,7 +239,7 @@ func DeepSeekToolInflightEstimate(tool string, body []byte) InflightEstimateRequ
 	case "tts":
 		units = DeepSeekToolTTSCharacters(gjson.GetBytes(body, "text").String())
 	}
-	return InflightEstimateRequest{Model: "deepseek-tools-" + tool, Kind: InflightEstimateDeepSeekTool,
+	return InflightEstimateRequest{Model: DeepSeekToolModel(tool), Kind: InflightEstimateDeepSeekTool,
 		DeepSeekToolUsage: &DeepSeekToolUsage{Tool: tool, Units: float64(units)}}
 }
 
@@ -277,14 +276,51 @@ func deepSeekToolBilledUnits(tool string, data []byte) (float64, bool) {
 	return 0, true
 }
 
-// Only required tool endpoints can bypass DeepSeek's built-in chat-model list.
-// A configured account model allowlist still applies to the synthetic billing IDs.
+// Match exact keys in either spelling before a catch-all. The key authorizes
+// the operation. Only a target naming the same operation can change its label.
+func matchDeepSeekToolMapping(mapping map[string]string, canonical, short string) (source, target string, exact bool) {
+	for _, id := range []string{canonical, short} {
+		if mapped, ok := mapping[id]; ok {
+			return id, mapped, true
+		}
+	}
+	for _, id := range []string{canonical, short} {
+		if mapped, ok := matchWildcardMappingResult(mapping, id); ok {
+			return id, mapped, false
+		}
+	}
+	return "", "", false
+}
+
+// The route selects the operation. Never inject an ID into the provider's
+// payload (which may include its own model option or a multipart file).
+func deepSeekToolUpstreamModel(account *Account, model string) string {
+	canonical, short, ok := deepSeekToolModelIDs(model)
+	if !ok || (account.IsOpenAIPassthroughEnabled() && !account.IsOpenAIPassthroughModelFilterEnabled()) {
+		return model
+	}
+	source, target, _ := matchDeepSeekToolMapping(account.GetModelMapping(), canonical, short)
+	if !account.IsOpenAIPassthroughEnabled() && (target == canonical || target == short) {
+		return target
+	}
+	if source != "" {
+		return source
+	}
+	return canonical
+}
+
+// Aliases apply only to standalone tool requests. A short tool entry must
+// not enable other tools or broaden the account's ordinary chat model list.
 func supportsOpenAIScheduledRequestModel(account *Account, model string, compact bool, capability OpenAIEndpointCapability) bool {
-	if capability == OpenAIEndpointCapabilityDeepSeekTools && account.Platform == PlatformDeepseek && len(account.GetModelMapping()) == 0 {
-		switch model {
-		case "deepseek-tools-search", "deepseek-tools-fetch", "deepseek-tools-ocr", "deepseek-tools-asr", "deepseek-tools-tts":
+	if capability == OpenAIEndpointCapabilityDeepSeekTools {
+		canonical, short, ok := deepSeekToolModelIDs(model)
+		if !ok || account == nil {
+			return false
+		}
+		if account.Platform == PlatformDeepseek && len(account.GetModelMapping()) == 0 {
 			return true
 		}
+		return supportsOpenAIRequestModel(account, canonical, compact) || supportsOpenAIRequestModel(account, short, compact)
 	}
 	return supportsOpenAIRequestModel(account, model, compact)
 }

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -207,6 +208,7 @@ func matchCompositeRoute(routes []CompositeModelRoute, model, endpoint string) (
 		prefixLen      int
 	}
 	candidates := make([]candidate, 0, len(routes))
+	names := modelLookupNames(model)
 	for _, route := range routes {
 		route.Endpoint = normalizeCompositeRouteEndpoint(route.Endpoint)
 		if route.Endpoint != endpoint && route.Endpoint != CompositeRouteEndpointAny {
@@ -222,12 +224,12 @@ func matchCompositeRoute(routes []CompositeModelRoute, model, endpoint string) (
 		prefixLen := len(publicModel)
 		switch route.MatchType {
 		case CompositeRouteMatchExact:
-			if publicModel != model {
+			if !slices.Contains(names, publicModel) {
 				continue
 			}
 			matchStrength = 2
 		case CompositeRouteMatchPrefix:
-			if !strings.HasPrefix(model, publicModel) {
+			if !anyModelHasPrefix(names, publicModel) {
 				continue
 			}
 			matchStrength = 1

@@ -62,6 +62,81 @@ func TestDeepSeekToolForwardAndCharge(t *testing.T) {
 	}
 }
 
+func TestDeepSeekToolAliasFailoverChargesOnlySuccessfulAccount(t *testing.T) {
+	const (
+		canonical = "deepseek-tools-search"
+		short     = "deepseek-search"
+		path      = "/v1/tools/search"
+	)
+	body := []byte(`{"query":"今天的新闻","model":"provider-option","count":1}`)
+	for _, platform := range []string{service.PlatformDeepseek, service.PlatformComposite} {
+		t.Run(platform, func(t *testing.T) {
+			f := newAudioSpeechHandlerFixture(t, service.PlatformDeepseek)
+			f.key.Group.Platform = platform
+			f.key.Group.ModelAllowlist = service.GroupModelAllowlist{Enabled: true, Models: []string{short}}
+			first := &f.accounts.accounts[0]
+			first.Credentials["model_mapping"] = map[string]any{canonical: canonical}
+			second := *first
+			second.ID, second.Priority = 4305, 1
+			second.AccountGroups = []service.AccountGroup{{AccountID: second.ID, GroupID: *f.key.GroupID}}
+			second.Credentials = map[string]any{
+				"api_key": "second-test-key", "base_url": "https://second.example/v1",
+				"model_mapping": map[string]any{short: short},
+			}
+
+			req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			if platform == service.PlatformComposite {
+				first.Platform = service.PlatformOpenAI
+				req = req.WithContext(service.WithCompositeRouteDecision(req.Context(), service.CompositeRouteDecision{
+					Matched: true, GroupID: *f.key.GroupID, PublicModel: canonical,
+					Source: service.CompositeRouteSourceAccountPool, RequiredClaimStrength: service.CompositeClaimExplicit,
+					CandidatePlatforms: []string{service.PlatformDeepseek, service.PlatformOpenAI},
+				}))
+			}
+			f.accounts.accounts = append(f.accounts.accounts, second)
+			f.upstream.respond = func(r *http.Request, attempt int) (*http.Response, error) {
+				require.Equal(t, path, r.URL.Path)
+				require.Equal(t, 1, f.cache.count(), "one active balance reservation per operation")
+				if attempt == 1 {
+					return audioSpeechHandlerResponse(http.StatusNotFound, "application/json", []byte(`{"error":"not supported"}`)), nil
+				}
+				require.Equal(t, "second.example", r.URL.Host)
+				return audioSpeechHandlerResponse(http.StatusOK, "application/json", []byte(`{"results":[{"title":"news"}]}`)), nil
+			}
+
+			rec := httptest.NewRecorder()
+			deepSeekTestRouter(f, "search").ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, []int64{first.ID, second.ID}, f.upstream.accountIDs)
+			require.Equal(t, [][]byte{body, body}, f.upstream.bodies)
+			require.Len(t, f.billing.commands, 1)
+			charge := f.billing.commands[0]
+			require.Equal(t, second.ID, charge.AccountID)
+			require.Equal(t, canonical, charge.Model)
+			require.InDelta(t, 0.005*f.key.Group.RateMultiplier, charge.BalanceCost, 1e-12)
+			require.Len(t, f.usage.created, 1)
+			log := <-f.usage.created
+			require.Equal(t, canonical, log.RequestedModel)
+			require.NotNil(t, log.UpstreamModel)
+			require.Equal(t, short, *log.UpstreamModel)
+			f.assertReleased(t, 0)
+		})
+	}
+}
+
+func TestDeepSeekToolShortAllowlistDoesNotPermitOtherTools(t *testing.T) {
+	f := newAudioSpeechHandlerFixture(t, service.PlatformDeepseek)
+	f.key.Group.ModelAllowlist = service.GroupModelAllowlist{Enabled: true, Models: []string{"deepseek-search"}}
+	delete(f.accounts.accounts[0].Credentials, "model_mapping")
+	rec := deepSeekToolRequest(f, "fetch", "application/json", []byte(`{"url":"https://example.org","model":"deepseek-search"}`))
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "deepseek-tools-fetch")
+	require.Empty(t, f.upstream.requests)
+	require.Empty(t, f.billing.commands)
+	f.assertReleased(t, 0)
+}
+
 func TestDeepSeekToolFailuresDoNotCharge(t *testing.T) {
 	f := newAudioSpeechHandlerFixture(t, service.PlatformDeepseek)
 	delete(f.accounts.accounts[0].Credentials, "model_mapping")
@@ -183,6 +258,7 @@ func deepSeekTestRouter(f *audioSpeechHandlerFixture, tool string) *gin.Engine {
 		c.Set(string(middleware.ContextKeyAPIKey), f.key)
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: f.key.UserID, Concurrency: 2})
 	})
+	router.Use(middleware.GroupModelAllowlist())
 	router.Use(middleware.RejectConflictingRequestFields())
 	router.POST(path, f.handler.DeepSeekTool(tool))
 	return router

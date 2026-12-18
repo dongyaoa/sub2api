@@ -433,11 +433,11 @@ func (s *ChannelService) subscribeCacheUpdates(ctx context.Context) {
 }
 
 // matchWildcard 在通配符定价中查找匹配项（最先匹配到优先）
-func (c *channelCache) matchWildcard(groupID int64, platform, modelLower string) *ChannelModelPricing {
+func (c *channelCache) matchWildcard(groupID int64, platform string, models []string) *ChannelModelPricing {
 	gpKey := channelGroupPlatformKey{groupID: groupID, platform: platform}
 	wildcards := c.wildcardByGroupPlatform[gpKey]
 	for _, wc := range wildcards {
-		if strings.HasPrefix(modelLower, wc.prefix) {
+		if anyModelHasPrefix(models, wc.prefix) {
 			return wc.pricing
 		}
 	}
@@ -445,11 +445,11 @@ func (c *channelCache) matchWildcard(groupID int64, platform, modelLower string)
 }
 
 // matchWildcardMapping 在通配符映射中查找匹配项（最先匹配到优先）
-func (c *channelCache) matchWildcardMapping(groupID int64, platform, modelLower string) string {
+func (c *channelCache) matchWildcardMapping(groupID int64, platform string, models []string) string {
 	gpKey := channelGroupPlatformKey{groupID: groupID, platform: platform}
 	wildcards := c.wildcardMappingByGP[gpKey]
 	for _, wc := range wildcards {
-		if strings.HasPrefix(modelLower, wc.prefix) {
+		if anyModelHasPrefix(models, wc.prefix) {
 			return wc.target
 		}
 	}
@@ -459,16 +459,19 @@ func (c *channelCache) matchWildcardMapping(groupID int64, platform, modelLower 
 // lookupPricingAcrossPlatforms 在分组平台内查找模型定价。
 // 各平台严格独立，只在本平台内查找（先精确匹配，再通配符）。
 func lookupPricingAcrossPlatforms(cache *channelCache, groupID int64, groupPlatform, modelLower string) *ChannelModelPricing {
-	modelLower = normalizeChannelPricingModelName(modelLower)
-	for _, p := range matchingPlatforms(groupPlatform) {
-		key := channelModelKey{groupID: groupID, platform: p, model: modelLower}
-		if pricing, ok := cache.pricingByGroupModel[key]; ok {
-			return pricing
+	models := modelLookupNames(normalizeChannelPricingModelName(modelLower))
+	platforms := matchingPlatforms(groupPlatform)
+	for _, p := range platforms {
+		for _, model := range models {
+			key := channelModelKey{groupID: groupID, platform: p, model: model}
+			if pricing, ok := cache.pricingByGroupModel[key]; ok {
+				return pricing
+			}
 		}
 	}
 	// 精确查找全部失败，依次尝试通配符匹配
-	for _, p := range matchingPlatforms(groupPlatform) {
-		if pricing := cache.matchWildcard(groupID, p, modelLower); pricing != nil {
+	for _, p := range platforms {
+		if pricing := cache.matchWildcard(groupID, p, models); pricing != nil {
 			return pricing
 		}
 	}
@@ -478,14 +481,18 @@ func lookupPricingAcrossPlatforms(cache *channelCache, groupID int64, groupPlatf
 // lookupMappingAcrossPlatforms 在分组平台内查找模型映射。
 // 逻辑与 lookupPricingAcrossPlatforms 相同：先精确查找，再通配符。
 func lookupMappingAcrossPlatforms(cache *channelCache, groupID int64, groupPlatform, modelLower string) string {
-	for _, p := range matchingPlatforms(groupPlatform) {
-		key := channelModelKey{groupID: groupID, platform: p, model: modelLower}
-		if mapped, ok := cache.mappingByGroupModel[key]; ok {
-			return mapped
+	models := modelLookupNames(modelLower)
+	platforms := matchingPlatforms(groupPlatform)
+	for _, p := range platforms {
+		for _, model := range models {
+			key := channelModelKey{groupID: groupID, platform: p, model: model}
+			if mapped, ok := cache.mappingByGroupModel[key]; ok {
+				return mapped
+			}
 		}
 	}
-	for _, p := range matchingPlatforms(groupPlatform) {
-		if mapped := cache.matchWildcardMapping(groupID, p, modelLower); mapped != "" {
+	for _, p := range platforms {
+		if mapped := cache.matchWildcardMapping(groupID, p, models); mapped != "" {
 			return mapped
 		}
 	}

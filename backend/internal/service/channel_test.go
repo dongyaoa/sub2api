@@ -572,6 +572,28 @@ func TestSupportedModels_DedupAndSort(t *testing.T) {
 	require.Equal(t, "gpt-4o", got[2].Name)
 }
 
+func TestSupportedModels_DeepSeekToolAliases(t *testing.T) {
+	ch := &Channel{
+		ModelPricing: []ChannelModelPricing{
+			{Platform: PlatformDeepseek, Models: []string{"deepseek-search"}, BillingMode: BillingModePerRequest, PerRequestPrice: testPtrFloat64(0.02)},
+			{Platform: PlatformDeepseek, Models: []string{"deepseek-tools-search"}, BillingMode: BillingModePerRequest, PerRequestPrice: testPtrFloat64(0.01)},
+			{Platform: PlatformOpenAI, Models: []string{"deepseek-search"}, BillingMode: BillingModePerRequest, PerRequestPrice: testPtrFloat64(0.03)},
+		},
+	}
+	want := []SupportedModel{
+		{Name: "deepseek-tools-search", Platform: PlatformDeepseek, Pricing: &ch.ModelPricing[1]},
+		{Name: "deepseek-tools-search", Platform: PlatformOpenAI, Pricing: &ch.ModelPricing[2]},
+	}
+	require.Equal(t, want, ch.SupportedModels(), "the price-only catalog must preserve tool-only groups")
+	ch.ModelMapping = map[string]map[string]string{
+		PlatformDeepseek: {"deepseek-search": "deepseek-search"},
+		PlatformOpenAI:   {"deepseek-tools-search": "deepseek-tools-search"},
+	}
+	require.Equal(t, want, ch.SupportedModels(), "mapping aliases must not hide an explicit price")
+	require.Equal(t, []string{"deepseek-search"}, ch.ModelPricing[0].Models)
+	require.Equal(t, "deepseek-search", ch.ModelMapping[PlatformDeepseek]["deepseek-search"])
+}
+
 func TestSupportedModels_NilChannelAndEmpty(t *testing.T) {
 	var nilCh *Channel
 	require.Nil(t, nilCh.SupportedModels())

@@ -52,6 +52,13 @@ func resolveAccountStatsCost(
 	}
 
 	platform := channelService.GetGroupPlatform(ctx, groupID)
+	// Tool aliases can be supplied by different platforms in one composite
+	// group. Use the same platform as the selected account's price card.
+	if platform == PlatformComposite {
+		if _, _, tool := deepSeekToolModelIDs(upstreamModel); tool {
+			platform = channelLookupPlatform(ctx, platform)
+		}
+	}
 
 	// 优先级 1：自定义规则（始终尝试）
 	if cost := tryCustomRules(channel, accountID, groupID, platform, upstreamModel, tokens, requestUnits, reasoningEffort); cost != nil {
@@ -161,36 +168,7 @@ func matchAccountStatsRule(rule *AccountStatsPricingRule, accountID, groupID int
 // findPricingForModel 在定价列表中查找匹配的模型定价。
 // 先精确匹配，再通配符匹配（按配置顺序，先匹配先使用）。
 func findPricingForModel(pricingList []ChannelModelPricing, platform, modelLower string) *ChannelModelPricing {
-	// 精确匹配优先
-	for i := range pricingList {
-		p := &pricingList[i]
-		if !isPlatformMatch(platform, p.Platform) {
-			continue
-		}
-		for _, m := range p.Models {
-			if strings.ToLower(m) == modelLower {
-				return p
-			}
-		}
-	}
-	// 通配符匹配：按配置顺序，先匹配先使用
-	for i := range pricingList {
-		p := &pricingList[i]
-		if !isPlatformMatch(platform, p.Platform) {
-			continue
-		}
-		for _, m := range p.Models {
-			ml := strings.ToLower(m)
-			if !strings.HasSuffix(ml, "*") {
-				continue
-			}
-			prefix := strings.TrimSuffix(ml, "*")
-			if strings.HasPrefix(modelLower, prefix) {
-				return p
-			}
-		}
-	}
-	return nil
+	return matchPricingCard(pricingList, platform, modelLower, strings.ToLower)
 }
 
 // isPlatformMatch 判断平台是否匹配（空平台视为不限平台）。

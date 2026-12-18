@@ -153,7 +153,9 @@ func groupModelAllowlistCandidates(model string) []string {
 		candidates = append(candidates, value)
 	}
 
-	add(model)
+	for _, name := range modelLookupNames(model) {
+		add(name)
+	}
 	add(strings.TrimPrefix(model, "models/"))
 	add(claude.NormalizeModelID(strings.TrimSuffix(model, "-thinking")))
 	add(NormalizeOpenAICompatRequestedModel(model))

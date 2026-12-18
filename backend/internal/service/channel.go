@@ -605,6 +605,18 @@ func (c *Channel) SupportedModels() []SupportedModel {
 	}
 
 	add := func(platform, displayName string, pricing *ChannelModelPricing) {
+		// 用户目录中同一工具只展示一次，优先使用统一计费名的价卡。
+		// 保留纯工具分组的定价入口，不改动账号或渠道的原始配置。
+		if canonical, short, ok := deepSeekToolModelIDs(displayName); ok {
+			displayName = canonical
+			if pidx := idx[platform]; pidx != nil {
+				if card := pidx.byLower[canonical]; card != nil {
+					pricing = card
+				} else if card := pidx.byLower[short]; card != nil {
+					pricing = card
+				}
+			}
+		}
 		key := dedupKey{platform: platform, name: strings.ToLower(displayName)}
 		if _, ok := seen[key]; ok {
 			return

@@ -48,6 +48,65 @@ func TestDeepSeekToolBothSchedulers(t *testing.T) {
 	require.False(t, SupportsDeepSeekToolAccount(acct))
 }
 
+func TestDeepSeekToolAliasScheduling(t *testing.T) {
+	ctx := context.Background()
+	scheduler := &defaultOpenAIAccountScheduler{}
+	for _, tariff := range ListDeepSeekToolTariffs() {
+		t.Run(tariff.Tool, func(t *testing.T) {
+			canonical, short := "deepseek-tools-"+tariff.Tool, "deepseek-"+tariff.Tool
+			for _, platform := range []string{PlatformDeepseek, PlatformOpenAI} {
+				acct := deepSeekTestAccount(platform)
+				acct.Credentials["model_mapping"] = map[string]any{short: short}
+				req := OpenAIAccountScheduleRequest{RequestedModel: canonical, RequiredCapability: OpenAIEndpointCapabilityDeepSeekTools}
+				require.True(t, scheduler.isAccountRequestCompatible(ctx, acct, req))
+				require.True(t, isOpenAICompatibleAccountEligibleForRequestBeforeProfit(ctx, acct, platform, canonical, false, req.RequiredCapability))
+				require.False(t, acct.IsModelSupported(canonical), "no new chat alias")
+				require.Equal(t, short, deepSeekToolUpstreamModel(acct, canonical))
+				require.Equal(t, canonical, DeepSeekToolInflightEstimate(tariff.Tool, nil).Model)
+				require.True(t, IsDeepSeekToolCatalogEntry(short))
+				require.True(t, IsDeepSeekToolCatalogEntry(canonical))
+				require.False(t, IsDeepSeekToolCatalogEntry(short+"-chat"))
+
+				acct.Credentials["model_mapping"] = map[string]any{canonical: short}
+				require.True(t, supportsOpenAIScheduledRequestModel(acct, short, false, req.RequiredCapability))
+				require.Equal(t, short, deepSeekToolUpstreamModel(acct, canonical))
+				acct.Credentials["model_mapping"] = map[string]any{"deepseek-*": "*", short: short}
+				require.Equal(t, short, deepSeekToolUpstreamModel(acct, canonical))
+				acct.Credentials["model_mapping"] = map[string]any{short + "-chat": short}
+				require.False(t, scheduler.isAccountRequestCompatible(ctx, acct, req), "only source keys grant access")
+			}
+		})
+	}
+	require.False(t, IsDeepSeekToolCatalogEntry("deepseek-*"))
+	require.False(t, IsDeepSeekToolCatalogEntry("deepseek-tools-unknown"))
+	require.True(t, IsDeepSeekToolCatalogEntry(" DeepSeek/DEEPSEEK-SEARCH "))
+}
+
+func TestDeepSeekToolCompositeOwnership(t *testing.T) {
+	const canonical, short = "deepseek-tools-search", "deepseek-search"
+	longAccount, shortAccount := deepSeekTestAccount(PlatformOpenAI), deepSeekTestAccount(PlatformDeepseek)
+	longAccount.Credentials["model_mapping"] = map[string]any{canonical: canonical}
+	require.Equal(t, CompositeClaimExplicit, CompositeAccountClaimStrength(shortAccount, canonical), "native empty mapping")
+	shortAccount.Credentials["model_mapping"] = map[string]any{short: short, "*": "*"}
+	require.Equal(t, CompositeClaimExplicit, CompositeAccountClaimStrength(shortAccount, canonical))
+	require.Equal(t, CompositeClaimWildcard, CompositeAccountClaimStrength(shortAccount, "deepseek-tools-fetch"))
+	repo := &compositeOwnershipAccountRepo{accounts: []Account{*longAccount, *shortAccount}}
+	gateway := &GatewayService{accountRepo: repo}
+	resolver := NewCompositeRouteResolver(nil)
+	resolver.SetModelOwnershipResolver(gateway.resolveCompositeModelOwnership)
+	decision, err := resolver.Resolve(context.Background(), 1, canonical, CompositeRouteEndpointAny)
+	require.NoError(t, err)
+	require.Equal(t, CompositeRouteSourceAccountPool, decision.Source)
+	require.ElementsMatch(t, []string{PlatformOpenAI, PlatformDeepseek}, decision.CandidatePlatforms)
+	require.Equal(t, CompositeClaimExplicit, decision.RequiredClaimStrength)
+	route, ok := matchCompositeRoute([]CompositeModelRoute{
+		{PublicModel: "deepseek-", MatchType: CompositeRouteMatchPrefix},
+		{PublicModel: short, MatchType: CompositeRouteMatchExact},
+	}, canonical, CompositeRouteEndpointAny)
+	require.True(t, ok)
+	require.Equal(t, short, route.PublicModel)
+}
+
 func TestDeepSeekToolRelayWithoutEndpointDoesNotCoolChat(t *testing.T) {
 	acct := deepSeekTestAccount(PlatformOpenAI)
 	acct.Credentials["base_url"] = "https://relay.example/proxy/v1/chat/completions"

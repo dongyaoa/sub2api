@@ -51,7 +51,7 @@ func (s *BillingService) calculateDeepSeekToolCost(ctx context.Context, resolver
 		((usage.Tool == "search" || usage.Tool == "fetch") && usage.Units != 1) {
 		return nil, fmt.Errorf("invalid usage for DeepSeek tool %q: %g", usage.Tool, usage.Units)
 	}
-	model := "deepseek-tools-" + usage.Tool
+	model := DeepSeekToolModel(usage.Tool)
 	resolved := &ResolvedPricing{Mode: BillingModePerRequest, DefaultPerRequestPrice: tariff.price}
 	if apiKey != nil {
 		card := matchGroupModelPricing(apiKey.Group, model)

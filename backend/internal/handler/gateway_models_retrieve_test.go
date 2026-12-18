@@ -27,8 +27,11 @@ func requestModelForTest(h *GatewayHandler, group *service.Group, modelID, etag 
 
 func TestGatewayModelsHideDeepSeekTools(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	chatModels := []string{"deepseek-flash", "deepseek-v4-pro", "deepseek-tools-search-chat"}
-	tools := []string{"deepseek-tools-search", "deepseek-tools-fetch", "deepseek-tools-ocr", "deepseek-tools-tts", "deepseek-tools-asr"}
+	chatModels := []string{"deepseek-flash", "deepseek-v4-pro", "deepseek-tools-search-chat", "deepseek-search-chat", "deepseek-ocr-v2"}
+	tools := []string{
+		"deepseek-tools-search", "deepseek-tools-fetch", "deepseek-tools-ocr", "deepseek-tools-tts", "deepseek-tools-asr",
+		"deepseek-search", "deepseek-fetch", "deepseek-ocr", "deepseek-tts", "deepseek-asr", "deepseek/deepseek-search",
+	}
 	for _, tc := range []struct {
 		name      string
 		chats     []string
@@ -36,7 +39,8 @@ func TestGatewayModelsHideDeepSeekTools(t *testing.T) {
 		want      []string
 	}{
 		{name: "account mapping", chats: chatModels, want: chatModels},
-		{name: "explicit group allowlist", chats: chatModels, allowlist: []string{"deepseek-tools-search", "deepseek-v4-pro"}, want: []string{"deepseek-v4-pro"}},
+		{name: "explicit group allowlist", chats: chatModels, allowlist: []string{"deepseek-tools-search", "deepseek-search", "deepseek-v4-pro"}, want: []string{"deepseek-v4-pro"}},
+		{name: "shared wildcard allowlist", chats: chatModels, allowlist: []string{"deepseek-*"}, want: chatModels},
 		{name: "tool wildcard allowlist", chats: []string{"deepseek-flash"}, allowlist: []string{"deepseek-tools-*"}},
 		{name: "tool-only account"},
 	} {

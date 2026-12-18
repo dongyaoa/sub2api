@@ -201,21 +201,39 @@ func matchGroupModelPricing(group *Group, model string) *ChannelModelPricing {
 }
 
 func matchGroupModelPricingOnce(group *Group, model string) *ChannelModelPricing {
-	model = normalizeChannelPricingModelName(model)
-	var wildcard *ChannelModelPricing
-	for i := range group.ModelPricing {
-		entry := &group.ModelPricing[i]
+	entry := matchPricingCard(group.ModelPricing, "", normalizeChannelPricingModelName(model), normalizeChannelPricingModelName)
+	if entry == nil {
+		return nil
+	}
+	cp := entry.Clone()
+	return &cp
+}
+
+// Group prices and account cost rules use different name normalization, but
+// both prefer the canonical tool ID, then its alias, then the first wildcard.
+func matchPricingCard(cards []ChannelModelPricing, platform, model string, normalize func(string) string) *ChannelModelPricing {
+	models := modelLookupNames(model)
+	var alias, wildcard *ChannelModelPricing
+	for i := range cards {
+		entry := &cards[i]
+		if !isPlatformMatch(platform, entry.Platform) {
+			continue
+		}
 		for _, pattern := range entry.Models {
-			normalized := normalizeChannelPricingModelName(pattern)
-			if normalized == model {
-				cp := entry.Clone()
-				return &cp
+			normalized := normalize(pattern)
+			if normalized == models[0] {
+				return entry
 			}
-			if strings.HasSuffix(normalized, "*") && strings.HasPrefix(model, strings.TrimSuffix(normalized, "*")) && wildcard == nil {
-				cp := entry.Clone()
-				wildcard = &cp
+			if len(models) > 1 && normalized == models[1] && alias == nil {
+				alias = entry
+			}
+			if prefix, ok := strings.CutSuffix(normalized, "*"); ok && wildcard == nil && anyModelHasPrefix(models, prefix) {
+				wildcard = entry
 			}
 		}
+	}
+	if alias != nil {
+		return alias
 	}
 	return wildcard
 }

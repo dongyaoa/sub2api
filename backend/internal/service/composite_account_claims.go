@@ -85,6 +85,18 @@ func CompositeAccountClaimStrength(account *Account, model string) CompositeClai
 			mapping = grokNativeDefaultModelMapping()
 		}
 	}
+	if canonical, short, ok := deepSeekToolModelIDs(model); ok {
+		// Tool IDs describe a fixed endpoint. An unrelated platform's "*"
+		// cannot claim it, and an empty OpenAI mapping is not a native claim.
+		if !SupportsDeepSeekToolAccount(account) {
+			return CompositeClaimNone
+		}
+		if len(mapping) == 0 && account.IsDeepseek() {
+			return CompositeClaimExplicit
+		}
+		_, target, exact := matchDeepSeekToolMapping(mapping, canonical, short)
+		return compositeClaimStrengthForTarget(target, exact)
+	}
 	if len(mapping) == 0 {
 		if account.IsOllamaCloud() {
 			// ollama_cloud 空 mapping：extra.allowed_models 是管理员逐名声明的出站白名单

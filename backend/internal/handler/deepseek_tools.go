@@ -42,10 +42,12 @@ func (h *OpenAIGatewayHandler) serveDeepSeekTool(c *gin.Context, tool string) {
 		h.errorResponse(c, http.StatusForbidden, "permission_error", "An API key group is required")
 		return
 	}
-	model := "deepseek-tools-" + tool
+	model := service.DeepSeekToolModel(tool)
 	ensureCompositeTargetPlatform(c, apiKey, model)
 	platform := effectiveAPIKeyPlatform(c, apiKey)
-	if platform != service.PlatformDeepseek && platform != service.PlatformOpenAI {
+	pool := compositePoolAttemptPolicyApplies(c, apiKey)
+	if platform != service.PlatformDeepseek && platform != service.PlatformOpenAI &&
+		!(pool && compositeTargetPlatformAllowed(c, apiKey, model, service.PlatformDeepseek, service.PlatformOpenAI)) {
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
 		h.errorResponse(c, http.StatusNotFound, "not_found_error", "DeepSeek tools require a DeepSeek or OpenAI-compatible API key upstream")
 		return
@@ -90,33 +92,38 @@ func (h *OpenAIGatewayHandler) serveDeepSeekTool(c *gin.Context, tool string) {
 	pricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(service.WithOpenAIProfitControlSuppressed(c.Request.Context()), apiKey.GroupID)
 	c.Request = c.Request.WithContext(pricingCtx)
 	subscription, _ := middleware.GetSubscriptionFromContext(c)
-	quotaPlatform := service.QuotaPlatform(pricingCtx, apiKey)
-	err = h.billingCacheService.CheckBillingEligibility(pricingCtx, apiKey.User, apiKey, apiKey.Group, subscription, quotaPlatform)
-	if err == nil {
-		estimate := service.DeepSeekToolInflightEstimate(tool, body)
-		var release func()
-		release, err = reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, estimate)
-		defer release()
-	}
-	if err != nil {
+	billingError := func(err error) {
 		status, code, message, retryAfter := billingErrorDetails(err)
 		if retryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
 		}
 		h.errorResponse(c, status, code, message)
+	}
+	quotaPlatform := service.QuotaPlatform(pricingCtx, apiKey)
+	if err := h.billingCacheService.CheckBillingEligibility(pricingCtx, apiKey.User, apiKey, apiKey.Group, subscription, quotaPlatform); err != nil {
+		billingError(err)
 		return
 	}
 
-	ctx := c.Request.Context()
-	mapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, model)
+	estimate := service.DeepSeekToolInflightEstimate(tool, body)
+	selectionCtx := pricingCtx
+	var mapping service.ChannelMappingResult
+	if !pool {
+		mapping, _ = h.gatewayService.ResolveChannelMappingAndRestrict(pricingCtx, apiKey.GroupID, model)
+	}
+	var denials compositePoolPlatformDenials
+	var lastPolicyFailure compositePoolAttemptPolicyFailure
 	failed := make(map[int64]struct{})
+	switches := 0
 	var last *service.UpstreamFailoverError
 	for !failoverClientGone(c) {
-		selection, _, selectErr := h.gatewayService.SelectAccountWithSchedulerForCapability(ctx, apiKey.GroupID, "", "", model, failed,
+		selection, _, selectErr := h.gatewayService.SelectAccountWithSchedulerForCapability(selectionCtx, apiKey.GroupID, "", "", model, failed,
 			service.OpenAIUpstreamTransportHTTPSSE, service.OpenAIEndpointCapabilityDeepSeekTools, false, false, false, platform)
 		if selectErr != nil || selection == nil || selection.Account == nil {
 			if last != nil {
 				h.handleFailoverExhausted(c, last, false)
+			} else if lastPolicyFailure.denied() {
+				respondCompositePoolAttemptPolicyFailure(c, lastPolicyFailure, h.errorResponse)
 			} else if !failoverClientGone(c) {
 				markOpsRoutingCapacityLimitedIfNoAvailable(c, selectErr)
 				h.errorResponse(c, http.StatusServiceUnavailable, "api_error", "No available API key accounts for this DeepSeek tool")
@@ -127,35 +134,66 @@ func (h *OpenAIGatewayHandler) serveDeepSeekTool(c *gin.Context, tool string) {
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
 			return
 		}
+		attempt := compositePoolAttemptPolicy{AttemptCtx: pricingCtx, Mapping: mapping}
+		if pool {
+			attempt = evaluateCompositePoolAttemptPolicy(pricingCtx, h.billingCacheService, h.gatewayService, apiKey, subscription, account, model, false)
+			if attempt.Failure.denied() {
+				releaseCompositePoolSelection(selection)
+				lastPolicyFailure = attempt.Failure
+				if attempt.Failure.deniesPlatform() {
+					denials.deny(account.Platform)
+				}
+				failed[account.ID] = struct{}{}
+				retryCtx, ok := compositePoolSelectionRetryContext(pricingCtx, &denials)
+				if !ok {
+					respondCompositePoolAttemptPolicyFailure(c, attempt.Failure, h.errorResponse)
+					return
+				}
+				selectionCtx = retryCtx
+				continue
+			}
+		}
 		setOpsSelectedAccount(c, account.ID, account.Platform)
 		accountRelease, slotResult := h.acquireOpenAIAccountSlotWithReleasePolicy(c, apiKey.GroupID, "", selection, false, &streamStarted, reqLog, nil, openAISlotReleaseOnReturn)
 		if slotResult != openAISlotAcquireOK {
 			return
 		}
-		started := time.Now()
+		// The selected platform scopes both reservation and settlement. Release
+		// a failed attempt's reservation before trying another account.
 		result, forwardErr := func() (*service.OpenAIForwardResult, error) {
 			if accountRelease != nil {
 				defer accountRelease()
 			}
-			return h.gatewayService.ForwardDeepSeekTool(ctx, c, account, tool, body)
-		}()
-		service.SetOpsLatencyMs(c, service.OpsResponseLatencyMsKey, time.Since(started).Milliseconds())
-		if result != nil {
+			ctx, release, reserveErr := reserveInflightBalanceCtx(attempt.AttemptCtx, h.billingCacheService, h.gatewayService, apiKey, subscription, estimate)
+			if reserveErr != nil {
+				billingError(reserveErr)
+				return nil, nil
+			}
+			defer release()
+			started := time.Now()
+			result, err := h.gatewayService.ForwardDeepSeekTool(ctx, c, account, tool, body)
+			service.SetOpsLatencyMs(c, service.OpsResponseLatencyMsKey, time.Since(started).Milliseconds())
+			if result == nil {
+				return nil, err
+			}
 			// The upstream completed the billable operation, including when its
 			// final response could not be delivered to a disconnected client.
-			h.gatewayService.ReportOpenAIAccountScheduleResult(account, model, true, nil)
 			input := &service.OpenAIRecordUsageInput{
 				Result: result, APIKey: apiKey, User: apiKey.User, Account: account, Subscription: subscription,
 				InboundEndpoint: GetInboundEndpoint(c), UpstreamEndpoint: result.UpstreamEndpoint,
 				UserAgent: c.GetHeader("User-Agent"), IPAddress: ip.GetClientIP(c), APIKeyService: h.apiKeyService,
-				QuotaPlatform: quotaPlatform, SessionID: service.ExtractClientSessionID(c), RequestPayloadHash: service.HashUsageRequestPayload(body),
-				ChannelUsageFields: mapping.ToUsageFields(model, result.UpstreamModel), PricingAt: pricingAt,
+				QuotaPlatform: service.QuotaPlatform(ctx, apiKey), SessionID: service.ExtractClientSessionID(c), RequestPayloadHash: service.HashUsageRequestPayload(body),
+				ChannelUsageFields: attempt.Mapping.ToUsageFields(model, result.UpstreamModel), PricingAt: pricingAt,
 			}
 			h.submitMandatoryUsageRecordTask(ctx, func(taskCtx context.Context) {
 				if err := h.gatewayService.RecordUsage(taskCtx, input); err != nil {
 					reqLog.Error("deepseek_tools.record_usage_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 				}
 			})
+			return result, err
+		}()
+		if result != nil {
+			h.gatewayService.ReportOpenAIAccountScheduleResult(account, model, true, nil)
 			return
 		}
 		if forwardErr == nil {
@@ -175,11 +213,12 @@ func (h *OpenAIGatewayHandler) serveDeepSeekTool(c *gin.Context, tool string) {
 			h.errorResponse(c, http.StatusBadGateway, "upstream_error", "DeepSeek tool request failed")
 			return
 		}
-		if !last.ShouldRetryNextAccount() || len(failed) >= h.maxAccountSwitches {
+		if !last.ShouldRetryNextAccount() || switches >= h.maxAccountSwitches {
 			h.handleFailoverExhausted(c, last, false)
 			return
 		}
 		failed[account.ID] = struct{}{}
+		switches++
 		h.gatewayService.RecordOpenAIAccountSwitch()
 	}
 }

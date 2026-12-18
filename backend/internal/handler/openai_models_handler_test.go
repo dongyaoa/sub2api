@@ -153,15 +153,16 @@ func TestPinnedModelsAllowlistExpandsWildcardsForBothRepresentations(t *testing.
 			accounts[0].Credentials["model_mapping"] = map[string]any{
 				"public-a": "gpt-5.5", "public-b": "gpt-5.5", "blocked": "gpt-5.5",
 				"deepseek-tools-search": "deepseek-tools-search",
+				"deepseek-search":       "deepseek-search",
 			}
-			body := `{"data":[{"id":"gpt-5.5","owned_by":"provider"},{"id":"deepseek-tools-search"}]}`
+			body := `{"data":[{"id":"gpt-5.5","owned_by":"provider"},{"id":"deepseek-tools-search"},{"id":"deepseek-search"}]}`
 			if codex {
-				body = `{"models":[{"slug":"gpt-5.5","context_window":424242},{"slug":"deepseek-tools-search"}]}`
+				body = `{"models":[{"slug":"gpt-5.5","context_window":424242},{"slug":"deepseek-tools-search"},{"slug":"deepseek-search"}]}`
 			}
 			upstream := &codexModelsPinnedHTTPUpstream{bodies: map[int64]string{1: body}}
 			h := newPinnedCodexTestHandler(accounts, upstream, 3)
 			group := &service.Group{ID: 95, Platform: service.PlatformOpenAI,
-				ModelAllowlist:            service.GroupModelAllowlist{Enabled: true, Models: []string{"public-b", "public-*", "deepseek-tools-search"}},
+				ModelAllowlist:            service.GroupModelAllowlist{Enabled: true, Models: []string{"public-b", "public-*", "deepseek-tools-search", "deepseek-search"}},
 				CodexModelsManifestConfig: service.GroupCodexModelsManifestConfig{Enabled: true, AccountIDs: []int64{1}}}
 			if codex {
 				recorder := performPinnedCodexModelsRequest(t, h, group, "")
