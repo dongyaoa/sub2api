@@ -352,13 +352,18 @@ func parseAsyncImageTaskMetadata(path, contentType string, body []byte) service.
 		return metadata
 	}
 	var payload struct {
-		Model       string `json:"model"`
-		Prompt      string `json:"prompt"`
-		Quantity    int    `json:"n"`
-		Size        string `json:"size"`
-		Quality     string `json:"quality"`
-		AspectRatio string `json:"aspect_ratio"`
-		Resolution  string `json:"resolution"`
+		Model           string `json:"model"`
+		Prompt          string `json:"prompt"`
+		Quantity        int    `json:"n"`
+		Size            string `json:"size"`
+		Quality         string `json:"quality"`
+		Background      string `json:"background"`
+		OutputFormat    string `json:"output_format"`
+		FrameSize       string `json:"frame_size"`
+		FrameCount      int    `json:"frame_count"`
+		FrameDurationMS int    `json:"frame_duration_ms"`
+		AspectRatio     string `json:"aspect_ratio"`
+		Resolution      string `json:"resolution"`
 	}
 	if json.Unmarshal(body, &payload) == nil {
 		metadata.Model = strings.TrimSpace(payload.Model)
@@ -366,6 +371,11 @@ func parseAsyncImageTaskMetadata(path, contentType string, body []byte) service.
 		metadata.Quantity = payload.Quantity
 		metadata.Size = strings.TrimSpace(payload.Size)
 		metadata.Quality = strings.TrimSpace(payload.Quality)
+		metadata.Background = strings.TrimSpace(payload.Background)
+		metadata.OutputFormat = strings.TrimSpace(payload.OutputFormat)
+		metadata.FrameSize = strings.TrimSpace(payload.FrameSize)
+		metadata.FrameCount = payload.FrameCount
+		metadata.FrameDurationMS = payload.FrameDurationMS
 		metadata.AspectRatio = strings.TrimSpace(payload.AspectRatio)
 		metadata.Resolution = strings.TrimSpace(payload.Resolution)
 	}
@@ -389,6 +399,16 @@ func setAsyncImageMetadataField(metadata *service.ImageTaskMetadata, name, value
 		metadata.Size = value
 	case "quality":
 		metadata.Quality = value
+	case "background":
+		metadata.Background = value
+	case "output_format":
+		metadata.OutputFormat = value
+	case "frame_size":
+		metadata.FrameSize = value
+	case "frame_count":
+		metadata.FrameCount, _ = strconv.Atoi(value)
+	case "frame_duration_ms":
+		metadata.FrameDurationMS, _ = strconv.Atoi(value)
 	case "aspect_ratio":
 		metadata.AspectRatio = value
 	case "resolution":

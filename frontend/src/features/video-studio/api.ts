@@ -1,5 +1,5 @@
 import { buildGatewayUrl } from '@/api/url'
-import { isGeminiOmniVideoModel } from './capabilities'
+import { getVideoEndpointSpec, isGeminiOmniVideoModel } from './capabilities'
 import type {
   GenerateVideoRequest,
   VideoModelPricing,
@@ -56,18 +56,39 @@ export async function getVideoModelPricing(apiKey: string, model: string, signal
   return response.json()
 }
 
+// Keep UI history in one shape. Convert only at the wire boundary, so image
+// links and data URLs stay out of the persisted task snapshot.
+function videoEndpointBody(payload: GenerateVideoRequest) {
+  const spec = getVideoEndpointSpec(payload.model)
+  if (!spec) return payload
+  const { model, prompt, resolution, aspect_ratio, duration: seconds } = payload
+  const body = { model, prompt, seconds, resolution, aspect_ratio }
+  const first = payload.first_frame || payload.image?.url
+  const last = spec.lastFrame && payload.last_frame
+  if (spec.imageField === 'reference_images') {
+    const images = payload.image_references || (first ? [first] : [])
+    return images.length ? { ...body, reference_images: images } : body
+  }
+  if (!first) return body
+  if (spec.imageField === 'image_url') {
+    return { ...body, image_url: first, ...(last ? { last_frame_url: last } : {}) }
+  }
+  return { ...body, first_frame: { image_url: first }, ...(last ? { last_frame: { image_url: last } } : {}) }
+}
+
 export async function submitVideoTask(
   apiKey: string,
   payload: GenerateVideoRequest,
   signal?: AbortSignal,
 ): Promise<VideoTask> {
-  const response = await fetch(buildGatewayUrl(isGeminiOmniVideoModel(payload.model) ? '/v1/videos' : '/v1/videos/generations'), {
+  const videos = isGeminiOmniVideoModel(payload.model) || getVideoEndpointSpec(payload.model)
+  const response = await fetch(buildGatewayUrl(videos ? '/v1/videos' : '/v1/videos/generations'), {
     method: 'POST',
     headers: authHeaders(apiKey, {
       Accept: 'application/json',
       'Content-Type': 'application/json',
     }),
-    body: JSON.stringify(payload),
+    body: JSON.stringify(videoEndpointBody(payload)),
     signal,
   })
   if (!response.ok) throw await parseVideoStudioError(response)

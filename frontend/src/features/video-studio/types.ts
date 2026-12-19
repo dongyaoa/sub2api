@@ -1,6 +1,7 @@
 export type VideoStudioOperation = 'text' | 'image'
-export type VideoResolution = 'auto' | '360p' | '480p' | '720p' | '1080p' | '4k'
-export type VideoAspectRatio = 'auto' | '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '3:2' | '2:3'
+export const VIDEO_RESOLUTIONS = ['auto', '360p', '480p', '720p', '768p', '1080p', '1088p', '1440p', '1536p', '2k', '4k'] as const
+export type VideoResolution = typeof VIDEO_RESOLUTIONS[number]
+export type VideoAspectRatio = 'auto' | 'adaptive' | '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '3:2' | '2:3' | '21:9'
 export type VideoReferenceMode = 'frames' | 'references'
 export interface VideoReferenceInputValue { url: string; file?: File }
 export type VideoViewState = 'idle' | 'processing' | 'completed' | 'failed'

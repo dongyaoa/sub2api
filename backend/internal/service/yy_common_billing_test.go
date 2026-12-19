@@ -97,7 +97,7 @@ func TestYYCommonVideoSettlementUsesAcceptedTierOnce(t *testing.T) {
 			gateway.httpUpstream = up
 			store := &seedanceWorkerStore{due: make(chan *SeedanceQueueTask, 1), done: make(chan *SeedanceQueueTask, 1)}
 			worker := NewSeedanceQueueTasks(store, gateway, &APIKeyService{apiKeyRepo: &seedanceQueueKeyRepo{key: key}}, nil)
-			task, err := worker.SubmitYY(ctx, key, account, nil, tc.model, tc.model, tc.model, payload, "replay")
+			task, err := worker.Submit(WithVideoEndpoint(ctx, OpenAIEndpointCapabilityYY2CommonVideo), key, account, nil, tc.model, tc.model, tc.model, payload, "replay")
 			require.NoError(t, err)
 			require.Equal(t, tc.tier, task.PricingTier)
 			require.Equal(t, yyCommonTaskProvider, task.Provider)

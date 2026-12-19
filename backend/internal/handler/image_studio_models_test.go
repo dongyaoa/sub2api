@@ -52,3 +52,41 @@ func TestGatewayModelsImageStudioQueryIncludesNewAllowlistedImageModel(t *testin
 		})
 	}
 }
+
+func TestImageStudioGPTOutputCapabilitiesFollowMappedModels(t *testing.T) {
+	group := &service.Group{ID: 42, Platform: service.PlatformOpenAI}
+	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{group.ID: {
+		{ID: 1, Platform: service.PlatformOpenAI, Credentials: map[string]any{"model_mapping": map[string]any{
+			"gpt-image-2":         "gpt-image-2",
+			"gpt-image-2.5-flare": "gpt-image-2.5-flare",
+			"gpt-image-art":       "gpt-image-2.6-sunburst",
+			"gpt-image-2.6-flare": "gpt-image-2.6-flare",
+		}}},
+		{ID: 2, Platform: service.PlatformOpenAI, Credentials: map[string]any{"model_mapping": map[string]any{
+			"gpt-image-2.6-flare": "gpt-image-2.5-sunburst",
+		}}},
+	}}})
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/models?image_studio=1", nil)
+	c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{Group: group})
+	h.Models(c)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var response struct {
+		Data []struct {
+			ID           string          `json:"id"`
+			Capabilities map[string]bool `json:"image_capabilities"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	options := map[string]map[string]bool{}
+	for _, model := range response.Data {
+		options[model.ID] = model.Capabilities
+	}
+	require.Equal(t, map[string]map[string]bool{
+		"gpt-image-2":         {"transparent_background": false, "gif": false},
+		"gpt-image-2.5-flare": {"transparent_background": true, "gif": false},
+		"gpt-image-art":       {"transparent_background": true, "gif": true},
+		"gpt-image-2.6-flare": {"transparent_background": true, "gif": false},
+	}, options)
+}

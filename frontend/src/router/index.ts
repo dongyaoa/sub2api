@@ -888,6 +888,10 @@ const router = createRouter({
     if (savedPosition) {
       return savedPosition
     }
+    if (to.name === 'IntegrationDocs' && to.hash) {
+      const anchor = document.getElementById(to.hash.slice(1))
+      if (anchor?.closest('.docs-prose')) return { el: anchor, top: 96 }
+    }
     if (to.name === 'IntegrationDocs' && from.name === 'IntegrationDocs') {
       return { el: '#docs-section-title', top: 96 }
     }

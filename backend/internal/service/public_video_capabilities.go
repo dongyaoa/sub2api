@@ -23,6 +23,35 @@ type VideoInputBinding struct {
 func DescribePublicVideoInputs(model string, endpoint OpenAIEndpointCapability) *PublicVideoCapabilities {
 	inputs := map[string]VideoInputBinding{"text": {Field: "prompt"}}
 	switch endpoint {
+	case OpenAIEndpointCapabilityHaojiVideo, OpenAIEndpointCapabilityAcrossVideo:
+		if ProviderVideoEndpoint(model) != endpoint {
+			return nil
+		}
+		files := endpoint == OpenAIEndpointCapabilityHaojiVideo
+		spec := acrossVideoSpecs[model]
+		format := "reference_urls"
+		if files {
+			spec, format = haojiVideoSpecs[model], "reference_objects"
+			inputs["first_frame"] = VideoInputBinding{Field: "first_frame.image_url", MaxItems: 1}
+			if model != "pixverse-v7" {
+				inputs["last_frame"] = VideoInputBinding{Field: "last_frame.image_url", MaxItems: 1}
+			}
+		} else if model == "kling-4.5" {
+			format = "frame_urls"
+			inputs["first_frame"] = VideoInputBinding{Field: "image_url", MaxItems: 1}
+			inputs["last_frame"] = VideoInputBinding{Field: "last_frame_url", MaxItems: 1}
+		}
+		for kind, n := range map[string]int{"image": spec.maxImages, "video": spec.maxVideos, "audio": spec.maxAudios} {
+			if n == 0 {
+				continue
+			}
+			field := "reference_" + kind + "s[]"
+			if files {
+				field += "." + kind + "_url"
+			}
+			inputs["reference_"+kind] = VideoInputBinding{Field: field, MaxItems: n}
+		}
+		return &PublicVideoCapabilities{RequestFormat: format, DurationField: "seconds", Resolutions: spec.resolutions, FileUpload: files, Inputs: inputs}
 	case OpenAIEndpointCapabilityMuseVideo:
 		if !IsMuseVideoModel(model) {
 			return nil

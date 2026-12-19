@@ -162,7 +162,7 @@ func TestGPTImage26OutputFormats(t *testing.T) {
 
 func TestGPTImage26NativeOptions(t *testing.T) {
 	for _, options := range []string{
-		`"output_format":"gif","frame_count":2,"frame_duration_ms":100`,
+		`"background":"transparent","output_format":"gif","frame_size":"512x512","frame_count":16,"frame_duration_ms":100`,
 		`"output_format":"svg","svg":{"model":"gpt-6-astra","reasoning":{"effort":"high"},"ignored":true}`,
 	} {
 		body := []byte(`{"model":"gpt-image-2.6-sunburst","prompt":"draw",` + options + `}`)
@@ -172,8 +172,11 @@ func TestGPTImage26NativeOptions(t *testing.T) {
 		payload, _, err := buildOpenAIImagesOAuthPayload(parsed, parsed.Model)
 		require.NoError(t, err)
 		if parsed.OutputFormat == "gif" {
-			require.EqualValues(t, 2, gjson.GetBytes(payload, "frame_count").Int())
+			require.Equal(t, "transparent", gjson.GetBytes(payload, "background").String())
+			require.Equal(t, "512x512", gjson.GetBytes(payload, "frame_size").String())
+			require.EqualValues(t, 16, gjson.GetBytes(payload, "frame_count").Int())
 			require.EqualValues(t, 100, gjson.GetBytes(payload, "frame_duration_ms").Int())
+			require.False(t, gjson.GetBytes(payload, "size").Exists())
 		} else {
 			require.Equal(t, "gpt-6-astra", gjson.GetBytes(payload, "svg.model").String())
 			require.Equal(t, "high", gjson.GetBytes(payload, "svg.reasoning.effort").String())
@@ -182,8 +185,12 @@ func TestGPTImage26NativeOptions(t *testing.T) {
 		_, err = buildOpenAIImagesResponsesRequest(parsed, parsed.Model)
 		require.ErrorContains(t, err, "native Images endpoint", "native options must not disappear during a legacy fallback")
 		upstream := &httpUpstreamRecorder{resp: openAIImagesJSONResponse()}
-		_, err = newOpenAIImagesTestService(upstream).ForwardImages(context.Background(), c, newOpenAIImagesAPIKeyAccount(), body, parsed, "")
+		result, err := newOpenAIImagesTestService(upstream).ForwardImages(context.Background(), c, newOpenAIImagesAPIKeyAccount(), body, parsed, "")
 		require.NoError(t, err)
+		if parsed.OutputFormat == "gif" {
+			require.Equal(t, "512x512", result.ImageInputSize)
+			require.Equal(t, ImageBillingSize1K, result.ImageSize)
+		}
 		require.JSONEq(t, string(body), string(upstream.lastBody), "API-key requests must retain the original options")
 	}
 	for _, multipartInput := range []bool{false, true} {
@@ -223,6 +230,100 @@ func TestGPTImage26NativeOptions(t *testing.T) {
 			_, err = buildOpenAIImagesResponsesRequest(parsed, parsed.Model)
 			require.ErrorContains(t, err, "native Images endpoint")
 		})
+	}
+}
+
+func TestGPTImageGIFFrameLimits(t *testing.T) {
+	// Preserve routing for explicit size when a provider ignores the GIF option.
+	req := &OpenAIImagesRequest{Model: "gpt-image-2.6-flare", OutputFormat: "gif", FrameSize: "512x512", Size: "3840x2160"}
+	require.Equal(t, "3840x2160", req.RequestedSize())
+	req.Size = "auto"
+	require.Equal(t, "512x512", req.RequestedSize())
+	for _, tc := range []struct {
+		fields, size, invalid string
+	}{
+		{`"frame_count":12`, "576x1024", ""},
+		{`"frame_count":13`, "", "frame_count"},
+		{`"frame_size":"1024x576","frame_count":13`, "", "frame_count"},
+		{`"frame_size":"960x960","frame_count":9`, "960x960", ""},
+		{`"frame_size":"960x960","frame_count":10`, "", "frame_count"},
+		{`"frame_size":"512x512","frame_count":17`, "", "frame_count"},
+		{`"frame_count":1`, "", "frame_count"},
+		{`"frame_duration_ms":0`, "", "frame_duration_ms"},
+		{`"frame_size":512`, "", "frame_size"},
+		{`"frame_size":"0x576"`, "", "frame_size"},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			body := []byte(`{"model":"gpt-image-2.6-flare","prompt":"draw","output_format":"gif",` + tc.fields + `}`)
+			c, _ := newOpenAIImagesTestContext(t, body)
+			parsed, err := newOpenAIImagesTestService(nil).ParseOpenAIImagesRequest(c, body)
+			if tc.invalid != "" {
+				require.ErrorContains(t, err, tc.invalid)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.size, parsed.RequestedSize())
+			require.Equal(t, ImageBillingSize1K, parsed.SizeTier)
+			require.Empty(t, parsed.Size)
+			require.False(t, parsed.ExplicitSize)
+		})
+	}
+}
+
+func TestGPTImageOutputOptionsMultipart(t *testing.T) {
+	for _, tc := range []struct {
+		model, format string
+	}{
+		{"gpt-image-2.5-flare", "png"},
+		{"gpt-image-2.6-sunburst", "gif"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			fields := map[string]string{"model": tc.model, "prompt": "sticker", "background": "transparent", "output_format": tc.format}
+			if tc.format == "gif" {
+				fields["frame_size"], fields["frame_count"], fields["frame_duration_ms"] = "1024x576", "12", "150"
+			}
+			var buf bytes.Buffer
+			form := multipart.NewWriter(&buf)
+			for key, value := range fields {
+				require.NoError(t, form.WriteField(key, value))
+			}
+			file, err := form.CreateFormFile("image[]", "source.png")
+			require.NoError(t, err)
+			_, err = file.Write([]byte("image"))
+			require.NoError(t, err)
+			require.NoError(t, form.Close())
+			c, _ := newOpenAIImagesTestContext(t, buf.Bytes())
+			c.Request.URL.Path = openAIImagesEditsEndpoint
+			c.Request.Header.Set("Content-Type", form.FormDataContentType())
+			svc := newOpenAIImagesTestService(nil)
+			parsed, err := svc.ParseOpenAIImagesRequest(c, buf.Bytes())
+			require.NoError(t, err)
+			payload, _, err := buildOpenAIImagesOAuthPayload(parsed, parsed.Model)
+			require.NoError(t, err)
+			for key, value := range fields {
+				require.Equal(t, value, gjson.GetBytes(payload, key).String(), key)
+			}
+			require.False(t, gjson.GetBytes(payload, "size").Exists())
+			require.Len(t, gjson.GetBytes(payload, "images").Array(), 1)
+			if tc.format == "gif" {
+				require.Equal(t, gjson.Number, gjson.GetBytes(payload, "frame_count").Type)
+				require.Equal(t, gjson.Number, gjson.GetBytes(payload, "frame_duration_ms").Type)
+				parsed.FrameCount, parsed.FrameDurationMS = nil, nil
+				_, err = buildOpenAIImagesResponsesRequest(parsed, tc.model)
+				require.ErrorContains(t, err, "native Images endpoint")
+			}
+		})
+	}
+}
+
+func TestGPTImageGIFResponseUsesActualFileType(t *testing.T) {
+	for _, tc := range []struct{ b64, requested, actual string }{
+		{"iVBORw0KGgoAAAANSUhEUg==", "gif", "png"},
+		{"R0lGODlhAQABAIAAAAUEBA==", "png", "gif"},
+	} {
+		payload := []byte(`{"b64_json":"` + tc.b64 + `"}`)
+		url := gjson.GetBytes(codexDirectImageURL(payload, "", tc.requested), "url").String()
+		require.Equal(t, "data:image/"+tc.actual+";base64,"+tc.b64, url)
 	}
 }
 

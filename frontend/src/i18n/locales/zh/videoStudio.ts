@@ -14,6 +14,8 @@ export default {
     videoReferences: '动作 / 镜头参考视频',
     referencesHint: '最多 10 张图片和 3 段视频，可同时使用。每个文件最大 20MB。',
     referenceUrl: '粘贴公开网址或 data URI',
+    referenceHttps: '请粘贴公开可访问的 HTTPS 图片链接',
+    frameFileType: '请使用 PNG 或 JPG 图片',
     addReference: '添加',
     uploadReference: '上传',
     removeReference: '移除参考素材',

@@ -1,6 +1,6 @@
-# Muse 视频接入创作工作台
+# 旧版 muse2api 部署说明
 
-面向用户的完整调用说明见 [Muse Video API 用户调用文档](muse-video-api.md)，包含全部参数、响应字段、价格、curl/Python/Node.js 示例和功能边界。本文保留为部署及适配说明。
+本页只供仍在维护旧版 `muse-video` 的部署使用。新接入的 `muse-video-2` 见 [视频分组参数](../frontend/public/docs/video-api.md#视频分组参数) 和 [同组配置](VIDEO_UPSTREAM_SETUP.md)。
 
 适配版本为 [muse2api 0.4.0](https://github.com/www222fff/muse2api/releases/tag/0.4.0)，对应提交 `3a20b5e7aa4056c99c0eb8c732d73ce3804d5dbf`。
 

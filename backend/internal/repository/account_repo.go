@@ -3228,7 +3228,7 @@ func bulkAccountCredentialsExpression(patch map[string]any, placeholder string) 
 	return `COALESCE((SELECT jsonb_set((` + merged + `), '{openai_capabilities}',
 		COALESCE(NULLIF(` + placeholder + `::jsonb->'openai_capabilities', 'null'::jsonb),
 			'["chat_completions","embeddings"]'::jsonb) || jsonb_agg(cap ORDER BY ord))
-		FROM unnest(ARRAY['seedance','seedance_queue','yy2_official_video','yy2_common_video'])
+		FROM unnest(ARRAY['seedance','seedance_queue','yy2_official_video','yy2_common_video','haoji_video','across_video'])
 			WITH ORDINALITY AS legacy(cap, ord)
 		WHERE CASE jsonb_typeof(credentials->'openai_capabilities')
 			WHEN 'array' THEN (credentials->'openai_capabilities') ? cap

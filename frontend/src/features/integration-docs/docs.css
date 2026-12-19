@@ -77,6 +77,7 @@
 .docs-prose ol > li::marker { @apply font-semibold text-primary-600 dark:text-primary-400; }
 .docs-prose strong { @apply font-semibold text-gray-800 dark:text-gray-100; }
 .docs-prose a { @apply text-primary-600 underline decoration-primary-300 underline-offset-4 hover:text-primary-700 dark:text-primary-400 dark:decoration-primary-800; }
+.docs-prose a[id] { @apply scroll-mt-20; }
 .docs-prose blockquote { @apply my-5 rounded-r-lg border-l-2 border-primary-400 bg-primary-50/60 px-4 py-3 dark:border-primary-600 dark:bg-primary-500/5; }
 .docs-prose blockquote p:last-child { @apply mb-0; }
 .docs-prose hr { @apply my-7 border-gray-100 dark:border-dark-700; }

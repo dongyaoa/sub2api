@@ -13,6 +13,21 @@ const interval: IntervalFormEntry = {
 }
 
 describe('pricing interval token bounds', () => {
+  it('shows the correct price unit for generated clips and reference seconds', async () => {
+    const wrapper = mount(IntervalRow, {
+      props: { interval: { ...interval, tier_label: '720p' }, mode: 'per_request', videoTier: true },
+    })
+    expect(wrapper.text()).toContain('admin.channels.form.perRequestPrice')
+    expect(wrapper.text()).not.toContain('admin.channels.form.minTokens')
+    await wrapper.setProps({ interval: { ...interval, tier_label: 'reference-720p' } })
+    expect(wrapper.text()).toContain('admin.channels.form.perSecondPrice')
+    await wrapper.get('input[type="number"]').setValue('0.09')
+    expect(wrapper.emitted('update')?.[0]?.[0]).toMatchObject({ tier_label: 'reference-720p', per_request_price: '0.09' })
+    await wrapper.setProps({ videoTier: false })
+    expect(wrapper.text()).toContain('admin.channels.form.perRequestPrice')
+    expect(wrapper.text()).toContain('admin.channels.form.minTokens')
+  })
+
   it.each([
     ['1e6', 1000000, 1000000],
     ['2.72e5', 272000, 272000],

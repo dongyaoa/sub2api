@@ -203,7 +203,7 @@ func TestYYFlashAudioIdempotencyAcrossOperationChange(t *testing.T) {
 	key := &APIKey{ID: 1, UserID: 2, GroupID: i64p(3)}
 	replay := func(body []byte, allowed bool) {
 		t.Helper()
-		task, err := tasks.ReplayYY(context.Background(), key, model, body, "existing-key")
+		task, err := tasks.Replay(context.Background(), key, model, body, "existing-key")
 		if allowed {
 			require.NoError(t, err)
 			require.Same(t, store.task, task)
@@ -268,17 +268,17 @@ func TestYYVideoTransport(t *testing.T) {
 	up.response = grokMediaContentStatusResponse(`{"status":"queued"}`)
 	_, err = s.CreateYYVideo(ctx, account, "kling-v4.0", src, "id")
 	require.Error(t, err)
-	require.False(t, IsDefinitiveYYCreateRejection(err))
+	require.False(t, IsPermanentSeedanceQueueError(err))
 	up.response = grokMediaContentStatusResponse(`{"error":{"message":"Bad media roles"}}`)
 	up.response.StatusCode = 400
 	_, err = s.CreateYYVideo(ctx, account, "kling-v4.0", src, "id")
 	require.ErrorContains(t, err, "Bad media roles")
-	require.True(t, IsDefinitiveYYCreateRejection(err))
+	require.True(t, IsPermanentSeedanceQueueError(err))
 	up.response = grokMediaContentStatusResponse(`{"error":{"message":"upstream busy"}}`)
 	up.response.StatusCode = 502
 	_, err = s.CreateYYVideo(ctx, account, "kling-v4.0", src, "id")
 	require.Error(t, err)
-	require.False(t, IsDefinitiveYYCreateRejection(err))
+	require.False(t, IsPermanentSeedanceQueueError(err))
 }
 
 type yyCreateTestTransport struct {
@@ -320,10 +320,10 @@ func TestYYCreateDiagnosticEvidence(t *testing.T) {
 			id, err := create(s)
 			require.Empty(t, id)
 			require.Error(t, err)
-			reason, status := yyCreateDiagnostic(err)
+			reason, status := videoCreateDiagnostic(err)
 			require.Equal(t, test.reason, reason)
 			require.Equal(t, test.status, status)
-			require.Equal(t, test.definitive, IsDefinitiveYYCreateRejection(err))
+			require.Equal(t, test.definitive, IsPermanentSeedanceQueueError(err))
 			require.NotContains(t, err.Error(), "private.test")
 		})
 	}
@@ -354,10 +354,10 @@ func TestYYCreateDiagnosticEvidence(t *testing.T) {
 			_, err := create(&OpenAIGatewayService{httpUpstream: up})
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "private.test")
-			reason, status := yyCreateDiagnostic(err)
+			reason, status := videoCreateDiagnostic(err)
 			require.Equal(t, test.reason, reason)
 			require.Zero(t, status)
-			require.Equal(t, test.definitive, IsDefinitiveYYCreateRejection(err))
+			require.Equal(t, test.definitive, IsPermanentSeedanceQueueError(err))
 		})
 	}
 	resp := grokMediaContentStatusResponse(`{"id":"job","model":"kling-v4.0","status":"queued"}`)

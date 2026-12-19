@@ -126,7 +126,16 @@
                 </template>
               </div>
 
-              <div v-if="operation === 'image' && !isOmniModel">
+              <div v-if="operation === 'image' && endpoint" :key="model" class="space-y-3">
+                <VideoReferenceInput v-if="endpoint.imageField === 'reference_images'" id="video-image-references" v-model="imageReferences" :label="t('videoStudio.imageReferences')" media-type="image" :max="endpoint.maxImages || 1" :upload="endpoint.upload" :disabled="isWorking" />
+                <template v-else>
+                  <VideoReferenceInput id="video-first-frame" v-model="firstFrames" :label="t('videoStudio.firstFrame')" media-type="image" :max="1" :upload="endpoint.upload" :disabled="isWorking" />
+                  <VideoReferenceInput v-if="endpoint.lastFrame" id="video-last-frame" v-model="lastFrames" :label="t('videoStudio.lastFrame')" media-type="image" :max="1" :upload="endpoint.upload" :disabled="isWorking" />
+                  <p class="text-[11px] text-gray-400">{{ t('videoStudio.frameFileType') }}</p>
+                </template>
+              </div>
+
+              <div v-else-if="operation === 'image' && !isOmniModel">
                 <div class="mb-1 flex items-center justify-between gap-2">
                   <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('videoStudio.sourceImage') }}</span>
                   <span class="text-[11px] text-gray-400">{{ t('videoStudio.sourceImageLimit') }}</span>
@@ -222,7 +231,7 @@
 
               <div>
                 <span class="input-label">{{ t('videoStudio.resolution') }}</span>
-                <div class="grid gap-2" :class="isOmniModel ? 'grid-cols-4' : 'grid-cols-3'">
+                <div class="grid gap-2" :class="allResolutions.length === 4 ? 'grid-cols-4' : 'grid-cols-3'">
                   <button
                     v-for="tier in allResolutions"
                     :key="tier"
@@ -250,7 +259,7 @@
                     :disabled="isWorking"
                     @click="aspectRatio = ratio"
                   >
-                    {{ ratio === 'auto' ? t('videoStudio.aspectRatioAuto') : ratio }}
+                    {{ ratio === 'auto' || ratio === 'adaptive' ? t('videoStudio.aspectRatioAuto') : ratio }}
                   </button>
                 </div>
               </div>
@@ -523,6 +532,7 @@ import {
   buildGenerateVideoRequest,
   DEFAULT_VIDEO_ASPECT_RATIO,
   filterVideoModels,
+  getVideoEndpointSpec,
   getVideoResolutionOptions,
   getVideoMaxDuration,
   getVideoMinDuration,
@@ -616,15 +626,13 @@ const keyOptions = computed(() => availableKeys.value.map((key) => ({
   groupName: key.group?.name || '-',
   platform: key.group?.platform || '',
 })))
-const modelOptions = computed(() => models.value.map((item) => ({
-  value: item.id,
-  label: selectedGroup.value?.platform === 'grok'
-    ? item.id
-    : item.display_name && item.display_name !== item.id
-    ? item.display_name + ' (' + item.id + ')'
-    : item.id,
-})))
-const allResolutions = computed<VideoResolution[]>(() => isMuseModel.value || isOmniModel.value ? resolutionOptions.value : ['480p', '720p', '1080p'])
+const modelOptions = computed(() => models.value.map((item) => {
+  const name = item.id === 'kling-4.5' ? 'Kling 4.5 Preview' : item.display_name
+  const showName = selectedGroup.value?.platform !== 'grok' && name && name !== item.id
+  return { value: item.id, label: showName ? name + ' (' + item.id + ')' : item.id }
+}))
+const endpoint = computed(() => getVideoEndpointSpec(model.value))
+const allResolutions = computed<VideoResolution[]>(() => endpoint.value || isMuseModel.value || isOmniModel.value ? resolutionOptions.value : ['480p', '720p', '1080p'])
 const aspectRatioOptions = computed(() => getVideoAspectRatioOptions(model.value))
 const isMuseModel = computed(() => isMuseVideoModel(model.value))
 const isOmniModel = computed(() => isGeminiOmniVideoModel(model.value))
@@ -643,7 +651,11 @@ const pricingLabel = computed(() => t(isVideoPerRequestPricing(effectivePricing.
 const priceUnit = computed(() => t(isVideoPerRequestPricing(effectivePricing.value) ? 'videoStudio.perRequest' : 'videoStudio.perSecond'))
 // Only lock the draft during submission; accepted jobs run independently.
 const isWorking = computed(() => submitting.value || clearingHistory.value)
-const hasSourceImage = computed(() => Boolean(sourceImageFile.value || sourceImageUrl.value.trim()))
+const hasSourceImage = computed(() => {
+  if (endpoint.value) return endpoint.value.imageField === 'reference_images' ? imageReferences.value.length > 0 : firstFrames.value.length === 1
+  if (isOmniModel.value) return referenceMode.value === 'frames' ? firstFrames.value.length === 1 : imageReferences.value.length + videoReferences.value.length > 0
+  return Boolean(sourceImageFile.value || sourceImageUrl.value.trim())
+})
 const canGenerate = computed(() => (
   !isWorking.value
   && !loadingModels.value
@@ -653,9 +665,7 @@ const canGenerate = computed(() => (
   && Boolean(model.value.trim())
   && Boolean(prompt.value.trim())
   && (!isOmniModel.value || validSeed.value)
-  && (operation.value === 'text' || (isOmniModel.value
-    ? referenceMode.value === 'frames' ? firstFrames.value.length === 1 : imageReferences.value.length + videoReferences.value.length > 0
-    : hasSourceImage.value))
+  && (operation.value === 'text' || hasSourceImage.value)
 ))
 const elapsedSeconds = computed(() => activeHistoryItem.value ? videoElapsedSeconds(activeHistoryItem.value, now.value) : null)
 const isLongRunning = computed(() => viewState.value === 'processing' && (elapsedSeconds.value || 0) * 1000 >= LONG_VIDEO_TASK_THRESHOLD_MS)
@@ -697,7 +707,7 @@ function handleModelSelection() {
 }
 
 function resolutionLabel(value: VideoResolution): string {
-  return value === 'auto' ? t('videoStudio.resolutionAuto') : value === '4k' ? '4K' : value
+  return value === 'auto' ? t('videoStudio.resolutionAuto') : value.endsWith('k') ? value.toUpperCase() : value
 }
 
 async function loadPricing() {
@@ -717,6 +727,9 @@ async function loadPricing() {
     const quote = await getVideoModelPricing(key.key, selectedModel, controller.signal)
     if (disposed || pricingController !== controller || selectedKey.value?.id !== key.id || model.value !== selectedModel) return
     modelPricing.value = quote
+    if (endpoint.value && estimatedCost.value == null && visiblePriceTiers.value.length) {
+      resolution.value = visiblePriceTiers.value[0]!.resolution
+    }
   } catch (error) {
     if (disposed || pricingController !== controller || selectedKey.value?.id !== key.id || model.value !== selectedModel
       || (error as Error)?.name === 'AbortError') return
@@ -741,6 +754,18 @@ async function loadPricing() {
 }
 
 watch(model, (next, previous) => {
+  // Each endpoint has its own media schema and limits. Do not carry hidden
+  // frames, uploads or reference URLs from a different model into a new POST.
+  if (endpoint.value || getVideoEndpointSpec(previous || '')) clearReferences()
+  if (endpoint.value && !previous && sourceImageUrl.value) {
+    const url = sourceImageUrl.value
+    const compatible = url.startsWith('https://')
+      || (endpoint.value.upload !== 'https' && /^data:image\/(png|jpeg);base64,/i.test(url))
+    if (compatible) {
+      if (endpoint.value.imageField === 'reference_images') imageReferences.value = [{ url }]
+      else firstFrames.value = [{ url }]
+    }
+  }
   if (isGeminiOmniVideoModel(next) && !isGeminiOmniVideoModel(previous || '')) {
     duration.value = 5
     if (sourceImageFile.value || sourceImageUrl.value) firstFrames.value = [{ file: sourceImageFile.value || undefined, url: sourceImageUrl.value }]
@@ -892,11 +917,11 @@ function newTask() {
   activeHistoryId.value = ''
   prompt.value = ''
   clearSourceImage()
-  clearOmniReferences()
+  clearReferences()
   clearVideoContent()
 }
 
-function clearOmniReferences() {
+function clearReferences() {
   firstFrames.value = []
   lastFrames.value = []
   imageReferences.value = []
@@ -919,12 +944,14 @@ async function generateVideo() {
     ...(isOmniModel.value && seed.value !== '' ? { seed: Number(seed.value) } : {}),
   })
   now.value = Date.now()
-  if (isOmniModel.value && mode === 'image') {
-    const references = referenceMode.value
+  if ((isOmniModel.value || endpoint.value) && mode === 'image') {
+    const useReferences = endpoint.value
+      ? endpoint.value.imageField === 'reference_images'
+      : referenceMode.value === 'references'
     const first = [...firstFrames.value], last = [...lastFrames.value]
     const images = [...imageReferences.value], videos = [...videoReferences.value]
     await tasks.submit(key, mode, request, async () => {
-      if (references === 'references') {
+      if (useReferences) {
         const [imageURLs, videoURLs] = await Promise.all([prepareReferences(images), prepareReferences(videos)])
         return { ...(imageURLs.length ? { image_references: imageURLs } : {}), ...(videoURLs.length ? { video_references: videoURLs } : {}) }
       }
@@ -1050,7 +1077,7 @@ async function reuseParameters() {
   selectedKeyId.value = key.id
   operation.value = item.operation
   prompt.value = item.request.prompt
-  clearOmniReferences()
+  clearReferences()
   try { localStorage.setItem(lastKeyStorageKey(), String(key.id)) } catch { /* Optional preference. */ }
   await loadModels(item.request.model)
   // Apply saved settings after model watchers establish defaults for the new model.

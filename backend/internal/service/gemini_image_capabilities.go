@@ -12,16 +12,6 @@ const (
 	banana3Legacy8K   = "gemini-nano-banana-3-8k"
 )
 
-// ImageStudioCapabilities describes optional image operations independently of
-// the public model name. Omit it for models using the platform defaults.
-type ImageStudioCapabilities struct {
-	Resolutions  []string `json:"resolutions"`
-	AspectRatios []string `json:"aspect_ratios"`
-	MaxLayers    int      `json:"max_layers,omitempty"`
-	SVGLayering  bool     `json:"svg_layering,omitempty"`
-	MaskEditing  bool     `json:"mask_editing,omitempty"`
-}
-
 var banana3Ratios = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4", "21:9", "8:1"}
 
 var geminiImageProfiles = map[string]*ImageStudioCapabilities{

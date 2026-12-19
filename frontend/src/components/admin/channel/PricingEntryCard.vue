@@ -99,6 +99,24 @@
           </div>
         </div>
 
+        <p v-if="hasHappywan && secondTierLabels.length" class="mt-2 text-xs text-amber-600 dark:text-amber-400">
+          {{ t('admin.channels.form.separateVideoPrices') }}
+        </p>
+        <p v-else-if="hasHappywan" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+          {{ t('admin.channels.form.happywanPrices') }}
+        </p>
+        <p v-else-if="secondTierLabels.length" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+          {{ t('admin.channels.form.videoSecondTiers', { tiers: secondTierLabels.join(' / ') }) }}
+        </p>
+        <button
+          v-if="canFillVideoTiers && missingTierLabels.length"
+          type="button"
+          class="mt-2 text-xs text-primary-600 hover:text-primary-700"
+          @click="appendIntervals(missingTierLabels)"
+        >
+          + {{ t('admin.channels.form.fillVideoTiers', { count: missingTierLabels.length }) }}
+        </button>
+
         <!-- Token mode -->
         <div v-if="entry.billing_mode === 'token'">
           <!-- Default prices (fallback when no interval matches) -->
@@ -220,8 +238,8 @@
               + {{ t('admin.channels.form.addTier') }}
             </button>
           </div>
-          <p v-if="requestTierLabels.length" class="mt-1 text-xs text-gray-500">
-            {{ t('admin.channels.form.videoRequestTiers', { tiers: requestTierLabels.join(' / ') }) }}
+          <p v-if="!hasHappywan && tierLabels.length" class="mt-1 text-xs text-gray-500">
+            {{ t('admin.channels.form.videoRequestTiers', { tiers: tierLabels.join(' / ') }) }}
           </p>
           <div v-if="entry.intervals && entry.intervals.length > 0" class="mt-2 space-y-2">
             <IntervalRow
@@ -229,6 +247,7 @@
               :key="idx"
               :interval="iv"
               :mode="entry.billing_mode"
+              :video-tier="hasHappywan"
               @update="updateInterval(idx, $event)"
               @remove="removeInterval(idx)"
             />
@@ -255,7 +274,7 @@
             <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
               {{ entry.billing_mode === 'video' ? t('admin.channels.form.videoTiers') : t('admin.channels.form.imageTiers') }}
             </label>
-            <button type="button" @click="addMediaTier" class="text-xs text-primary-600 hover:text-primary-700">
+            <button type="button" @click="addInterval" class="text-xs text-primary-600 hover:text-primary-700">
               + {{ t('admin.channels.form.addTier') }}
             </button>
           </div>
@@ -265,6 +284,7 @@
               :key="idx"
               :interval="iv"
               :mode="entry.billing_mode"
+              :video-tier="entry.billing_mode === 'video' && secondTierLabels.length > 0"
               @update="updateInterval(idx, $event)"
               @remove="removeInterval(idx)"
             />
@@ -378,40 +398,57 @@ function emitField(field: keyof PricingFormEntry, value: string) {
   emit('update', { ...props.entry, [field]: value === '' ? null : value })
 }
 
+const standardResolutions = ['480p', '720p', '1080p']
+const minimaxResolutions = ['768p', '480p', '1088p', '1440p', '1536p']
+const videoSecondTiers: Record<string, string[]> = {
+  'happywan-seconds': standardResolutions,
+  'seedance-2.5': standardResolutions,
+  'seedance-2.6': ['720p', '1080p', '4k'],
+  'pixverse-v7': [...standardResolutions, '2k'],
+  'kling-4.5': ['480p', '1080p'],
+  happywanJM: standardResolutions,
+  'minimax-h3': minimaxResolutions,
+  'minimax-h3-30s': minimaxResolutions,
+  'muse-video-2': ['720p'],
+}
 const videoRequestTiers: Record<string, string[]> = {
+  happywan: [...standardResolutions, ...standardResolutions.map(label => 'reference-' + label)],
   'muse-video': ['5s', '10s'],
   'muse-video-60s': ['5s', '10s', '15s', '20s', '30s', '40s', '50s', '60s'],
   'magi-2': ['standard', 'premium'],
 }
 
-const requestTierLabels = computed(() => {
-  if (props.entry.billing_mode !== 'per_request') return []
-  return [...new Set(props.entry.models.flatMap(model => videoRequestTiers[model] || []))]
+function labelsForModels(catalog: Record<string, string[]>) {
+  return [...new Set(props.entry.models.flatMap(model => Array.isArray(catalog[model]) ? catalog[model] : []))]
+}
+
+const hasHappywan = computed(() => props.entry.models.includes('happywan'))
+const secondTierLabels = computed(() => labelsForModels(videoSecondTiers))
+const canFillVideoTiers = computed(() => hasHappywan.value
+  ? props.entry.billing_mode === 'per_request' && !secondTierLabels.value.length
+  : props.entry.billing_mode === 'video' && secondTierLabels.value.length > 0
+)
+const tierLabels = computed(() => {
+  switch (props.entry.billing_mode) {
+    case 'per_request': return labelsForModels(videoRequestTiers)
+    case 'video': return secondTierLabels.value.length ? secondTierLabels.value : [...standardResolutions, '768p', '2k', '4k']
+    case 'image': return ['1K', '2K', '4K', '8K', 'HD']
+    default: return []
+  }
+})
+const missingTierLabels = computed(() => {
+  const used = new Set((props.entry.intervals ?? []).map(iv => iv.tier_label?.trim().toLowerCase()))
+  return tierLabels.value.filter(label => !used.has(label.toLowerCase()))
 })
 
 function addInterval() {
-  const intervals = [...(props.entry.intervals || [])]
-  const tier = requestTierLabels.value.find(label => !intervals.some(interval => interval.tier_label === label))
-  intervals.push({
-    min_tokens: 0, max_tokens: null, tier_label: tier || '',
-    input_price: null, output_price: null, cache_write_price: null,
-    cache_write_1h_price: null,
-    cache_write_12h_price: null,
-    cache_read_price: null, per_request_price: null,
-    input_multiplier: null, output_multiplier: null,
-    cache_write_multiplier: null, cache_read_multiplier: null,
-    sort_order: intervals.length
-  })
-  emit('update', { ...props.entry, intervals })
+  appendIntervals([missingTierLabels.value[0] || ''])
 }
 
-function addMediaTier() {
+function appendIntervals(labels: string[]) {
   const intervals = [...(props.entry.intervals || [])]
-  const labels = props.entry.billing_mode === 'video'
-    ? ['480p', '720p', '1080p', '768p', '2k', '4k']
-    : ['1K', '2K', '4K', '8K', 'HD']
-  intervals.push({
-    min_tokens: 0, max_tokens: null, tier_label: labels[intervals.length] || '',
+  for (const label of labels) intervals.push({
+    min_tokens: 0, max_tokens: null, tier_label: label,
     input_price: null, output_price: null, cache_write_price: null,
     cache_write_1h_price: null,
     cache_write_12h_price: null,

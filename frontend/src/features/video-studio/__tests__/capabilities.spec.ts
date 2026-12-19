@@ -18,6 +18,34 @@ const models = [
 ]
 
 describe('video studio capabilities', () => {
+  it.each([
+    ['happywan', 4, 45, ['480p', '720p', '1080p']],
+    ['happywan-seconds', 4, 45, ['480p', '720p', '1080p']],
+    ['seedance-2.5', 4, 30, ['480p', '720p', '1080p']],
+    ['seedance-2.6', 4, 30, ['720p', '1080p', '4k']],
+    ['pixverse-v7', 4, 60, ['480p', '720p', '1080p', '2k']],
+    ['kling-4.5', 3, 45, ['480p', '1080p']],
+    ['happywanJM', 4, 45, ['480p', '720p', '1080p']],
+    ['minimax-h3', 3, 15, ['480p', '768p', '1088p', '1440p', '1536p']],
+    ['minimax-h3-30s', 3, 30, ['480p', '768p', '1088p', '1440p', '1536p']],
+    ['muse-video-2', 5, 30, ['720p']],
+  ] as const)('honors the exact catalog ID, duration and tiers for %s', (id, min, max, tiers) => {
+    const model = { id, studio_compatible: true }
+    expect(filterVideoModels([{ id, studio_compatible: false }, model, model])).toEqual([model])
+    expect(getVideoMinDuration(id)).toBe(min)
+    expect(getVideoMaxDuration(id)).toBe(max)
+    expect(getVideoResolutionOptions(id)).toEqual(tiers)
+  })
+
+  it('keeps legacy routes, similar IDs and unsupported aspect ratios out of new model requests', () => {
+    expect(filterVideoModels(['seedance-2.5', 'minimax-h3', 'kling-4.5-once', 'happywanjm'].map(id => ({ id })))).toEqual([])
+    expect(normalizeVideoAspectRatio('adaptive', 'seedance-2.6')).toBe('adaptive')
+    expect(normalizeVideoAspectRatio('adaptive', 'pixverse-v7')).toBe('16:9')
+    expect(normalizeVideoAspectRatio('21:9', 'happywanJM')).toBe('21:9')
+    expect(normalizeVideoAspectRatio('auto', 'kling-4.5')).toBe('auto')
+    expect(getVideoAspectRatioOptions('muse-video-2')).toEqual(['16:9', '9:16'])
+  })
+
   it('recognizes Gemini Omni and its aliases with the full documented output range', () => {
     const aliases = ['gemini-omni-1.2-flash', 'gemini-omni-flash', 'gemini-omni-1.2', 'omni-1.2', 'omni-featured']
     expect(filterVideoModels([...aliases.map(id => ({ id })), { id: 'gemini-flash' }]).map(item => item.id)).toEqual(aliases)

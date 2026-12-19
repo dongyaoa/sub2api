@@ -49,7 +49,7 @@ func TestVideoCreateRejectedAndGeneratedFailureAreDistinct(t *testing.T) {
 		Body: io.NopCloser(strings.NewReader(`{"error":{"code":"UnsupportedMedia","message":"private.internal reference rejected ark-secret"}}`))}
 	gateway := &OpenAIGatewayService{httpUpstream: &grokMediaContentUpstreamStub{response: resp}}
 	_, err := gateway.CreateYYVideo(context.Background(), account, "kling-v4.0", []byte(`{"model":"kling-v4.0"}`), "")
-	require.True(t, IsDefinitiveYYCreateRejection(err))
+	require.True(t, IsPermanentSeedanceQueueError(err))
 	task := &SeedanceQueueTask{SubmissionStarted: true, Provider: yyVideoProvider}
 	task.failVideoSubmission(err)
 	require.Equal(t, "failed", task.State)

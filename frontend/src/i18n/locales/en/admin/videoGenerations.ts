@@ -6,7 +6,7 @@ export default {
       lookup: "Look up task",
       loading: "Reading the task record…",
       found: "Task record loaded.",
-      invalidID: "Enter the full video_yy_ task ID, including its lowercase UUID.",
+      invalidID: "Enter the full video_job_ or video_yy_ task ID, including its lowercase UUID.",
       notFound: "No record matches this task ID.",
       forbidden: "This account does not have permission to inspect video tasks.",
       unavailable: "The task record could not be read.",

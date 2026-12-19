@@ -94,6 +94,7 @@ type OpenAIImagesRequest struct {
 	Style              string
 	OutputCompression  *int
 	PartialImages      *int
+	FrameSize          string
 	FrameCount         *int
 	FrameDurationMS    *int
 	SVG                *OpenAIImagesSVGOptions
@@ -193,6 +194,52 @@ func (r *OpenAIImagesRequest) IsEdits() bool {
 	return r != nil && r.Endpoint == openAIImagesEditsEndpoint
 }
 
+func (r *OpenAIImagesRequest) isGPTImageGIF() bool {
+	return IsGPTImageGenerationModel(r.Model) && strings.EqualFold(r.OutputFormat, "gif")
+}
+
+// RequestedSize is the size used for account selection and the input billing
+// tier. Keep the GIF default local so it never injects a still-image size field.
+func (r *OpenAIImagesRequest) RequestedSize() string {
+	// Preserve existing routing for clients that explicitly request a still
+	// size as well. A provider may ignore the GIF option and honor that size.
+	if !r.isGPTImageGIF() || (r.Size != "" && !strings.EqualFold(r.Size, "auto")) {
+		return r.Size
+	}
+	return r.gifFrameSize()
+}
+
+func (r *OpenAIImagesRequest) gifFrameSize() string {
+	if r.FrameSize != "" {
+		return r.FrameSize
+	}
+	return "576x1024"
+}
+
+func (r *OpenAIImagesRequest) validateGIFOptions() error {
+	if !r.isGPTImageGIF() {
+		return nil
+	}
+	width, height, ok := parseImageBillingDimensions(r.gifFrameSize())
+	if !ok {
+		return fmt.Errorf("frame_size must be a positive width and height, e.g. 576x1024")
+	}
+	maxFrames := 16
+	switch {
+	case width == 960 && height == 960:
+		maxFrames = 9
+	case (width == 1024 && height == 576) || (width == 576 && height == 1024):
+		maxFrames = 12
+	}
+	if r.FrameCount != nil && (*r.FrameCount < 2 || *r.FrameCount > maxFrames) {
+		return fmt.Errorf("frame_count must be between 2 and %d for frame_size %s", maxFrames, r.gifFrameSize())
+	}
+	if r.FrameDurationMS != nil && *r.FrameDurationMS <= 0 {
+		return fmt.Errorf("frame_duration_ms must be a positive integer")
+	}
+	return nil
+}
+
 func (r *OpenAIImagesRequest) HasImageInputs() bool {
 	return r != nil && (len(r.InputImageURLs) > 0 ||
 		len(r.Uploads) > 0 ||
@@ -210,7 +257,7 @@ func (r *OpenAIImagesRequest) StickySessionSeed() string {
 		"openai-images",
 		strings.TrimSpace(r.Endpoint),
 		strings.TrimSpace(r.Model),
-		strings.TrimSpace(r.Size),
+		strings.TrimSpace(r.RequestedSize()),
 		strings.TrimSpace(r.Prompt),
 	}
 	seed := strings.Join(parts, "|")
@@ -270,7 +317,10 @@ func (s *OpenAIGatewayService) ParseOpenAIImagesRequest(c *gin.Context, body []b
 	if err := validateCompatibleImagesModel(req.Model); err != nil {
 		return nil, err
 	}
-	req.SizeTier = normalizeOpenAIImageSizeTier(req.Size)
+	if err := req.validateGIFOptions(); err != nil {
+		return nil, err
+	}
+	req.SizeTier = normalizeOpenAIImageSizeTier(req.RequestedSize())
 	req.RequiredCapability = classifyOpenAIImagesCapability(req)
 	return req, nil
 }
@@ -329,6 +379,7 @@ func parseOpenAIImagesJSONRequest(body []byte, req *OpenAIImagesRequest) error {
 		name string
 		dest any
 	}{
+		{"frame_size", &req.FrameSize},
 		{"frame_count", &req.FrameCount},
 		{"frame_duration_ms", &req.FrameDurationMS},
 		{"svg", &req.SVG},
@@ -339,6 +390,7 @@ func parseOpenAIImagesJSONRequest(body []byte, req *OpenAIImagesRequest) error {
 			}
 		}
 	}
+	req.FrameSize = strings.TrimSpace(req.FrameSize)
 	hasExplicitImagesField := false
 	if images := gjson.GetBytes(body, "images"); images.Exists() && images.Type != gjson.Null {
 		hasExplicitImagesField = true
@@ -569,6 +621,9 @@ func parseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ope
 			}
 			req.PartialImages = &n
 			req.HasNativeOptions = true
+		case "frame_size":
+			req.FrameSize = value
+			req.HasNativeOptions = true
 		case "frame_count", "frame_duration_ms":
 			n, err := strconv.Atoi(value)
 			if err != nil {
@@ -715,6 +770,7 @@ func hasOpenAINativeImageOptions(exists func(path string) bool) bool {
 		"moderation",
 		"input_fidelity",
 		"partial_images",
+		"frame_size",
 		"frame_count",
 		"frame_duration_ms",
 		"svg",
@@ -729,7 +785,7 @@ func hasOpenAINativeImageOptions(exists func(path string) bool) bool {
 
 func isOpenAINativeImageOption(name string) bool {
 	switch strings.TrimSpace(strings.ToLower(name)) {
-	case "background", "quality", "complexity", "style", "output_format", "output_compression", "moderation", "input_fidelity", "partial_images", "frame_count", "frame_duration_ms", "svg", "markup":
+	case "background", "quality", "complexity", "style", "output_format", "output_compression", "moderation", "input_fidelity", "partial_images", "frame_size", "frame_count", "frame_duration_ms", "svg", "markup":
 		return true
 	default:
 		return false
@@ -907,7 +963,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 					ImageEndpoint:    true,
 					ImageCount:       streamCount,
 					ImageSize:        parsed.SizeTier,
-					ImageInputSize:   parsed.Size,
+					ImageInputSize:   parsed.RequestedSize(),
 					ImageOutputSizes: streamSizes,
 				}, err
 			}
@@ -930,7 +986,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 			ImageEndpoint:    true,
 			ImageCount:       imageCount,
 			ImageSize:        parsed.SizeTier,
-			ImageInputSize:   parsed.Size,
+			ImageInputSize:   parsed.RequestedSize(),
 			ImageOutputSizes: imageOutputSizes,
 		}, nil
 	} else {
@@ -953,7 +1009,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 			ImageEndpoint:    true,
 			ImageCount:       imageCount,
 			ImageSize:        parsed.SizeTier,
-			ImageInputSize:   parsed.Size,
+			ImageInputSize:   parsed.RequestedSize(),
 			ImageOutputSizes: nonStreamSizes,
 		}, nil
 	}

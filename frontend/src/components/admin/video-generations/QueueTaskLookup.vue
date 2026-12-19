@@ -4,7 +4,7 @@
     <form class="mt-3 flex flex-wrap items-end gap-2" @submit.prevent="lookup">
       <label class="min-w-0 grow">
         <span class="input-label">{{ t(prefix + 'id') }}</span>
-        <input v-model.trim="id" class="input font-mono text-sm" placeholder="video_yy_…" autocomplete="off"
+        <input v-model.trim="id" class="input font-mono text-sm" placeholder="video_job_…" autocomplete="off"
           spellcheck="false" :aria-invalid="invalid" aria-describedby="queue-lookup-status" />
       </label>
       <button type="submit" class="btn btn-secondary" :disabled="loading">
@@ -31,7 +31,7 @@ import DetailSection from './DetailSection.vue'
 
 const { t, te, locale } = useI18n()
 const prefix = 'admin.videoGenerations.queue.'
-const exactID = /^video_yy_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const exactID = /^video_(?:yy|job)_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const id = ref('')
 const result = ref<VideoSubmissionDiagnostic | null>(null)
 const notice = ref('')

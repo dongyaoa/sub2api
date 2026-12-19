@@ -11,6 +11,32 @@ import {
 } from '../api'
 
 describe('video studio API', () => {
+  it.each([
+    ['happywan', 'frames'], ['happywan-seconds', 'frames'], ['seedance-2.5', 'frames'],
+    ['seedance-2.6', 'frames'], ['pixverse-v7', 'first'], ['kling-4.5', 'kling'],
+    ['happywanJM', 'references'], ['minimax-h3', 'references'], ['minimax-h3-30s', 'references'],
+    ['muse-video-2', 'references'],
+  ] as const)('sends %s text and image requests to the same videos endpoint with native fields', async (model, kind) => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: 'video_id' }) })
+    vi.stubGlobal('fetch', fetchMock)
+    const first = 'https://example.com/first.png'
+    const last = 'https://example.com/last.png'
+    const resolution = model.startsWith('minimax-') ? '768p' : model === 'kling-4.5' ? '480p' : '720p'
+    const base = { model, resolution, prompt: 'Camera pan', aspect_ratio: '16:9' } as const
+    const media = {
+      frames: { first_frame: { image_url: first }, last_frame: { image_url: last } },
+      first: { first_frame: { image_url: first } },
+      kling: { image_url: first, last_frame_url: last },
+      references: { reference_images: [first, last] },
+    }
+    await submitVideoTask('site-key', { ...base, duration: 8 })
+    await submitVideoTask('site-key', { ...base, duration: 8, first_frame: first, last_frame: last, image_references: [first, last] })
+    expect(fetchMock.mock.calls[0]?.[0]).toMatch(/\/v1\/videos$/)
+    expect(fetchMock.mock.calls[1]?.[0]).toMatch(/\/v1\/videos$/)
+    expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body)).toEqual({ ...base, seconds: 8 })
+    expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body)).toEqual({ ...base, seconds: 8, ...media[kind] })
+  })
+
   it.each(['gemini-omni-flash', 'gemini-omni-1.2-flash'])('creates %s tasks on /v1/videos with the selected ID and parameters', async (model) => {
     const accepted = { id: 'omni-task', status: 'queued' }
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => accepted })

@@ -32,20 +32,25 @@ var (
 // ImageTaskMetadata contains the small, display-safe subset of the original
 // request needed to rebuild image-studio history without storing source images.
 type ImageTaskMetadata struct {
-	GroupID       int64  `json:"group_id,omitempty"`
-	GroupName     string `json:"group_name,omitempty"`
-	Operation     string `json:"operation,omitempty"`
-	Model         string `json:"model,omitempty"`
-	Prompt        string `json:"prompt,omitempty"`
-	Quantity      int    `json:"quantity,omitempty"`
-	Size          string `json:"size,omitempty"`
-	Quality       string `json:"quality,omitempty"`
-	AspectRatio   string `json:"aspect_ratio,omitempty"`
-	Resolution    string `json:"resolution,omitempty"`
-	Layer         bool   `json:"layer,omitempty"`
-	LayerMaxCount int    `json:"layer_max_count,omitempty"`
-	Task          string `json:"task,omitempty"`
-	MaskEdit      bool   `json:"mask_edit,omitempty"`
+	GroupID         int64  `json:"group_id,omitempty"`
+	GroupName       string `json:"group_name,omitempty"`
+	Operation       string `json:"operation,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Prompt          string `json:"prompt,omitempty"`
+	Quantity        int    `json:"quantity,omitempty"`
+	Size            string `json:"size,omitempty"`
+	Quality         string `json:"quality,omitempty"`
+	Background      string `json:"background,omitempty"`
+	OutputFormat    string `json:"output_format,omitempty"`
+	FrameSize       string `json:"frame_size,omitempty"`
+	FrameCount      int    `json:"frame_count,omitempty"`
+	FrameDurationMS int    `json:"frame_duration_ms,omitempty"`
+	AspectRatio     string `json:"aspect_ratio,omitempty"`
+	Resolution      string `json:"resolution,omitempty"`
+	Layer           bool   `json:"layer,omitempty"`
+	LayerMaxCount   int    `json:"layer_max_count,omitempty"`
+	Task            string `json:"task,omitempty"`
+	MaskEdit        bool   `json:"mask_edit,omitempty"`
 }
 
 // ImageTaskRecord is the private Redis representation of an asynchronous image

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -99,7 +100,7 @@ func buildOpenAIImagesOAuthPayloadForContext(ctx context.Context, parsed *OpenAI
 		{"size", parsed.Size}, {"quality", parsed.Quality}, {"complexity", parsed.Complexity},
 		{"background", parsed.Background}, {"output_format", parsed.OutputFormat},
 		{"moderation", parsed.Moderation}, {"input_fidelity", parsed.InputFidelity},
-		{"style", parsed.Style},
+		{"style", parsed.Style}, {"frame_size", parsed.FrameSize},
 	} {
 		if value := strings.TrimSpace(field.value); value != "" {
 			payload[field.key] = value
@@ -218,7 +219,16 @@ func parseCodexDirectImagesResponse(body []byte) ([]openAIResponsesImageResult, 
 
 func codexDirectImageURL(body []byte, path, outputFormat string) []byte {
 	if result := gjson.GetBytes(body, path+"b64_json").String(); result != "" {
-		body, _ = sjson.SetBytes(body, path+"url", "data:"+openAIImageOutputMIMEType(outputFormat)+";base64,"+result)
+		mimeType := openAIImageOutputMIMEType(outputFormat)
+		// Some upstreams silently return a still PNG for a GIF request.
+		// Read just the signature and keep the original, possibly animated, bytes.
+		if prefix, err := base64.StdEncoding.DecodeString(result[:min(16, len(result))]); err == nil {
+			switch detected := http.DetectContentType(prefix); detected {
+			case "image/gif", "image/png", "image/jpeg", "image/webp":
+				mimeType = detected
+			}
+		}
+		body, _ = sjson.SetBytes(body, path+"url", "data:"+mimeType+";base64,"+result)
 		body, _ = sjson.DeleteBytes(body, path+"b64_json")
 	}
 	return body

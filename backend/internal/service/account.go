@@ -2276,7 +2276,8 @@ func grokMediaEligibilityOverride(extra map[string]any) (bool, bool) {
 // and its admin-only diagnostic together across both scheduling engines.
 func (a *Account) configuredVideoCapabilityReason(capability OpenAIEndpointCapability) (string, bool) {
 	switch capability {
-	case OpenAIEndpointCapabilitySeedance, OpenAIEndpointCapabilitySeedanceQueue, OpenAIEndpointCapabilityYY2OfficialVideo, OpenAIEndpointCapabilityYY2CommonVideo:
+	case OpenAIEndpointCapabilitySeedance, OpenAIEndpointCapabilitySeedanceQueue, OpenAIEndpointCapabilityYY2OfficialVideo, OpenAIEndpointCapabilityYY2CommonVideo,
+		OpenAIEndpointCapabilityHaojiVideo, OpenAIEndpointCapabilityAcrossVideo:
 	default:
 		return "", false
 	}
@@ -2301,6 +2302,12 @@ func (a *Account) configuredVideoCapabilityReason(capability OpenAIEndpointCapab
 		}
 	}
 	configured, _ := a.openAIEndpointCapabilitySet()
+	if capability != OpenAIEndpointCapabilitySeedance {
+		haoji, across := configured[string(OpenAIEndpointCapabilityHaojiVideo)], configured[string(OpenAIEndpointCapabilityAcrossVideo)]
+		if haoji && across || haoji && capability != OpenAIEndpointCapabilityHaojiVideo || across && capability != OpenAIEndpointCapabilityAcrossVideo {
+			return "video_upstream_protocol_mismatch", true
+		}
+	}
 	if !configured[string(capability)] {
 		return "video_endpoint_not_enabled", true
 	}

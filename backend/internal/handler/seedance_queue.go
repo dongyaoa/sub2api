@@ -14,8 +14,6 @@ type seedanceQueueTaskService interface {
 	ReplayEndpoint(context.Context, *service.APIKey, string) (service.OpenAIEndpointCapability, error)
 	Replay(context.Context, *service.APIKey, string, []byte, string) (*service.SeedanceQueueTask, error)
 	Submit(context.Context, *service.APIKey, *service.Account, *service.UserSubscription, string, string, string, []byte, string) (*service.SeedanceQueueTask, error)
-	ReplayYY(context.Context, *service.APIKey, string, []byte, string) (*service.SeedanceQueueTask, error)
-	SubmitYY(context.Context, *service.APIKey, *service.Account, *service.UserSubscription, string, string, string, []byte, string) (*service.SeedanceQueueTask, error)
 	Lookup(context.Context, *service.APIKey, string) (*service.SeedanceQueueTask, error)
 	OpenContent(context.Context, *service.APIKey, string) (*http.Response, error)
 }
@@ -29,13 +27,19 @@ func writeSeedanceQueueVideo(c *gin.Context, task *service.SeedanceQueueTask) {
 	if task.CompletedAt != nil {
 		video["completed_at"] = task.CompletedAt.Unix()
 	}
-	if strings.HasPrefix(task.ID, service.YYVideoTaskPrefix) {
+	if strings.HasPrefix(task.ID, service.YYVideoTaskPrefix) || strings.HasPrefix(task.ID, service.ProviderVideoTaskPrefix) {
 		video["progress"] = task.Progress
 		if task.UpstreamCreatedAt > 0 {
 			video["created_at"] = task.UpstreamCreatedAt
 		}
 		if task.OutputSeconds > 0 {
 			video["output_seconds"] = task.OutputSeconds
+		}
+	}
+	if strings.HasPrefix(task.ID, service.ProviderVideoTaskPrefix) {
+		video["resolution"] = task.Resolution
+		if task.State == "completed" && task.OutputSeconds > 0 {
+			video["usage"] = gin.H{"state": "final", "seconds": task.OutputSeconds, "reference_video_seconds": task.ReferenceSeconds}
 		}
 	}
 	if task.State == "completed" {
@@ -73,7 +77,7 @@ func (h *OpenAIGatewayHandler) seedanceQueueError(c *gin.Context, err error) {
 
 // A retry may arrive after the first submit consumed the user's remaining quota
 // or after its account was disabled. Return the owned task before scheduling.
-func (h *OpenAIGatewayHandler) replayQueueVideoTask(c *gin.Context, key *service.APIKey, model string, payload []byte, yyProvider bool) bool {
+func (h *OpenAIGatewayHandler) replayQueueVideoTask(c *gin.Context, key *service.APIKey, model string, payload []byte) bool {
 	if h.seedanceQueue == nil {
 		h.errorResponse(c, http.StatusServiceUnavailable, "video_task_unavailable", "Video task service is unavailable")
 		return true
@@ -86,11 +90,7 @@ func (h *OpenAIGatewayHandler) replayQueueVideoTask(c *gin.Context, key *service
 	if idem == "" {
 		return false
 	}
-	replay := h.seedanceQueue.Replay
-	if yyProvider {
-		replay = h.seedanceQueue.ReplayYY
-	}
-	task, err := replay(c.Request.Context(), key, model, payload, idem)
+	task, err := h.seedanceQueue.Replay(c.Request.Context(), key, model, payload, idem)
 	if err != nil {
 		h.seedanceQueueError(c, err)
 		return true
@@ -102,17 +102,13 @@ func (h *OpenAIGatewayHandler) replayQueueVideoTask(c *gin.Context, key *service
 	return false
 }
 
-func (h *OpenAIGatewayHandler) submitQueueVideoTask(c *gin.Context, key *service.APIKey, account *service.Account, subscription *service.UserSubscription, model, billingModel string, payload []byte, yyProvider bool) {
+func (h *OpenAIGatewayHandler) submitQueueVideoTask(c *gin.Context, key *service.APIKey, account *service.Account, subscription *service.UserSubscription, model, billingModel string, payload []byte) {
 	upstreamModel := account.GetMappedModel(model)
 	if upstreamModel != model {
 		h.errorResponse(c, http.StatusServiceUnavailable, "video_model_unavailable", "This video model is temporarily unavailable.")
 		return
 	}
-	submit := h.seedanceQueue.Submit
-	if yyProvider {
-		submit = h.seedanceQueue.SubmitYY
-	}
-	task, err := submit(c.Request.Context(), key, account, subscription, model, billingModel, upstreamModel, payload, c.GetHeader("Idempotency-Key"))
+	task, err := h.seedanceQueue.Submit(c.Request.Context(), key, account, subscription, model, billingModel, upstreamModel, payload, c.GetHeader("Idempotency-Key"))
 	if err != nil {
 		h.seedanceQueueError(c, err)
 		return

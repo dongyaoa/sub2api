@@ -18,7 +18,7 @@ import (
 
 // Models exposed by a YY 【视频+图片】通用 key. Keep this catalog separate
 // from the official YY group and from the identically named native Muse model.
-var yyCommonVideoSpecs = map[string]yyVideoSpec{
+var yyCommonVideoSpecs = map[string]videoModelSpec{
 	"muse-video":     {[]string{"720p"}, "720p", 5, 10, 10, 4, 0, 0},
 	"muse-video-60s": {[]string{"720p"}, "720p", 5, 60, 5, 8, 1, 1},
 	"magi-2":         {[]string{"1080p"}, "1080p", 4, 25, 5, 10, 5, 5},
@@ -128,7 +128,7 @@ func yyCommonMediaURL(model string, m yyVideoMedia) error {
 	return fmt.Errorf("unsupported %s media URL scheme", model)
 }
 
-func yyCommonMediaOperation(media []yyVideoMedia, model string, spec yyVideoSpec, info *GrokMediaRequestInfo) (string, error) {
+func yyCommonMediaOperation(media []yyVideoMedia, model string, spec videoModelSpec, info *GrokMediaRequestInfo) (string, error) {
 	audios := 0
 	for _, m := range media {
 		switch m.Kind {

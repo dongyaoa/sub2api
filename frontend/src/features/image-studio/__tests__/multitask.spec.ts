@@ -74,6 +74,89 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('image studio independent tasks', () => {
+  it('validates frame controls, estimates one 1K result and resets settings on incompatible models', async () => {
+    api.listKeys.mockResolvedValue([{ ...keys[0], group: { ...keys[0].group, platform: 'openai' } }])
+    api.listModels.mockResolvedValue({ data: [
+      { id: 'gpt-image-2' }, { id: 'gpt-image-2.5-sunburst' },
+      { id: 'custom-art', image_generation: true, image_capabilities: { gif: true, transparent_background: true } },
+    ] })
+    api.getPricing.mockResolvedValue({ billing_mode: 'image', tiers: {
+      '1K': { base_price: 0.1, unit_price: 0.1 }, '2K': { base_price: 0.15, unit_price: 0.15 },
+    } })
+    const completed = task('animation', 'completed')
+    completed.result = { data: [{ url: 'https://images.example/clip.gif', mime_type: 'image/gif' }] }
+    api.submitTask.mockResolvedValue(completed)
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      expect(wrapper.find('[data-background]').exists()).toBe(false)
+      await wrapper.get('#image-studio-model').setValue('custom-art')
+      await flushPromises()
+      await wrapper.get('#image-studio-prompt').setValue('A waving sunflower')
+      await wrapper.findAll('button').find(b => b.text() === '2K')!.trigger('click')
+      await wrapper.get('[title="imageStudio.increase"]').trigger('click')
+      const submit = wrapper.get('button[type="submit"]')
+      expect(submit.text()).toContain('$0.3')
+      await wrapper.get('[data-background="transparent"]').trigger('click')
+      expect(submit.text()).toContain('$0.15')
+      await wrapper.get('[data-format="gif"]').trigger('click')
+      expect(submit.text()).toContain('$0.1')
+      expect(wrapper.find('#image-studio-output-size').exists()).toBe(false)
+      const count = wrapper.get('#image-studio-frame-count')
+      await count.setValue('13')
+      expect(submit.attributes('disabled')).toBeDefined()
+      await wrapper.get('#image-studio-frame-size').setValue('960x960')
+      expect((count.element as HTMLInputElement).value).toBe('9')
+      const duration = wrapper.get('#image-studio-frame-duration')
+      await duration.setValue('0')
+      expect(submit.attributes('disabled')).toBeDefined()
+      await duration.setValue('125')
+      expect(submit.attributes('disabled')).toBeUndefined()
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(api.submitTask.mock.calls[0][1]).toEqual({
+        model: 'custom-art', prompt: 'A waving sunflower', n: 1, quality: 'auto', background: 'transparent',
+        output_format: 'gif', frame_size: '960x960', frame_count: 9, frame_duration_ms: 125,
+      })
+      expect(wrapper.get('.studio-single-media').classes()).toContain('layer-checkerboard')
+      expect(wrapper.get('figcaption').text()).toContain('GIF · 960 × 960')
+      await wrapper.get('#image-studio-model').setValue('gpt-image-2.5-sunburst')
+      await flushPromises()
+      expect(wrapper.find('[data-format]').exists()).toBe(false)
+      expect(wrapper.get('[data-background="transparent"]').attributes('aria-pressed')).toBe('true')
+      await wrapper.get('#image-studio-model').setValue('gpt-image-2')
+      await wrapper.get('#image-studio-model').setValue('custom-art')
+      await flushPromises()
+      expect(wrapper.get('[data-background="auto"]').attributes('aria-pressed')).toBe('true')
+      expect(wrapper.get('[data-format="png"]').attributes('aria-pressed')).toBe('true')
+      expect(wrapper.find('#image-studio-frame-size').exists()).toBe(false)
+    } finally { wrapper.unmount() }
+  })
+
+  it('restores GIF settings from server history and flags a static fallback', async () => {
+    api.listKeys.mockResolvedValue([{ ...keys[0], group: { ...keys[0].group, platform: 'openai' } }])
+    api.listModels.mockResolvedValue({ data: [{ id: 'gpt-image-2.6-flare' }] })
+    const historical = task('loop', 'completed')
+    historical.metadata = { model: 'gpt-image-2.6-flare', prompt: 'loop', output_format: 'gif',
+      background: 'transparent', frame_size: '512x512', frame_count: 16, frame_duration_ms: 80 }
+    historical.result = { data: [{ url: 'https://images.example/static.png', mime_type: 'image/png' }] }
+    api.listTasks.mockResolvedValue({ tasks: [historical], retentionDays: 7 })
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      await wrapper.get('button[title="loop"]').trigger('click')
+      expect(wrapper.text()).toContain('imageStudio.gifFallback')
+      await wrapper.findAll('button').find(button => button.text() === 'imageStudio.reuseParameters')!.trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-background="transparent"]').attributes('aria-pressed')).toBe('true')
+      expect(wrapper.get('[data-format="gif"]').attributes('aria-pressed')).toBe('true')
+      expect((wrapper.get('#image-studio-frame-size').element as HTMLSelectElement).value).toBe('512x512')
+      expect((wrapper.get('#image-studio-frame-count').element as HTMLInputElement).value).toBe('16')
+      expect((wrapper.get('#image-studio-frame-duration').element as HTMLInputElement).value).toBe('80')
+      expect(api.showError).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+  })
+
   it('estimates a layer target and renders every received layer even when fewer arrive', async () => {
     const profile = { resolutions: ['1K', '2K', '4K', '8K'], aspect_ratios: ['1:1', '8:1'], max_layers: 6, svg_layering: true, mask_editing: true }
     api.listModels.mockResolvedValue({ data: [{ id: 'gemini-nano-banana-3', image_capabilities: profile }, { id: 'gemini-3-pro-image' }] })

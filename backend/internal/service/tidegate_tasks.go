@@ -23,6 +23,7 @@ import (
 )
 
 const SeedanceQueueTaskPrefix = "video_sd25_"
+const ProviderVideoTaskPrefix = "video_job_"
 const YYVideoTaskPrefix = "video_yy_"
 const yyVideoProvider = "yy2img"
 const yyCommonTaskProvider = "yy2img_common"
@@ -43,31 +44,33 @@ var (
 // SeedanceQueueTask is both the client-visible task state and the durable outbox
 // row. The provider payload is retained only until submission is acknowledged.
 type SeedanceQueueTask struct {
-	ID, Model, BillingModel, UpstreamModel, UpstreamID   string
-	UserID, APIKeyID, GroupID, AccountID, SubscriptionID int64
-	IdempotencyHash, PayloadHash                         string
-	Payload                                              []byte
-	ReservedCost                                         float64
-	BasePrice, UnitPrice, RateMultiplier                 float64
-	Seconds, Size                                        string
-	State, BillingState, Error                           string
-	CreatedAt                                            time.Time
-	CompletedAt                                          *time.Time
-	LeaseToken                                           string
-	RetryCount                                           int
-	SubmissionStarted                                    bool
-	SubmissionStartedAt                                  *time.Time `json:"-"`
-	SubmissionDiagnostic                                 string     `json:"-"`
-	SubmissionHTTPStatus                                 int        `json:"-"`
-	SubmissionErrorCode                                  string     `json:"-"`
-	SubmissionTraceID                                    string     `json:"-"`
-	LeaseUntil                                           *time.Time `json:"-"`
-	Provider, Resolution, ErrorCode, DurationSource      string
-	PricingTier                                          string
-	BillingMode                                          BillingMode
-	OutputSeconds                                        float64
-	Progress                                             int
-	UpstreamCreatedAt                                    int64
+	ID, Model, BillingModel, UpstreamModel, UpstreamID       string
+	UserID, APIKeyID, GroupID, AccountID, SubscriptionID     int64
+	IdempotencyHash, PayloadHash                             string
+	Payload                                                  []byte
+	ReservedCost                                             float64
+	BasePrice, UnitPrice, RateMultiplier                     float64
+	Seconds, Size                                            string
+	State, BillingState, Error                               string
+	CreatedAt                                                time.Time
+	CompletedAt                                              *time.Time
+	LeaseToken                                               string
+	RetryCount                                               int
+	SubmissionStarted                                        bool
+	SubmissionStartedAt                                      *time.Time `json:"-"`
+	SubmissionDiagnostic                                     string     `json:"-"`
+	SubmissionHTTPStatus                                     int        `json:"-"`
+	SubmissionErrorCode                                      string     `json:"-"`
+	SubmissionTraceID                                        string     `json:"-"`
+	LeaseUntil                                               *time.Time `json:"-"`
+	Provider, Resolution, ErrorCode, DurationSource          string
+	PricingTier                                              string
+	BillingMode                                              BillingMode
+	OutputSeconds                                            float64
+	HasBillableReference                                     bool
+	ReferenceSeconds, ReferenceBasePrice, ReferenceUnitPrice float64
+	Progress                                                 int
+	UpstreamCreatedAt                                        int64
 }
 
 type SeedanceQueueTaskStore interface {
@@ -119,16 +122,8 @@ func seedanceQueueGroup(key *APIKey) (int64, bool) {
 	return *key.GroupID, true
 }
 
-func (s *SeedanceQueueTasks) Replay(ctx context.Context, key *APIKey, model string, payload []byte, idem string) (*SeedanceQueueTask, error) {
-	return s.replay(ctx, key, model, payload, idem)
-}
-
-func (s *SeedanceQueueTasks) ReplayYY(ctx context.Context, key *APIKey, model string, payload []byte, idem string) (*SeedanceQueueTask, error) {
-	return s.replay(ctx, key, model, payload, idem)
-}
-
-func isYYTaskProvider(provider string) bool {
-	return provider == yyVideoProvider || provider == yyCommonTaskProvider
+func isVideoAPIProvider(provider string) bool {
+	return provider == yyVideoProvider || provider == yyCommonTaskProvider || isCurrentVideoProvider(provider)
 }
 
 func (s *SeedanceQueueTasks) replayTask(ctx context.Context, key *APIKey, idem string) (*SeedanceQueueTask, error) {
@@ -153,6 +148,10 @@ func (s *SeedanceQueueTasks) ReplayEndpoint(ctx context.Context, key *APIKey, id
 		return "", err
 	}
 	switch task.Provider {
+	case haojiVideoProvider:
+		return OpenAIEndpointCapabilityHaojiVideo, nil
+	case acrossVideoProvider:
+		return OpenAIEndpointCapabilityAcrossVideo, nil
 	case yyVideoProvider:
 		return OpenAIEndpointCapabilityYY2OfficialVideo, nil
 	case yyCommonTaskProvider:
@@ -164,7 +163,7 @@ func (s *SeedanceQueueTasks) ReplayEndpoint(ctx context.Context, key *APIKey, id
 	}
 }
 
-func (s *SeedanceQueueTasks) replay(ctx context.Context, key *APIKey, model string, payload []byte, idem string) (*SeedanceQueueTask, error) {
+func (s *SeedanceQueueTasks) Replay(ctx context.Context, key *APIKey, model string, payload []byte, idem string) (*SeedanceQueueTask, error) {
 	task, err := s.replayTask(ctx, key, idem)
 	if err != nil || task == nil {
 		return nil, err
@@ -176,7 +175,7 @@ func (s *SeedanceQueueTasks) replay(ctx context.Context, key *APIKey, model stri
 }
 
 func queueIdempotencyHash(provider, idem string) string {
-	if isYYTaskProvider(provider) {
+	if isVideoAPIProvider(provider) {
 		idem = provider + "\x00" + idem
 	}
 	return seedanceHash([]byte(idem))
@@ -184,15 +183,12 @@ func queueIdempotencyHash(provider, idem string) string {
 
 func (s *SeedanceQueueTasks) Submit(ctx context.Context, key *APIKey, account *Account, subscription *UserSubscription,
 	model, billingModel, upstreamModel string, payload []byte, idem string) (*SeedanceQueueTask, error) {
-	return s.submit(ctx, key, account, subscription, model, billingModel, upstreamModel, payload, idem, "tidegate")
-}
-
-func (s *SeedanceQueueTasks) SubmitYY(ctx context.Context, key *APIKey, account *Account, subscription *UserSubscription,
-	model, billingModel, upstreamModel string, payload []byte, idem string) (*SeedanceQueueTask, error) {
-	endpoint := yyVideoModelEndpoint(model)
-	provider := yyProviderForEndpoint(endpoint)
-	if provider == "" {
-		return nil, ErrVideoStudioModelNotAllowed
+	provider := "tidegate"
+	if endpoint, ok := ctx.Value(videoEndpointContextKey{}).(OpenAIEndpointCapability); ok && endpoint != OpenAIEndpointCapabilitySeedanceQueue {
+		provider = videoTaskProvider(endpoint)
+		if provider == "" || videoAccountEndpoint(account, model) != endpoint {
+			return nil, ErrVideoStudioModelNotAllowed
+		}
 	}
 	return s.submit(ctx, key, account, subscription, model, billingModel, upstreamModel, payload, idem, provider)
 }
@@ -203,11 +199,43 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 	if !valid || key.Group == nil || account == nil || account.ID <= 0 || model != upstreamModel || billingModel == "" {
 		return nil, errors.New("invalid video account or model")
 	}
+	hashes := videoRequestHashes(model, payload)
+	if provider == acrossVideoProvider && VideoPreviewID(payload) != "" {
+		var err error
+		payload, err = upstreamPreviewPayload(ctx, account.ID, payload)
+		if err != nil {
+			return nil, err
+		}
+	}
 	prefix, mode, resolution := SeedanceQueueTaskPrefix, BillingModePerRequest, VideoBillingResolution720P
 	pricingTier := resolution
 	seconds, size := SeedanceQueueVideoDimensions(payload)
 	units := 1.0
-	if isYYTaskProvider(provider) {
+	endpoint := OpenAIEndpointCapabilitySeedanceQueue
+	if isCurrentVideoProvider(provider) {
+		prefix = ProviderVideoTaskPrefix
+		endpoint = ProviderVideoEndpoint(model)
+		if videoTaskProvider(endpoint) != provider || gjson.GetBytes(payload, "model").String() != upstreamModel {
+			return nil, ErrVideoStudioModelNotAllowed
+		}
+		spec := haojiVideoSpecs[model]
+		if provider == haojiVideoProvider {
+			seconds, size, resolution = haojiVideoDimensions(payload)
+		} else {
+			seconds, size, resolution = acrossVideoDimensions(payload)
+			spec = acrossVideoSpecs[model]
+		}
+		n, err := strconv.Atoi(seconds)
+		if err != nil || n < spec.minDuration || n > spec.maxDuration {
+			return nil, errors.New("invalid video duration")
+		}
+		mode, _ = videoTaskTariff(endpoint, model)
+		pricingTier = resolution
+		if mode == BillingModeVideo {
+			units = float64(n)
+		}
+	} else if isVideoAPIProvider(provider) {
+		endpoint = yyVideoModelEndpoint(model)
 		prefix = YYVideoTaskPrefix
 		seconds, size = YYVideoDimensions(payload)
 		resolution = strings.ToLower(gjson.GetBytes(payload, "resolution").String())
@@ -230,10 +258,6 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 	} else if !IsSeedanceQueueModel(model) {
 		return nil, ErrVideoStudioModelNotAllowed
 	}
-	endpoint := OpenAIEndpointCapabilitySeedanceQueue
-	if isYYTaskProvider(provider) {
-		endpoint = yyVideoModelEndpoint(model)
-	}
 	quote, err := s.gateway.VideoStudioPricing(WithVideoEndpoint(ctx, endpoint), key, model)
 	if err != nil {
 		return nil, err
@@ -242,7 +266,6 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 	if quote.BillingModel != billingModel || quote.BillingMode != mode || !tier.Configured {
 		return nil, ErrVideoPricingNotConfigured
 	}
-	hashes := videoRequestHashes(model, payload)
 	task := &SeedanceQueueTask{
 		ID: prefix + uuid.NewString(), UserID: key.UserID, APIKeyID: key.ID,
 		AccountID: account.ID, GroupID: groupID, Model: model, BillingModel: billingModel, UpstreamModel: upstreamModel,
@@ -251,12 +274,34 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 		Provider: provider, BillingMode: mode, Resolution: resolution, Seconds: seconds, Size: size,
 		PricingTier: pricingTier,
 	}
+	referenceUnits := 0.0
+	if (provider == haojiVideoProvider || (provider == acrossVideoProvider && model == "happywanJM")) && gjson.GetBytes(payload, "reference_videos.#").Int() > 0 {
+		ref := tier
+		if model == "happywan" {
+			ref = quote.Tiers[referencePricePrefix+resolution]
+			if !ref.Configured {
+				return nil, ErrVideoPricingNotConfigured
+			}
+		}
+		referenceUnits = maxReferenceSeconds(model)
+		if provider == acrossVideoProvider {
+			// Across does not guarantee reference usage on GET. Measure the
+			// submitted files before accepting a job and reserve the exact sum.
+			referenceUnits = s.gateway.measureAcrossReferences(ctx, account, payload)
+			if referenceUnits <= 0 {
+				return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadRequest, Message: "Cannot verify reference video duration"}
+			}
+			task.ReferenceSeconds = referenceUnits
+		}
+		task.HasBillableReference = true
+		task.ReferenceBasePrice, task.ReferenceUnitPrice = ref.BasePrice, ref.UnitPrice
+	}
 	if subscription != nil && key.Group.IsSubscriptionType() {
 		task.SubscriptionID = subscription.ID
 	}
 	simpleMode := s.gateway.cfg != nil && s.gateway.cfg.RunMode == config.RunModeSimple
 	if !simpleMode && !(subscription != nil && key.Group.IsSubscriptionType()) {
-		task.ReservedCost = tier.UnitPrice * units
+		task.ReservedCost = tier.UnitPrice*units + task.ReferenceUnitPrice*referenceUnits
 	}
 	if idem = strings.TrimSpace(idem); idem != "" {
 		task.IdempotencyHash = queueIdempotencyHash("", idem)
@@ -277,7 +322,7 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 
 func (s *SeedanceQueueTasks) Lookup(ctx context.Context, key *APIKey, id string) (*SeedanceQueueTask, error) {
 	groupID, valid := seedanceQueueGroup(key)
-	if !valid || !(strings.HasPrefix(id, SeedanceQueueTaskPrefix) || strings.HasPrefix(id, YYVideoTaskPrefix)) {
+	if !valid || !IsQueueVideoID(id) {
 		return nil, ErrSeedanceQueueTaskNotFound
 	}
 	return s.store.GetOwned(ctx, key.UserID, key.ID, groupID, id)
@@ -295,7 +340,10 @@ func (s *SeedanceQueueTasks) OpenContent(ctx context.Context, key *APIKey, id st
 	if err != nil {
 		return nil, err
 	}
-	if isYYTaskProvider(task.Provider) {
+	if isCurrentVideoProvider(task.Provider) {
+		return s.gateway.openProviderVideoContent(ctx, account, task)
+	}
+	if isVideoAPIProvider(task.Provider) {
 		return s.gateway.OpenYYVideoContent(ctx, account, task.UpstreamModel, task.UpstreamID)
 	}
 	return s.gateway.OpenSeedanceQueueContent(ctx, account, task.UpstreamModel, task.UpstreamID)
@@ -322,11 +370,11 @@ func (s *SeedanceQueueTasks) work() {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for s.ctx.Err() == nil {
-		createTimeout := s.yyCreateTimeout()
+		createTimeout := s.videoCreateTimeout()
 		task, err := s.store.ClaimDue(s.ctx, uuid.NewString(), 90*time.Second, createTimeout+45*time.Second)
 		if err == nil && task != nil {
 			timeout := 45 * time.Second
-			if task.isFirstYYSubmit() {
+			if task.isFirstVideoSubmit() {
 				timeout = createTimeout
 			}
 			needsSubmit := task.UpstreamID == ""
@@ -340,7 +388,7 @@ func (s *SeedanceQueueTasks) work() {
 			} else {
 				task.RetryCount = 0
 			}
-			confirmedID := needsSubmit && isYYTaskProvider(task.Provider) && task.UpstreamID != ""
+			confirmedID := needsSubmit && isVideoAPIProvider(task.Provider) && task.UpstreamID != ""
 			saveErr := s.checkpoint(task, delay, confirmedID)
 			if saveErr != nil {
 				reason := "database_error"
@@ -370,7 +418,7 @@ func (s *SeedanceQueueTasks) work() {
 	}
 }
 
-func (s *SeedanceQueueTasks) yyCreateTimeout() time.Duration {
+func (s *SeedanceQueueTasks) videoCreateTimeout() time.Duration {
 	// A queue create with no documented idempotency must allow enough time
 	// to obtain its ID. Status and reconciliation have their own shorter steps.
 	if s.gateway != nil && s.gateway.cfg != nil && s.gateway.cfg.Gateway.ResponseHeaderTimeout > 0 {
@@ -379,8 +427,8 @@ func (s *SeedanceQueueTasks) yyCreateTimeout() time.Duration {
 	return 5 * time.Minute
 }
 
-func (task *SeedanceQueueTask) isFirstYYSubmit() bool {
-	return isYYTaskProvider(task.Provider) && !task.SubmissionStarted && task.UpstreamID == ""
+func (task *SeedanceQueueTask) isFirstVideoSubmit() bool {
+	return isVideoAPIProvider(task.Provider) && !task.SubmissionStarted && task.UpstreamID == ""
 }
 
 func (s *SeedanceQueueTasks) checkpoint(task *SeedanceQueueTask, delay time.Duration, confirmedID bool) error {
@@ -427,11 +475,11 @@ func retryableVideoCheckpoint(err error) bool {
 }
 
 func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTask) (time.Duration, error) {
-	if isYYTaskProvider(task.Provider) && task.SubmissionStarted && task.UpstreamID == "" {
-		// A previous worker may have submitted before crashing. The provider
-		// documents no safe POST replay. Leave the original task for reconciliation.
-		task.logYYSubmissionDiagnostic("recovery", "uncheckpointed_submission", 0)
-		task.reviewUnknownYYSubmission()
+	if isVideoAPIProvider(task.Provider) && task.SubmissionStarted && task.UpstreamID == "" {
+		// A previous worker may have submitted before crashing. Keep the
+		// original task for reconciliation instead of replaying a paid POST.
+		task.logSubmissionDiagnostic("recovery", "uncheckpointed_submission", 0)
+		task.reviewUnknownSubmission()
 		return 0, nil
 	}
 	account, err := s.gateway.accountRepo.GetByID(ctx, task.AccountID)
@@ -480,8 +528,8 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 		defer slot.ReleaseFunc()
 	}
 	if task.UpstreamID == "" {
-		// Persist the attempt before dispatch. Only Tidegate supports retrying
-		// after ambiguous acceptance with its original UUID.
+		// Persist the attempt before dispatch. Only the legacy queue path
+		// below replays an ambiguous POST with its original UUID.
 		firstAttempt := !task.SubmissionStarted
 		if firstAttempt {
 			if err := s.store.MarkSubmitting(ctx, task); err != nil {
@@ -490,15 +538,19 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 			task.SubmissionStarted = true
 		}
 		var id string
-		if isYYTaskProvider(task.Provider) {
-			id, err = s.gateway.CreateYYVideo(ctx, account, task.UpstreamModel, task.Payload, "")
+		if isVideoAPIProvider(task.Provider) {
+			if isCurrentVideoProvider(task.Provider) {
+				id, err = s.gateway.createProviderVideo(ctx, account, task)
+			} else {
+				id, err = s.gateway.CreateYYVideo(ctx, account, task.UpstreamModel, task.Payload, "")
+			}
 			if err != nil {
-				reason, status := yyCreateDiagnostic(err)
-				task.logYYSubmissionDiagnostic("create", reason, status)
-				if IsDefinitiveYYCreateRejection(err) {
+				reason, status := videoCreateDiagnostic(err)
+				task.logSubmissionDiagnostic("create", reason, status)
+				if IsPermanentSeedanceQueueError(err) {
 					task.failVideoSubmission(err)
 				} else {
-					task.reviewUnknownYYSubmission()
+					task.reviewUnknownSubmission()
 				}
 				return 0, nil
 			}
@@ -517,7 +569,9 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 		return 3 * time.Second, nil
 	}
 	var status SeedanceQueueStatus
-	if isYYTaskProvider(task.Provider) {
+	if isCurrentVideoProvider(task.Provider) {
+		status, err = s.gateway.providerVideoStatus(ctx, account, task)
+	} else if isVideoAPIProvider(task.Provider) {
 		status, err = s.gateway.GetYYVideoStatus(ctx, account, task.UpstreamModel, task.UpstreamID)
 	} else {
 		status, err = s.gateway.GetSeedanceQueueStatus(ctx, account, task.UpstreamModel, task.UpstreamID)
@@ -532,7 +586,7 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 		}
 		return 0, err
 	}
-	if isYYTaskProvider(task.Provider) {
+	if isVideoAPIProvider(task.Provider) {
 		task.Progress = status.Progress
 		if status.CreatedAt > 0 {
 			task.UpstreamCreatedAt = status.CreatedAt
@@ -545,10 +599,18 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 		return 0, nil
 	case "completed":
 		now := time.Now().UTC()
-		if isYYTaskProvider(task.Provider) {
+		if isVideoAPIProvider(task.Provider) {
 			task.Progress = 100
 			if status.CompletedAt > 0 {
 				now = time.Unix(status.CompletedAt, 0).UTC()
+			}
+			if isCurrentVideoProvider(task.Provider) {
+				if !task.acceptProviderUsage(status) {
+					if task.RetryCount < 4 {
+						return 0, errors.New("video usage is not final")
+					}
+					task.ErrorCode, task.BillingState = "duration_unverified", videoBillingNeedsReview
+				}
 			}
 			if task.Provider == yyVideoProvider && status.OutputSeconds != 0 {
 				task.acceptYYDuration(status.OutputSeconds, "upstream")
@@ -559,19 +621,22 @@ func (s *SeedanceQueueTasks) advance(ctx context.Context, task *SeedanceQueueTas
 		return 0, nil
 	case "queued", "in_progress":
 		task.State = status.State
+		if isCurrentVideoProvider(task.Provider) {
+			return 10 * time.Second, nil
+		}
 		return 5 * time.Second, nil
 	default:
 		return 0, errors.New("unexpected Seedance queue status")
 	}
 }
 
-func (task *SeedanceQueueTask) logYYSubmissionDiagnostic(phase, reason string, status int) {
+func (task *SeedanceQueueTask) logSubmissionDiagnostic(phase, reason string, status int) {
 	task.SubmissionDiagnostic, task.SubmissionHTTPStatus = reason, status
-	slog.Warn("YY video submission diagnosis", "id", task.ID, "provider", task.Provider, "account_id", task.AccountID,
+	slog.Warn("video submission diagnosis", "id", task.ID, "provider", task.Provider, "account_id", task.AccountID,
 		"phase", phase, "reason", reason, "http_status", status)
 }
 
-func (task *SeedanceQueueTask) reviewUnknownYYSubmission() {
+func (task *SeedanceQueueTask) reviewUnknownSubmission() {
 	task.fail("Upstream submission could not be confirmed. Ask the operator to check the original task in the upstream task log before submitting again.")
 	task.ErrorCode, task.BillingState = "submission_unknown", videoBillingNeedsReview
 }
@@ -670,8 +735,18 @@ func (s *SeedanceQueueTasks) settle(ctx context.Context, task *SeedanceQueueTask
 		mode, units, resolution, endpoint = task.BillingMode, task.OutputSeconds, task.Resolution, "/v1/videos"
 		seconds = int(math.Round(units))
 	}
+	if isCurrentVideoProvider(task.Provider) {
+		if !task.validProviderUsage() {
+			return errors.New("missing verified video usage")
+		}
+		mode, resolution, endpoint = task.BillingMode, task.Resolution, "/v1/videos"
+		if mode == BillingModeVideo {
+			units = task.OutputSeconds
+		}
+		seconds = int(math.Round(task.OutputSeconds))
+	}
 	return s.gateway.RecordUsage(ctx, &OpenAIRecordUsageInput{
-		acceptedVideoPrice: &seedanceQueueAcceptedPrice{Mode: mode, Base: task.BasePrice * units, Unit: task.UnitPrice * units, Multiplier: task.RateMultiplier},
+		acceptedVideoPrice: task.acceptedPrice(mode, units),
 		Result: &OpenAIForwardResult{
 			RequestID: StableGrokVideoBillingRequestID(task.ID), ResponseID: task.ID,
 			Model: task.Model, BillingModel: task.BillingModel, UpstreamModel: task.UpstreamModel,

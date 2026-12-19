@@ -1,7 +1,9 @@
 import { isVideoGenerationModel, isVideo15Model } from '@/features/video-studio/capabilities'
 import type {
   GenerateImageRequest,
+  GifSettings,
   ImageAspectRatio,
+  ImageBackground,
   ImageCapabilities,
   ImageMode,
   ImageTaskOptions,
@@ -103,6 +105,24 @@ export function getImageModes(profile: ImageCapabilities | undefined, editing: b
   return modes
 }
 
+export function getGPTImageOutputs(platform: ImageStudioPlatform, model: string, profile?: ImageCapabilities) {
+  if (platform !== 'openai') return { background: false, gif: false }
+  if (profile) return { background: !!profile.transparent_background, gif: !!profile.gif }
+  // Older catalogs have no output flags. Only recognize known model families.
+  const version = /^gpt-image-2\.([56])(?:-flare|-sunburst)?$/i.exec(model.trim())?.[1]
+  return { background: !!version, gif: version === '6' }
+}
+
+export const gifFrameLimits: Record<string, number> = {
+  '576x1024': 12, '1024x576': 12, '512x512': 16, '960x960': 9,
+}
+export const defaultGif: GifSettings = { frame_size: '576x1024', frame_count: 8, frame_duration_ms: 2000 }
+
+export function validGifSettings({ frame_size, frame_count, frame_duration_ms }: GifSettings): boolean {
+  return Number.isInteger(frame_count) && frame_count >= 2 && frame_count <= gifFrameLimits[frame_size]
+    && Number.isSafeInteger(frame_duration_ms) && frame_duration_ms > 0
+}
+
 export function imageModeOf(options: ImageTaskOptions): ImageMode {
   if (options.mask_edit) return 'mask'
   if (options.task === 'SVG_LAYERING') return 'svg'
@@ -191,6 +211,8 @@ export function buildGenerateImageRequest(input: {
   ratio: ImageAspectRatio
   resolution: ImageResolutionTier
   quality: ImageQuality
+  background?: ImageBackground
+  gif?: GifSettings
   allowOpenAI4K?: boolean
   profile?: ImageCapabilities
   mode?: ImageMode
@@ -213,17 +235,25 @@ export function buildGenerateImageRequest(input: {
     model: input.model.trim(),
     prompt: input.prompt.trim(),
     n: Math.min(getMaxImageQuantity(input.platform), Math.max(1, Math.round(input.quantity))),
-    size:
-      input.platform === 'openai'
-        ? getOpenAIImageSize(normalized.ratio, normalized.resolution)
-        : normalized.resolution,
   }
 
   if (input.platform === 'openai') {
+    const outputs = getGPTImageOutputs(input.platform, input.model, input.profile)
     base.quality = input.quality
+    if (outputs.background && input.background && input.background !== 'auto') base.background = input.background
+    if (outputs.gif && input.gif) {
+      if (!validGifSettings(input.gif)) throw new Error('Invalid GIF settings')
+      return { ...base, n: 1, output_format: 'gif', ...input.gif }
+    }
+    if (base.background === 'transparent') {
+      base.output_format = 'png'
+      base.n = 1
+    }
+    base.size = getOpenAIImageSize(normalized.ratio, normalized.resolution)
     return base
   }
 
+  base.size = normalized.resolution
   if (mode !== 'mask' && !(profile && input.matchSource)) base.aspect_ratio = normalized.ratio
   if (mode === 'layers' && profile?.max_layers) {
     base.layer = true

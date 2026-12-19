@@ -96,7 +96,14 @@ export function buildImageEditForm(files: File | readonly File[], payload: Gener
   form.append('model', payload.model)
   form.append('prompt', payload.prompt)
   form.append('n', String(payload.n))
-  form.append('size', payload.size)
+  if (payload.size) form.append('size', payload.size)
+  if (payload.background) form.append('background', payload.background)
+  if (payload.output_format) form.append('output_format', payload.output_format)
+  if (payload.output_format === 'gif') {
+    if (payload.frame_size) form.append('frame_size', payload.frame_size)
+    if (payload.frame_count != null) form.append('frame_count', String(payload.frame_count))
+    if (payload.frame_duration_ms != null) form.append('frame_duration_ms', String(payload.frame_duration_ms))
+  }
   if (payload.quality) form.append('quality', payload.quality)
   if (payload.aspect_ratio) form.append('aspect_ratio', payload.aspect_ratio)
   if (payload.resolution) form.append('resolution', payload.resolution)
@@ -228,15 +235,34 @@ export interface StudioImage {
   revisedPrompt?: string
 }
 
+function imageMimeType(url?: string, b64?: string, mime?: string, format?: string): string | undefined {
+  // Some providers ignore the requested format. Trust the returned file, not the request.
+  if (b64?.startsWith('R0lGODlh') || b64?.startsWith('R0lGODdh')) return 'image/gif'
+  if (b64?.startsWith('iVBORw0KGgo')) return 'image/png'
+  if (b64?.startsWith('/9j/')) return 'image/jpeg'
+  if (b64?.startsWith('UklGR') && b64.startsWith('RUJQ', 12)) return 'image/webp'
+  const dataType = url?.match(/^data:(image\/[\w+.-]+)[;,]/i)?.[1]
+  if (dataType) return dataType.toLowerCase()
+  if (mime?.toLowerCase().startsWith('image/')) return mime.toLowerCase().split(';')[0]
+  const extension = url?.split(/[?#]/, 1)[0].match(/\.(png|gif|jpe?g|webp|svg)$/i)?.[1]
+  const type = (extension || format)?.toLowerCase()
+  if (type === 'svg') return 'image/svg+xml'
+  if (type === 'jpg') return 'image/jpeg'
+  if (type && ['png', 'gif', 'jpeg', 'webp'].includes(type)) return 'image/' + type
+}
+
 export function extractTaskImageData(task: ImageTask): StudioImage[] {
   const result = task.result
   const data = Array.isArray(result?.data) ? result.data : []
   const images = data.flatMap((item) => {
-    const mimeType = item?.mime_type?.toLowerCase() || undefined
-    const url = item?.url?.trim() || (item?.b64_json ? `data:${mimeType || 'image/png'};base64,${item.b64_json}` : '')
+    const encoded = item?.b64_json?.trim()
+    const source = item?.url?.trim() || (encoded?.startsWith('data:image/') ? encoded : undefined)
+    const b64 = source ? undefined : encoded
+    const mimeType = imageMimeType(source, b64, item?.mime_type, item?.output_format || result?.output_format)
+    const url = source || (b64 ? `data:${mimeType || 'image/png'};base64,${b64}` : '')
     return url ? [{ url, mimeType, revisedPrompt: item.revised_prompt?.trim() || undefined }] : []
   })
   if (images.length > 0) return images
   const fallback = task.image_url?.trim() || result?.image_url?.trim()
-  return fallback ? [{ url: fallback }] : []
+  return fallback ? [{ url: fallback, mimeType: imageMimeType(fallback, undefined, undefined, result?.output_format) }] : []
 }

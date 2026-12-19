@@ -38,13 +38,16 @@ func (h *GatewayHandler) videoStudioModels(c *gin.Context, apiKey *service.APIKe
 		var endpoint service.OpenAIEndpointCapability
 		nativeStudio := false
 		switch {
-		case service.IsMuseVideoModel(model) || (service.IsYYVideoModel(model) && service.IsSeedanceQueueModel(model)):
+		case service.IsMuseVideoModel(model) || (service.ProviderVideoEndpoint(model) != "" && service.IsYYVideoModel(model)):
 			// These names have more than one input format. Only advertise
 			// bindings from the same route that would accept this key's POST.
 			if h.openAIGatewayService != nil {
 				endpoint, _ = h.openAIGatewayService.ResolveVideoEndpoint(c.Request.Context(), apiKey, model)
-				nativeStudio = endpoint == service.OpenAIEndpointCapabilityMuseVideo
+				nativeStudio = endpoint == service.OpenAIEndpointCapabilityMuseVideo || endpoint == service.OpenAIEndpointCapabilityAcrossVideo || endpoint == service.OpenAIEndpointCapabilityHaojiVideo
 			}
+		case service.ProviderVideoEndpoint(model) != "":
+			endpoint = service.ProviderVideoEndpoint(model)
+			nativeStudio = true
 		case service.IsYYVideoModel(model):
 			endpoint = service.OpenAIEndpointCapabilityYY2OfficialVideo
 		case service.IsYYCommonVideoModel(model):

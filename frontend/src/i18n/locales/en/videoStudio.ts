@@ -14,6 +14,8 @@ export default {
     videoReferences: 'Motion / camera reference videos',
     referencesHint: 'Use up to 10 images and 3 videos together, with a 20MB limit per file.',
     referenceUrl: 'Public URL or data URI',
+    referenceHttps: 'Enter a public HTTPS image URL',
+    frameFileType: 'Use a PNG or JPG image',
     addReference: 'Add',
     uploadReference: 'Upload',
     removeReference: 'Remove reference',

@@ -3907,6 +3907,7 @@
           </div>
           <p class="input-hint">{{ t('admin.accounts.openai.endpointCapabilitiesDesc') }}</p>
         </div>
+        <OpenAIVideoProtocolField v-model="openAIEndpointCapabilities" :base-url="apiKeyBaseUrl" />
         <OpenAIVideoReadForwardField
           v-model="openAIVideoReadForwardEnabled"
           :base-url="apiKeyBaseUrl"
@@ -4438,6 +4439,7 @@ import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestId
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import OpenAIVideoReadForwardField from '@/components/account/OpenAIVideoReadForwardField.vue'
+import OpenAIVideoProtocolField from '@/components/account/OpenAIVideoProtocolField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
   applyOpenAIImageSizeTiersToExtra,

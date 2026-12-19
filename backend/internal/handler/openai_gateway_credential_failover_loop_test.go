@@ -734,7 +734,13 @@ func TestGrokOAuthCredentialFailoverAcrossHTTPHandlers(t *testing.T) {
 			router.ServeHTTP(recorder, req)
 
 			require.Equal(t, http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
-			require.Contains(t, recorder.Body.String(), service.GrokCredentialUnavailableClientMessage)
+			if endpoint.name == "grok media" {
+				// Unified video errors must not reveal account or provider details.
+				require.JSONEq(t, `{"error":{"type":"video_error","code":"video_service_unavailable","message":"The video service is temporarily unavailable."}}`, recorder.Body.String())
+				require.NotContains(t, recorder.Body.String(), service.GrokCredentialUnavailableClientMessage)
+			} else {
+				require.Contains(t, recorder.Body.String(), service.GrokCredentialUnavailableClientMessage)
+			}
 			require.NotContains(t, recorder.Body.String(), "revoked-refresh")
 			require.NotContains(t, recorder.Body.String(), "healthy-refresh")
 			require.Equal(t, []int64{801, 802}, repo.errorIDs())

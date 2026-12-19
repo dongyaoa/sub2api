@@ -45,7 +45,9 @@ func TestYYVideoPricingScopedToOfficialGroup(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, quote.Tiers, "480p")
 	key.Group.VideoProvider = ""
-	_, err = gateway.YYVideoPricing(context.Background(), key, model)
+	endpoint, err := gateway.videoPricingEndpoint(context.Background(), key, model)
+	require.NoError(t, err)
+	_, err = gateway.videoTaskPricingForEndpoint(context.Background(), key, model, endpoint)
 	require.ErrorIs(t, err, ErrVideoStudioModelNotAllowed)
 	card.BillingMode = BillingModePerRequest
 	estimate, priced = gateway.EstimateInflightReservation(context.Background(), key, req)
@@ -127,7 +129,7 @@ func testYYWorkerBilledOutput(t *testing.T, source string) {
 	store := &seedanceWorkerStore{due: make(chan *SeedanceQueueTask, 1), done: make(chan *SeedanceQueueTask, 1)}
 	flaky := &yyFlakyIDCheckpoint{seedanceWorkerStore: store}
 	worker := NewSeedanceQueueTasks(flaky, gateway, &APIKeyService{apiKeyRepo: &seedanceQueueKeyRepo{key: key}}, nil)
-	task, err := worker.SubmitYY(ctx, key, account, nil, model, model, model, []byte(`{"model":"minimax-h3","resolution":"2k","duration_seconds":7,"aspect_ratio":"16:9","prompt":"test"}`), "idem")
+	task, err := worker.Submit(WithVideoEndpoint(ctx, OpenAIEndpointCapabilityYY2OfficialVideo), key, account, nil, model, model, model, []byte(`{"model":"minimax-h3","resolution":"2k","duration_seconds":7,"aspect_ratio":"16:9","prompt":"test"}`), "idem")
 	require.NoError(t, err)
 	require.InDelta(t, 0.144*7, task.ReservedCost, 1e-9)
 	require.Equal(t, "2k", task.Resolution)

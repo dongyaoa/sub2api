@@ -37,7 +37,8 @@ func SupportsMuseVideoAccount(account *Account) bool {
 	// Both providers advertise muse-video. A YY2IMG common token speaks
 	// video.v1 and cannot serve native Muse jobs even if bound to both groups.
 	configured, _ := account.openAIEndpointCapabilitySet()
-	return !configured[string(OpenAIEndpointCapabilityYY2CommonVideo)]
+	return !configured[string(OpenAIEndpointCapabilityYY2CommonVideo)] &&
+		!configured[string(OpenAIEndpointCapabilityHaojiVideo)] && !configured[string(OpenAIEndpointCapabilityAcrossVideo)]
 }
 
 // ResolveVideoStudioRoutingModel supplies the same channel target to account
@@ -157,7 +158,7 @@ func museVideoOutputFromContext(ctx context.Context) VideoTaskMetadata {
 	return metadata
 }
 
-func museVideoAPIBase(base string) string {
+func videoAPIBase(base string) string {
 	base = strings.TrimRight(base, "/")
 	if !strings.HasSuffix(base, "/v1") {
 		base += "/v1"
@@ -166,7 +167,7 @@ func museVideoAPIBase(base string) string {
 }
 
 func buildMuseVideoURL(base string, endpoint GrokMediaEndpoint, id string) (string, error) {
-	target := museVideoAPIBase(base) + "/videos"
+	target := videoAPIBase(base) + "/videos"
 	switch endpoint {
 	case GrokMediaEndpointVideosGenerations:
 		return target, nil
@@ -199,7 +200,7 @@ func museVideoMediaURL(base, raw string) (string, error) {
 	if !museMediaNamePattern.MatchString(name) {
 		return "", fmt.Errorf("invalid Muse media filename")
 	}
-	return museVideoAPIBase(base) + "/media/" + name, nil
+	return videoAPIBase(base) + "/media/" + name, nil
 }
 
 func normalizeMuseVideoResponse(body []byte, requestedID, proxyURL string) ([]byte, string, error) {

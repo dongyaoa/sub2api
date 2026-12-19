@@ -206,6 +206,43 @@ async function openCodexImportStep(toggleClicks = 0) {
 }
 
 describe('CreateAccountModal OpenAI long-context billing', () => {
+  it.each(['haoji_video', 'across_video'])('opts a custom video endpoint into %s without removing text capabilities', async capability => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('video account')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-key')
+    const base = wrapper.get('input[placeholder="https://api.openai.com"]')
+    const selector = '[data-testid="openai-video-protocol"]'
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await base.setValue('https://relay.example/v1')
+    await wrapper.get(selector).setValue(capability === 'haoji_video' ? 'across_video' : 'haoji_video')
+    await wrapper.get(selector).setValue(capability)
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock.mock.calls[0]?.[0]?.credentials?.openai_capabilities).toEqual([
+      'chat_completions', 'embeddings', capability,
+    ])
+  })
+
+  it.each(['haoji.io', 'api.haoji.io', 'across.fyi', 'api.across.fyi'])('auto-detects %s and drops stale custom overrides', async host => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('video account')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-key')
+    const base = wrapper.get('input[placeholder="https://api.openai.com"]')
+    const selector = '[data-testid="openai-video-protocol"]'
+    await base.setValue('https://relay.example/v1')
+    await wrapper.get(selector).setValue('haoji_video')
+    await base.setValue('https://' + host + '/v1')
+    expect(wrapper.find(selector).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="openai-video-protocol-detected"]').exists()).toBe(true)
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock.mock.calls[0]?.[0]?.credentials).not.toHaveProperty('openai_capabilities')
+  })
+
   it('creates an OpenAI video relay as a normal API key account', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')

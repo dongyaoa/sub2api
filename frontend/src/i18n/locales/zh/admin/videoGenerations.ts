@@ -6,7 +6,7 @@ export default {
       lookup: "核对任务",
       loading: "正在读取任务记录…",
       found: "已读取任务记录。",
-      invalidID: "请输入 video_yy_ 开头、后接完整小写 UUID 的任务 ID。",
+      invalidID: "请输入 video_job_ 或 video_yy_ 开头、后接完整小写 UUID 的任务 ID。",
       notFound: "未找到这个任务 ID。",
       forbidden: "当前账号没有核对视频任务的管理权限。",
       unavailable: "任务记录暂时无法读取。",

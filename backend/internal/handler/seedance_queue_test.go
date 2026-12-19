@@ -29,6 +29,9 @@ func (s *seedanceHandlerTaskStore) ReplayEndpoint(_ context.Context, key *servic
 	if s.task == nil || s.idempotencyKey != idem || s.task.APIKeyID != key.ID {
 		return "", nil
 	}
+	if strings.HasPrefix(s.task.ID, service.ProviderVideoTaskPrefix) {
+		return service.ProviderVideoEndpoint(s.task.Model), nil
+	}
 	if strings.HasPrefix(s.task.ID, service.YYVideoTaskPrefix) {
 		if service.IsYYCommonVideoModel(s.task.Model) {
 			return service.OpenAIEndpointCapabilityYY2CommonVideo, nil
@@ -57,6 +60,13 @@ func (s *seedanceHandlerTaskStore) Submit(_ context.Context, key *service.APIKey
 		UpstreamModel: upstreamModel, Payload: payload, CreatedAt: time.Unix(1700000000, 0),
 		State: "queued", Seconds: gjson.GetBytes(payload, "duration").String(), Size: "1280x720",
 	}
+	if gjson.GetBytes(payload, "duration_seconds").Exists() {
+		s.task.ID = service.YYVideoTaskPrefix + "test"
+		s.task.Seconds = gjson.GetBytes(payload, "duration_seconds").String()
+	} else if gjson.GetBytes(payload, "seconds").Exists() {
+		s.task.ID = service.ProviderVideoTaskPrefix + "test"
+		s.task.Seconds = gjson.GetBytes(payload, "seconds").String()
+	}
 	return s.task, nil
 }
 
@@ -76,22 +86,6 @@ func (s *seedanceHandlerTaskStore) OpenContent(ctx context.Context, key *service
 		return nil, service.ErrSeedanceQueueContentPending
 	}
 	return &http.Response{Header: http.Header{"Content-Type": {"video/mp4"}}, Body: io.NopCloser(strings.NewReader("mp4")), ContentLength: 3}, nil
-}
-
-func (s *seedanceHandlerTaskStore) ReplayYY(ctx context.Context, key *service.APIKey, model string, payload []byte, idem string) (*service.SeedanceQueueTask, error) {
-	if s.task == nil || !strings.HasPrefix(s.task.ID, service.YYVideoTaskPrefix) {
-		return nil, nil
-	}
-	return s.Replay(ctx, key, model, payload, idem)
-}
-
-func (s *seedanceHandlerTaskStore) SubmitYY(ctx context.Context, key *service.APIKey, account *service.Account, subscription *service.UserSubscription, model, billingModel, upstreamModel string, payload []byte, idem string) (*service.SeedanceQueueTask, error) {
-	task, err := s.Submit(ctx, key, account, subscription, model, billingModel, upstreamModel, payload, idem)
-	if err == nil {
-		task.ID = service.YYVideoTaskPrefix + "test"
-		task.Seconds = gjson.GetBytes(payload, "duration_seconds").String()
-	}
-	return task, err
 }
 
 func seedanceVideoContext(method, path, body string) (*gin.Context, *httptest.ResponseRecorder, *service.APIKey) {

@@ -90,6 +90,10 @@ func hasVideoRequestTierPrice(resolved *ResolvedPricing, resolution string) bool
 	if resolved.channelPricing != nil && resolved.channelPricing.PerRequestPrice != nil {
 		return true
 	}
+	return hasExplicitVideoTier(resolved, resolution)
+}
+
+func hasExplicitVideoTier(resolved *ResolvedPricing, resolution string) bool {
 	for _, tier := range resolved.RequestTiers {
 		if tier.PerRequestPrice != nil && strings.EqualFold(strings.TrimSpace(tier.TierLabel), resolution) {
 			return true
@@ -134,13 +138,13 @@ func (s *OpenAIGatewayService) VideoStudioPricing(ctx context.Context, apiKey *A
 		return nil, errors.New("video pricing is unavailable")
 	}
 	model = strings.TrimSpace(model)
-	if isManagedVideoModel(model) {
+	if IsManagedVideoModel(model) {
 		endpoint, err := s.videoPricingEndpoint(ctx, apiKey, model)
 		if err != nil {
 			return nil, err
 		}
-		if yyProviderForEndpoint(endpoint) != "" {
-			return s.yyVideoPricingForEndpoint(ctx, apiKey, model, endpoint)
+		if videoTaskProvider(endpoint) != "" {
+			return s.videoTaskPricingForEndpoint(ctx, apiKey, model, endpoint)
 		}
 	}
 	billingModel, videoModel, err := s.ResolveVideoStudioModels(ctx, apiKey, model)
@@ -206,29 +210,9 @@ func (s *OpenAIGatewayService) VideoStudioPricing(ctx context.Context, apiKey *A
 	return quote, nil
 }
 
-// YYVideoPricing quotes only explicitly configured selling prices. Official
-// video accounts use resolution tiers per second, common accounts use fixed
-// duration or material tiers per successful task.
-func (s *OpenAIGatewayService) YYVideoPricing(ctx context.Context, key *APIKey, model string) (*VideoStudioPricing, error) {
-	endpoint, err := s.videoPricingEndpoint(ctx, key, model)
-	if err != nil {
-		return nil, err
-	}
-	return s.yyVideoPricingForEndpoint(ctx, key, model, endpoint)
-}
-
-func (s *OpenAIGatewayService) yyVideoPricingForEndpoint(ctx context.Context, key *APIKey, model string, endpoint OpenAIEndpointCapability) (*VideoStudioPricing, error) {
-	provider := yyProviderForEndpoint(endpoint)
-	if s == nil || provider == "" {
-		return nil, ErrVideoStudioModelNotAllowed
-	}
-	mode, labels := BillingModeVideo, YYVideoResolutions(model)
-	if provider == yyCommonTaskProvider {
-		mode, labels = BillingModePerRequest, yyCommonPricingLabels(model)
-	} else if !IsYYVideoModel(model) {
-		return nil, ErrVideoStudioModelNotAllowed
-	}
-	if len(labels) == 0 {
+func (s *OpenAIGatewayService) videoTaskPricingForEndpoint(ctx context.Context, key *APIKey, model string, endpoint OpenAIEndpointCapability) (*VideoStudioPricing, error) {
+	mode, labels := videoTaskTariff(endpoint, model)
+	if s == nil || len(labels) == 0 {
 		return nil, ErrVideoStudioModelNotAllowed
 	}
 	billingModel, _, err := s.ResolveVideoStudioModels(ctx, key, model)
@@ -250,6 +234,10 @@ func (s *OpenAIGatewayService) yyVideoPricingForEndpoint(ctx context.Context, ke
 		PricingSource: resolved.Source, Tiers: make(map[string]VideoStudioTierPrice),
 	}
 	for _, label := range labels {
+		// A per-generation fallback must never become a per-second surcharge.
+		if strings.HasPrefix(label, referencePricePrefix) && !hasExplicitVideoTier(resolved, label) {
+			continue
+		}
 		if !hasVideoRequestTierPrice(resolved, label) {
 			continue
 		}

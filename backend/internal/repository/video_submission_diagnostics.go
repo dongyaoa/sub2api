@@ -16,7 +16,7 @@ func (r *seedanceQueueTaskStore) GetVideoSubmissionDiagnostic(ctx context.Contex
 		       submission_started_at, completed_at, upstream_id, error_code,
 		       submission_diagnostic, submission_http_status, submission_error_code, submission_trace_id, error_message
 		FROM seedance_queue_tasks
-		WHERE id=$1 AND provider IN ('yy2img', 'yy2img_common')`, id).Scan(
+		WHERE id=$1 AND provider IN ('yy2img', 'yy2img_common', 'haoji', 'across')`, id).Scan(
 		&task.ID, &task.Model, &task.AccountID, &task.State, &task.BillingState, &task.CreatedAt, &task.SubmissionStarted,
 		&task.SubmissionStartedAt, &task.CompletedAt, &task.UpstreamID, &task.ErrorCode, &task.SubmissionDiagnostic, &task.SubmissionHTTPStatus,
 		&task.SubmissionErrorCode, &task.SubmissionTraceID, &storedError,

@@ -108,12 +108,14 @@ func normalizeBulkOpenAIEndpointCapabilities(raw any) (any, bool, error) {
 		OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityEmbeddings,
 		OpenAIEndpointCapabilitySeedance, OpenAIEndpointCapabilitySeedanceQueue,
 		OpenAIEndpointCapabilityYY2OfficialVideo, OpenAIEndpointCapabilityYY2CommonVideo,
+		OpenAIEndpointCapabilityHaojiVideo, OpenAIEndpointCapabilityAcrossVideo,
 	} {
 		if selected[string(capability)] {
 			normalized = append(normalized, string(capability))
 		}
 	}
-	if len(normalized) == 0 || len(normalized) != len(selected) {
+	if len(normalized) == 0 || len(normalized) != len(selected) ||
+		(selected[string(OpenAIEndpointCapabilityHaojiVideo)] && selected[string(OpenAIEndpointCapabilityAcrossVideo)]) {
 		return nil, false, invalidBulkOpenAIEndpointCapabilities()
 	}
 

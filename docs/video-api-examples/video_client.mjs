@@ -72,7 +72,7 @@ async function main() {
         });
       } catch (error) {
         if (attempt + 1 < attempts) { await pause(1000 * 2 ** attempt); continue; }
-        throw new Error(`请求失败：${error.message}${method === 'POST' ? '；创建未自动重试，请先检查任务历史' : ''}`);
+        throw new Error(`请求失败：${error.message}${method === 'POST' ? '；创建未自动重试，请先核对原任务' : ''}`);
       }
       if (response.ok) return response;
       const raw = await response.text();
@@ -98,7 +98,11 @@ async function main() {
     let reader;
     try {
       const response = await request('GET', '/videos/' + encodeURIComponent(identifier) + '/content', undefined, 'video/*,application/octet-stream');
-      const type = (response.headers.get('content-type') || '').split(';')[0].toLowerCase();
+      if (response.status !== 200 || !response.body) {
+        await response.body?.cancel();
+        throw new Error(`未取得完整视频，HTTP ${response.status}`);
+      }
+      const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
       const contentLength = response.headers.get('content-length') || '';
       if (!(type.startsWith('video/') || type === 'application/octet-stream')) {
         throw new Error('内容接口未返回视频：' + errorText(await response.text()));
@@ -140,12 +144,16 @@ async function main() {
   let identifier = args['task-id'];
   if (args.payload) {
     const payload = JSON.parse((await readFile(args.payload, 'utf8')).replace(/^\uFEFF/, ''));
-    if (!payload || Array.isArray(payload) || typeof payload !== 'object' || !payload.model || !payload.prompt) {
-      throw new Error('请求体必须是包含 model 和 prompt 的 JSON 对象');
+    if (!payload || Array.isArray(payload) || typeof payload !== 'object' || !payload.model) {
+      throw new Error('请求体必须是包含 model 的 JSON 对象');
+    }
+    const upgrade = payload.model === 'kling-4.5' && payload.draft_task_id;
+    if (!payload.prompt && !upgrade) {
+      throw new Error('生成任务需要 prompt，升级 Kling 预览请提供 draft_task_id');
     }
     current = await json('POST', '/videos', payload);
     identifier = String(current.request_id || current.id || current.task_id || '').trim();
-    if (!identifier) throw new Error('创建响应没有任务 ID；请先检查历史，勿立即重新创建');
+    if (!identifier) throw new Error('创建响应没有任务 ID，请先核对原任务，勿立即重新创建');
   }
   identifier = identifier.trim();
   if (!identifier) throw new Error('任务 ID 不能为空');

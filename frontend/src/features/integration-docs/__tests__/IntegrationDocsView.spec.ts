@@ -109,9 +109,10 @@ describe('Integration docs reading and navigation', () => {
   })
 
   it.each([
-    ['yy2img-官网分组视频参数', '按秒视频参数'],
-    ['官网分组请求字段与示例', '按秒视频请求字段与示例'],
-  ])('opens an existing video chapter link under its new title (%s)', async (oldId, title) => {
+    'yy2img-官网分组视频参数', '官网分组请求字段与示例', '混合视频分组',
+    '按秒视频参数', 'seedance-2-5-与-pro-参数', 'muse-视频参数',
+  ])('redirects retired video bookmarks to the consolidated chapter (%s)', async (oldId) => {
+    const title = '视频分组参数'
     const { wrapper } = await openDocs({ path: '/integration-docs', query: { category: 'video', section: oldId } })
     expect(wrapper.get('#docs-section-title').text()).toBe(title)
     expect(wrapper.get('#docs-category-video a[aria-current="page"]').text()).toBe(title)
@@ -168,27 +169,45 @@ describe('Integration docs reading and navigation', () => {
     const [blob] = saveAs.mock.calls[0] as [Blob, string]
     const guide = await readBlob(blob)
     expect(guide).toBe(docCategories.find(category => category.id === 'video')!.markdown)
-    const section = guide.replace(/\r\n/g, '\n').split('## 视频操作与参考素材绑定\n')[1]!.split('\n## 无限画布接入')[0]!
-    const examples = [...section.matchAll(/```json\s*\n([\s\S]*?)\n```/g)].map(match => JSON.parse(match[1]!)).filter(example => example.model)
-    expect(section).toContain('/v1/models/seedance-2.5-flash?video_studio=1')
-    expect(section).toContain('video_capabilities.request_format')
-    expect(examples).toHaveLength(7)
-    const flash = examples.filter(example => example.model === 'seedance-2.5-flash')
-    expect(flash.map(example => example.operation)).toEqual(['image_to_video', 'video_to_video', undefined])
-    expect(flash[0].media_inputs[0]).toMatchObject({ kind: 'image', role: 'reference' })
-    expect(flash[1].media_inputs.map((part: { kind: string }) => part.kind)).toEqual(['image', 'video', 'audio'])
-    expect(flash[2]).not.toHaveProperty('operation')
-    expect(flash[2]).toMatchObject({ duration_seconds: 4, resolution: '720p',
-      media_inputs: [{ kind: 'audio', role: 'audio_reference', url: expect.stringMatching(/^https:\/\//) }],
+    expect(guide).not.toMatch(/混合视频分组|按秒视频参数|Seedance 2\.5 与 Pro|Muse 视频参数|magi-2|seedance-2\.5-flash|kling-v4\.0/i)
+    expect(guide).not.toMatch(/yy2img|tidegate|niaotv|haoji\.io|across\.fyi|sk-[a-z0-9]{16,}/i)
+    expect(guide).toContain('/v1/models/seedance-2.5?video_studio=1')
+    expect(guide).toContain('video_capabilities.request_format')
+    expect(guide).toContain('reference-720p')
+    expect(guide).toContain('/v1/videos/$VIDEO_ID/content')
+    for (const match of guide.matchAll(/```json\s*\n([\s\S]*?)\n```/g)) {
+      expect(() => JSON.parse(match[1]!)).not.toThrow()
+    }
+  })
+
+  it('keeps all ten models and their distinct media formats together with working chapter links', async () => {
+    const { wrapper } = await openDocs({ path: '/integration-docs', query: { category: 'video', section: '视频分组参数' } })
+    expect(wrapper.get('#docs-section-title').text()).toBe('视频分组参数')
+    const links = wrapper.findAll('.docs-prose a[href^="#video-"]')
+    expect(links.length).toBeGreaterThan(0)
+    for (const link of links) expect(wrapper.find(link.attributes('href')!).exists()).toBe(true)
+
+    const examples = wrapper.findAll('pre code').map(node => node.text().trim())
+      .filter(code => code.startsWith('{')).map(code => JSON.parse(code))
+    expect(new Set(examples.map(example => example.model))).toEqual(new Set([
+      'happywan', 'happywan-seconds', 'seedance-2.5', 'seedance-2.6', 'pixverse-v7',
+      'kling-4.5', 'happywanJM', 'minimax-h3', 'minimax-h3-30s', 'muse-video-2',
+    ]))
+    const example = (model: string) => examples.find(body => body.model === model)
+    expect(example('happywan').reference_images[0].image_url).toMatch(/^https:\/\//)
+    expect(example('happywan-seconds').last_frame.image_url).toMatch(/^https:\/\//)
+    expect(example('seedance-2.5').reference_videos[0].video_url).toMatch(/^https:\/\//)
+    expect(example('seedance-2.6').resolution).toBe('4k')
+    expect(example('pixverse-v7')).not.toHaveProperty('last_frame')
+    expect(example('kling-4.5')).toMatchObject({ resolution: '480p', last_frame_url: expect.any(String) })
+    expect(examples.find(body => body.draft_task_id)).toEqual({
+      model: 'kling-4.5', resolution: '1080p', draft_task_id: expect.any(String),
     })
-    expect(section).toContain('四种组合均被拒绝')
-    const magi = examples.filter(example => example.model === 'magi-2')
-    expect(magi.map(example => example.operation)).toEqual(['text_to_video', 'image_to_video'])
-    expect(magi[0]).not.toHaveProperty('media_inputs')
-    expect(magi[1].media_inputs.every((part: { role: string }) => part.role === 'reference')).toBe(true)
-    expect(examples.find(example => example.model === 'minimax-h3').media_inputs[0].role).toBe('reference')
-    expect(examples.find(example => example.model === 'kling-v4.0').media_inputs[0].role).toBe('first_frame')
-    expect(guide).not.toMatch(/yy2img|tidegate|niaotv|sk-[a-z0-9]{16,}/i)
+    for (const model of ['happywanJM', 'minimax-h3', 'muse-video-2']) {
+      expect(example(model).reference_images[0]).toMatch(/^https:\/\//)
+    }
+    expect(example('minimax-h3')).not.toHaveProperty('reference_videos')
+    expect(example('minimax-h3-30s')).toMatchObject({ seconds: 30, resolution: '1088p' })
   })
 
   it('shows empty search feedback and restores the directory after clearing the search', async () => {
@@ -200,6 +219,30 @@ describe('Integration docs reading and navigation', () => {
     expect(wrapper.get('#docs-section-title').text()).toBe(docCategories[0]!.sections[0]!.title)
     await input.setValue('')
     expect(wrapper.findAll('button[aria-controls^="docs-category-"]')).toHaveLength(4)
+  })
+
+  it('publishes transparent PNG and animated GIF requests with separate frame and image sizes', async () => {
+    const category = docCategories.find(item => item.id === 'image')!
+    const section = category.sections.find(item => item.title.includes('透明背景'))!
+    const { wrapper } = await openDocs({ path: '/integration-docs', query: { category: 'image', section: section.id } })
+    const snippets = wrapper.findAll('pre code').map(block => block.text())
+    const requests = snippets.filter(code => code.includes('/generations/async'))
+      .map(code => JSON.parse(code.split("-d '")[1].split("'")[0]))
+    expect(requests.find(request => request.background === 'transparent')).toMatchObject({
+      model: 'gpt-image-2.5-flare', n: 1, output_format: 'png', size: '1024x1024',
+    })
+    const gif = requests.find(request => request.output_format === 'gif')
+    expect(gif).toMatchObject({
+      model: 'gpt-image-2.6-flare', n: 1, frame_size: '512x512', frame_count: 8, frame_duration_ms: 150,
+    })
+    for (const field of ['size', 'resolution', 'aspect_ratio']) expect(gif).not.toHaveProperty(field)
+    expect(snippets.some(code => code.includes('/edits/async') && code.includes('background=transparent'))).toBe(true)
+    const fields = category.sections.find(item => item.title === '模型与参数')!.markdown
+    expect(fields).toContain('image_capabilities.transparent_background')
+    expect(fields).toContain('image_capabilities.gif')
+    for (const name of ['background', 'output_format', 'frame_size', 'frame_count', 'frame_duration_ms']) {
+      expect(fields).toContain(`| \`${name}\` |`)
+    }
   })
 
   it('publishes distinct Banana 3 native and asynchronous contracts in the image chapter', async () => {

@@ -14,6 +14,9 @@ import (
 func (h *UsageHandler) GetVideoSubmissionDiagnostic(c *gin.Context) {
 	id := c.Param("id")
 	suffix, ok := strings.CutPrefix(id, service.YYVideoTaskPrefix)
+	if !ok {
+		suffix, ok = strings.CutPrefix(id, service.ProviderVideoTaskPrefix)
+	}
 	parsed, err := uuid.Parse(suffix)
 	if !ok || err != nil || parsed.String() != suffix {
 		response.BadRequest(c, "Enter the complete local video task ID")

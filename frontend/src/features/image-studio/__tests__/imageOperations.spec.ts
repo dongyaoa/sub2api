@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { buildImageEditForm, extractTaskImageData } from '../api'
-import { buildGenerateImageRequest, getAspectRatioOptions, getImageModes, getResolutionOptions, normalizeStudioSelection } from '../capabilities'
+import {
+  buildGenerateImageRequest, defaultGif, getAspectRatioOptions, getGPTImageOutputs, getImageModes,
+  getResolutionOptions, normalizeStudioSelection, validGifSettings,
+} from '../capabilities'
 import { estimateImageCost, getImagePriceTiers } from '../pricing'
 import type { ImageCapabilities, ImageModelPricing, ImageTask } from '../types'
 
@@ -12,6 +15,63 @@ const input = {
   platform: 'gemini', model: 'custom-art', prompt: 'sunset', profile,
   ratio: '8:1', resolution: '8K', quantity: 1, quality: 'auto',
 } as const
+
+describe('GPT image outputs', () => {
+  const gpt = {
+    platform: 'openai', model: 'gpt-image-2.6-flare', prompt: 'A waving sunflower',
+    ratio: '3:2', resolution: '2K', quantity: 3, quality: 'high',
+  } as const
+
+  it('prefers catalog flags for aliases and gates fallback settings by platform and model', () => {
+    expect(getGPTImageOutputs('openai', 'custom-art', { transparent_background: true, gif: true })).toEqual({ background: true, gif: true })
+    expect(getGPTImageOutputs('openai', gpt.model, {})).toEqual({ background: false, gif: false })
+    expect(getGPTImageOutputs('gemini', gpt.model, { gif: true })).toEqual({ background: false, gif: false })
+    expect(getGPTImageOutputs('openai', 'gpt-image-2')).toEqual({ background: false, gif: false })
+    expect(getGPTImageOutputs('openai', 'gpt-image-2.5-sunburst')).toEqual({ background: true, gif: false })
+    expect(getGPTImageOutputs('openai', 'gpt-image-2.6')).toEqual({ background: true, gif: true })
+  })
+
+  it('keeps background and animation settings off unsupported requests', () => {
+    const req = buildGenerateImageRequest({ ...gpt, model: 'gpt-image-2', background: 'transparent', gif: defaultGif })
+    expect(req).toEqual({ model: 'gpt-image-2', prompt: gpt.prompt, size: '1536x1024', n: 3, quality: 'high' })
+    const png = buildGenerateImageRequest({ ...gpt, model: 'gpt-image-2.5', background: 'transparent', gif: defaultGif })
+    expect(png).toEqual({ model: 'gpt-image-2.5', prompt: gpt.prompt, size: '1536x1024', n: 1, quality: 'high', background: 'transparent', output_format: 'png' })
+    const form = buildImageEditForm([], png)
+    expect(form.get('background')).toBe('transparent')
+    expect(form.get('output_format')).toBe('png')
+    expect(form.has('frame_size')).toBe(false)
+  })
+
+  it('submits frame settings without still dimensions in JSON and multipart', () => {
+    const req = buildGenerateImageRequest({ ...gpt, background: 'transparent', gif: defaultGif })
+    expect(req).toEqual({ model: gpt.model, prompt: gpt.prompt, n: 1, quality: 'high',
+      background: 'transparent', output_format: 'gif', frame_size: '576x1024', frame_count: 8, frame_duration_ms: 2000 })
+    const form = buildImageEditForm([new File(['source'], 'source.png')], req)
+    for (const [key, value] of Object.entries(req)) expect(form.get(key)).toBe(String(value))
+    for (const key of ['size', 'aspect_ratio', 'resolution']) expect(form.has(key)).toBe(false)
+  })
+
+  it.each([['512x512', 16], ['960x960', 9], ['1024x576', 12], ['576x1024', 12]] as const)(
+    'enforces frame limits for %s', (frame_size, limit) => {
+      const gif = { ...defaultGif, frame_size, frame_count: limit }
+      expect(validGifSettings(gif)).toBe(true)
+      for (const frame_count of [1, 2.5, limit + 1]) expect(validGifSettings({ ...gif, frame_count })).toBe(false)
+      for (const frame_duration_ms of [0, -1, 1.5]) expect(validGifSettings({ ...gif, frame_duration_ms })).toBe(false)
+    },
+  )
+
+  it('recognizes both GIF headers and URL results while retaining a fallback PNG', () => {
+    const items = extractTaskImageData({ result: { output_format: 'gif', data: [
+      { b64_json: 'R0lGODlhAQAB' }, { b64_json: 'R0lGODdhAQAB' }, { b64_json: 'iVBORw0KGgoAAA' },
+      { url: 'https://cdn.example/image.png?sig=secret' }, { url: 'https://cdn.example/result' },
+      { b64_json: 'data:image/gif;base64,R0lGODlhAQAB' }, { b64_json: 'UklGRiIAAABXRUJQVlA4' },
+    ] } } as ImageTask)
+    expect(items[0].url).toBe('data:image/gif;base64,R0lGODlhAQAB')
+    expect(items[5].url).toBe(items[0].url)
+    expect(items.map(item => item.mimeType)).toEqual(['image/gif', 'image/gif', 'image/png', 'image/png', 'image/gif', 'image/gif', 'image/webp'])
+    expect(extractTaskImageData({ image_url: 'https://cdn.example/image.GIF?sig=test' } as ImageTask)[0].mimeType).toBe('image/gif')
+  })
+})
 
 describe('native image capabilities in the shared studio', () => {
   it('follows capabilities even for aliases and keeps unrelated models unchanged', () => {

@@ -21,6 +21,10 @@ func (s *OpenAIGatewayService) measureYYVideoDuration(ctx context.Context, accou
 		return s.OpenYYVideoContentRange(ctx, account, model, id,
 			fmt.Sprintf("bytes=%d-%d", offset, offset+yyVideoRangeWindow-1))
 	}
+	return measureVideoDuration(open)
+}
+
+func measureVideoDuration(open func(int64) (*http.Response, error)) (float64, error) {
 	first, err := open(0)
 	if err != nil {
 		return 0, err

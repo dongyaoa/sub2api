@@ -6,6 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/gif"
 	"io"
 	"net"
 	"net/http"
@@ -232,6 +235,42 @@ func TestImageTaskServiceCompleteOffloadsToStorage(t *testing.T) {
 	require.Equal(t, "https://cdn.test/images/"+created.ID+"-0.png", got.ImageURL)
 	require.NotContains(t, string(got.Result), "b64_json", "large base64 must not be persisted to Redis")
 	require.Len(t, storage.saved, 1)
+}
+
+func TestImageTaskServicePreservesAnimatedGIF(t *testing.T) {
+	palette := color.Palette{color.Transparent, color.Black}
+	frame := image.NewPaletted(image.Rect(0, 0, 2, 1), palette)
+	frame.SetColorIndex(0, 0, 1)
+	next := image.NewPaletted(frame.Bounds(), palette)
+	next.SetColorIndex(1, 0, 1)
+	var original bytes.Buffer
+	require.NoError(t, gif.EncodeAll(&original, &gif.GIF{
+		Image: []*image.Paletted{frame, next},
+		Delay: []int{15, 15},
+	}))
+
+	storage := &fakeImageStorage{}
+	uploader := NewImageResultUploader(storage, "images/", 0, nil)
+	svc := NewImageTaskServiceWithUploader(&imageTaskMemoryStore{}, uploader, time.Hour, time.Minute)
+	ctx := context.Background()
+	owner := ImageTaskOwner{UserID: 1, APIKeyID: 2}
+	metadata := ImageTaskMetadata{Background: "transparent", OutputFormat: "gif", FrameSize: "512x512", FrameCount: 2, FrameDurationMS: 150}
+	created, err := svc.CreateWithMetadata(ctx, owner, metadata)
+	require.NoError(t, err)
+	b64 := base64.StdEncoding.EncodeToString(original.Bytes())
+	result := json.RawMessage(`{"data":[{"b64_json":"` + b64 + `","mime_type":"image/png"}]}`)
+	require.NoError(t, svc.Complete(ctx, created.ID, http.StatusOK, result))
+
+	require.Len(t, storage.saved, 1)
+	require.Equal(t, "image/gif", storage.saved[0].contentType)
+	require.Equal(t, original.Bytes(), storage.saved[0].data)
+	history, err := svc.List(ctx, owner, 1)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	require.Equal(t, metadata, history[0].Metadata)
+	url := "https://cdn.test/images/" + created.ID + "-0.gif"
+	require.Equal(t, url, history[0].ImageURL)
+	require.JSONEq(t, `{"data":[{"mime_type":"image/gif","url":"`+url+`"}]}`, string(history[0].Result))
 }
 
 func TestImageTaskServiceCompleteOffloadFailureMarksFailed(t *testing.T) {

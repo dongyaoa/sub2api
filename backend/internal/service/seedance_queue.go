@@ -21,14 +21,16 @@ func IsSeedanceQueueModel(model string) bool {
 }
 
 type SeedanceQueueStatus struct {
-	State         string
-	Error         string
-	Model         string
-	Progress      int
-	ErrorCode     string
-	CreatedAt     int64
-	CompletedAt   int64
-	OutputSeconds float64
+	State            string
+	Error            string
+	Model            string
+	Progress         int
+	ErrorCode        string
+	CreatedAt        int64
+	CompletedAt      int64
+	OutputSeconds    float64
+	ReferenceSeconds float64
+	VideoURL         string
 }
 
 // SeedanceQueueHTTPError carries a client-safe description of an upstream failure.
@@ -179,26 +181,44 @@ func (s *OpenAIGatewayService) followSeedanceQueueContent(ctx context.Context, p
 			return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Too many Seedance video download redirects"}
 		}
 		next, err := previous.Parse(location)
-		if location == "" || err != nil || next.Scheme != "https" || next.Hostname() == "" || next.User != nil || next.Fragment != "" || urlvalidator.IsBlockedHost(next.Hostname()) {
-			return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid Seedance video download redirect"}
+		if location == "" || err != nil {
+			return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid video download redirect"}
 		}
-		requestCtx := WithHTTPUpstreamPublicHostsOnly(WithHTTPUpstreamRedirectsDisabled(ctx))
-		req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, next.String(), nil)
+		resp, err = s.publicVideoGET(ctx, next, account, proxy, byteRange...)
 		if err != nil {
-			return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid Seedance video download request"}
-		}
-		req.Header.Set("Accept", "video/mp4, application/octet-stream")
-		if len(byteRange) > 0 && byteRange[0] != "" {
-			req.Header.Set("Range", byteRange[0])
-		}
-		resp, err = s.httpUpstream.Do(req, proxy, account.ID, account.Concurrency)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Seedance video download failed"}
+			return nil, err
 		}
 		previous = next
+	}
+	return resp, nil
+}
+
+// Signed media links are public. Never copy the API token, cookies or account
+// header overrides, even for the first GET or a redirect to the API origin.
+func validPublicVideoURL(u *url.URL) bool {
+	return u != nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == "" &&
+		!urlvalidator.IsBlockedHost(strings.TrimSuffix(u.Hostname(), "."))
+}
+
+func (s *OpenAIGatewayService) publicVideoGET(ctx context.Context, next *url.URL, account *Account, proxy string, byteRange ...string) (*http.Response, error) {
+	if !validPublicVideoURL(next) {
+		return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid video download or redirect URL"}
+	}
+	requestCtx := WithHTTPUpstreamPublicHostsOnly(WithHTTPUpstreamRedirectsDisabled(ctx))
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, next.String(), nil)
+	if err != nil {
+		return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Invalid video download request"}
+	}
+	req.Header.Set("Accept", "video/mp4, application/octet-stream")
+	if len(byteRange) > 0 && byteRange[0] != "" {
+		req.Header.Set("Range", byteRange[0])
+	}
+	resp, err := s.httpUpstream.Do(req, proxy, account.ID, account.Concurrency)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, &SeedanceQueueHTTPError{StatusCode: http.StatusBadGateway, Message: "Video download failed"}
 	}
 	return resp, nil
 }

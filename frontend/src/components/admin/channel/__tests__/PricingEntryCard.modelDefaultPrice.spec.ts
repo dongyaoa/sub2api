@@ -48,6 +48,54 @@ function addModels(entry: PricingFormEntry, models: string[]) {
 const emittedEntries = (wrapper: ReturnType<typeof shallowMount>) =>
   (wrapper.emitted('update') ?? []).map(e => e[0] as PricingFormEntry)
 
+describe('video pricing tiers', () => {
+  const fillButton = (wrapper: ReturnType<typeof shallowMount>) =>
+    wrapper.findAll('button').find(button => button.text().includes('admin.channels.form.fillVideoTiers'))
+
+  it.each([
+    ['happywan', ['480p', '720p', '1080p', 'reference-480p', 'reference-720p', 'reference-1080p']],
+    ['happywan-seconds', ['480p', '720p', '1080p']],
+    ['seedance-2.5', ['480p', '720p', '1080p']],
+    ['seedance-2.6', ['720p', '1080p', '4k']],
+    ['pixverse-v7', ['480p', '720p', '1080p', '2k']],
+    ['kling-4.5', ['480p', '1080p']],
+    ['happywanJM', ['480p', '720p', '1080p']],
+    ['minimax-h3', ['768p', '480p', '1088p', '1440p', '1536p']],
+    ['minimax-h3-30s', ['768p', '480p', '1088p', '1440p', '1536p']],
+    ['muse-video-2', ['720p']],
+  ] as const)('adds only the supported tiers for %s and leaves prices blank', async (model, tiers) => {
+    const entry: PricingFormEntry = { ...createEntry([model]), billing_mode: model === 'happywan' ? 'per_request' : 'video' }
+    const wrapper = shallowMount(PricingEntryCard, { props: { entry } })
+    await fillButton(wrapper)!.trigger('click')
+    const updated = emittedEntries(wrapper).at(-1)!
+    expect(updated.intervals.map(iv => iv.tier_label)).toEqual(tiers)
+    expect(updated.intervals.every(iv => iv.per_request_price === null)).toBe(true)
+    await wrapper.setProps({ entry: updated })
+    expect(fillButton(wrapper)).toBeUndefined()
+  })
+
+  it('unites model tiers and preserves manual prices, even for differently cased labels', async () => {
+    const entry: PricingFormEntry = { ...createEntry(['kling-4.5', 'seedance-2.6']), billing_mode: 'video' }
+    const wrapper = shallowMount(PricingEntryCard, { props: { entry } })
+    await wrapper.findAll('button').find(button => button.text().includes('admin.channels.form.addTier'))!.trigger('click')
+    const first = emittedEntries(wrapper).at(-1)!
+    const existing = { ...first.intervals[0], tier_label: '1080P', per_request_price: '0.30' }
+    await wrapper.setProps({ entry: { ...first, intervals: [existing] } })
+    await fillButton(wrapper)!.trigger('click')
+    const updated = emittedEntries(wrapper).at(-1)!
+    expect(updated.intervals.map(iv => iv.tier_label)).toEqual(['1080P', '480p', '720p', '4k'])
+    expect(updated.intervals[0]).toEqual(existing)
+  })
+
+  it('explains when a separate pricing rule is needed in the same group', () => {
+    const entry: PricingFormEntry = { ...createEntry(['happywan', 'happywanJM']), billing_mode: 'video' }
+    const wrapper = shallowMount(PricingEntryCard, { props: { entry } })
+    expect(wrapper.text()).toContain('admin.channels.form.separateVideoPrices')
+    expect(fillButton(wrapper)).toBeUndefined()
+    expect(wrapper.emitted('update')).toBeUndefined()
+  })
+})
+
 describe('PricingEntryCard default price auto-fill', () => {
   beforeEach(() => {
     vi.clearAllMocks()

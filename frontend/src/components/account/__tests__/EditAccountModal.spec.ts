@@ -1666,6 +1666,24 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_responses_supported).toBe(true)
   })
 
+  it.each([
+    { initial: ['chat_completions', 'seedance', 'across_video'], next: 'haoji_video', expected: ['chat_completions', 'seedance', 'haoji_video'] },
+    { initial: { embeddings: true, across_video: true }, next: '', expected: ['embeddings'] },
+    { initial: ['across_video'], next: 'haoji_video', expected: ['haoji_video'] },
+  ])('edits a custom video protocol and preserves unrelated capabilities ($next)', async ({ initial, next, expected }) => {
+    const account = buildAccount()
+    account.credentials.base_url = 'https://relay.example/v1'
+    account.credentials.openai_capabilities = initial
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const protocol = wrapper.get<HTMLSelectElement>('[data-testid="openai-video-protocol"]')
+    expect(protocol.element.value).toBe('across_video')
+    await protocol.setValue(next)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(expected)
+  })
+
   it('submits OpenAI APIKey endpoint capabilities from credentials', async () => {
     const account = buildAccount()
     account.credentials.openai_capabilities = ['chat_completions']

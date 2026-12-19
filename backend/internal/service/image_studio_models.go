@@ -9,6 +9,43 @@ import (
 
 var imageStudioVideoNamePattern = regexp.MustCompile(`(^|[-_./ ])(videos?|veo|sora|seedance|t2v|i2v)($|[-_./ ]|[0-9])`)
 
+// ImageStudioCapabilities describes optional image operations independently of
+// the public model name. Omit it for models using the platform defaults.
+type ImageStudioCapabilities struct {
+	Resolutions  []string `json:"resolutions,omitempty"`
+	AspectRatios []string `json:"aspect_ratios,omitempty"`
+	MaxLayers    int      `json:"max_layers,omitempty"`
+	SVGLayering  bool     `json:"svg_layering,omitempty"`
+	MaskEditing  bool     `json:"mask_editing,omitempty"`
+	*GPTImageCapabilities
+}
+
+type GPTImageCapabilities struct {
+	TransparentBackground bool `json:"transparent_background"`
+	GIF                   bool `json:"gif"`
+}
+
+// Only offer options shared by all routes for an alias. In particular, a
+// mixture of GPT Image 2.5 and 2.6 can request transparency but not animation.
+func gptImageProfileForTargets(model string, targets []string) *ImageStudioCapabilities {
+	if len(targets) == 0 {
+		targets = []string{model}
+	}
+	options := &GPTImageCapabilities{TransparentBackground: true, GIF: true}
+	for _, target := range targets {
+		id := strings.ToLower(imageStudioModelID(target))
+		if isGPTImage26Model(id) {
+			continue
+		}
+		options.GIF = false
+		if id != "gpt-image-2.5" && !strings.HasPrefix(id, "gpt-image-2.5-") {
+			options.TransparentBackground = false
+			break
+		}
+	}
+	return &ImageStudioCapabilities{GPTImageCapabilities: options}
+}
+
 // ImageStudioModel is a model whose image capability is known from account
 // mappings, its public name, or a model-level image pricing card.
 type ImageStudioModel struct {
@@ -115,12 +152,16 @@ func (s *GatewayService) ImageStudioModels(ctx context.Context, group *Group, pl
 				}
 				isImage = isImage || imageStudioModelName(target) || s.imageStudioImagePricing(ctx, group, target)
 				targets = append(targets, target)
+			} else if platform == PlatformOpenAI && account.IsModelSupported(channelTarget) {
+				targets = append(targets, channelTarget)
 			}
 		}
 		if isImage && !isVideo {
 			var profile *ImageStudioCapabilities
 			if platform == PlatformGemini {
 				profile = geminiImageProfileForTargets(channelTarget, targets)
+			} else if platform == PlatformOpenAI && IsGPTImageGenerationModel(id) {
+				profile = gptImageProfileForTargets(channelTarget, targets)
 			}
 			models = append(models, ImageStudioModel{ID: id, Object: "model", DisplayName: id, ImageGeneration: true, Capabilities: profile})
 		}

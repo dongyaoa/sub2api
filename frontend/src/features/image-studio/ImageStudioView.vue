@@ -259,7 +259,51 @@
               </div>
             </div>
 
-            <div class="min-w-0">
+            <div v-if="gptOutputs.background">
+              <span class="input-label">{{ t('imageStudio.background') }}</span>
+              <div class="grid grid-cols-3 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-800" role="group" :aria-label="t('imageStudio.background')">
+                <button
+                  v-for="option in backgroundOptions" :key="option.value" type="button" :data-background="option.value"
+                  class="h-8 rounded-md px-1 text-xs font-medium transition-colors"
+                  :class="background === option.value ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'"
+                  :disabled="isWorking" :aria-pressed="background === option.value" @click="background = option.value"
+                >{{ option.label }}</button>
+              </div>
+              <p v-if="background === 'transparent' && !isGif" class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+                {{ t('imageStudio.transparentHint') }}
+              </p>
+            </div>
+
+            <div v-if="gptOutputs.gif">
+              <span class="input-label">{{ t('imageStudio.outputFormat') }}</span>
+              <div class="grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-800" role="group" :aria-label="t('imageStudio.outputFormat')">
+                <button
+                  v-for="option in formatOptions" :key="option.value" type="button" :data-format="option.value"
+                  class="h-8 rounded-md px-1 text-xs font-medium transition-colors"
+                  :class="outputFormat === option.value ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'"
+                  :disabled="isWorking" :aria-pressed="outputFormat === option.value" @click="outputFormat = option.value"
+                >{{ option.label }}</button>
+              </div>
+            </div>
+
+            <section v-if="isGif" class="space-y-2">
+              <div>
+                <label class="input-label" for="image-studio-frame-size">{{ t('imageStudio.frameSize') }}</label>
+                <Select id="image-studio-frame-size" v-model="gif.frame_size" :options="frameSizes" :disabled="isWorking" />
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="input-label" for="image-studio-frame-count">{{ t('imageStudio.frameCount') }} (2–{{ maxFrames }})</label>
+                  <input id="image-studio-frame-count" v-model.number="gif.frame_count" type="number" class="input" min="2" :max="maxFrames" step="1" required :disabled="isWorking" />
+                </div>
+                <div>
+                  <label class="input-label" for="image-studio-frame-duration">{{ t('imageStudio.frameDuration') }}</label>
+                  <input id="image-studio-frame-duration" v-model.number="gif.frame_duration_ms" type="number" class="input" min="1" step="1" required :disabled="isWorking" />
+                </div>
+              </div>
+            </section>
+
+            <div v-else class="min-w-0">
               <span class="input-label">{{ t('imageStudio.resolution') }}</span>
               <div class="grid gap-2" :style="{ gridTemplateColumns: 'repeat(' + allResolutionTiers.length + ', minmax(0,1fr))' }">
                 <button
@@ -276,7 +320,7 @@
               </div>
             </div>
 
-            <div v-if="mode !== 'mask'" class="min-w-0">
+            <div v-if="!isGif && mode !== 'mask'" class="min-w-0">
               <div class="mb-1 flex items-center justify-between gap-2">
                 <span class="input-label">{{ t('imageStudio.aspectRatio') }}</span>
                 <label v-if="canMatchSource" class="flex cursor-pointer items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
@@ -299,7 +343,7 @@
               </div>
             </div>
 
-            <div v-if="!profile" class="grid grid-cols-[minmax(0,1fr)_132px] items-end gap-4">
+            <div v-if="!profile && !isGif" class="grid items-end gap-4" :class="{ 'grid-cols-[minmax(0,1fr)_132px]': !singleOutput }">
               <div class="min-w-0">
                 <label class="input-label" for="image-studio-output-size">{{ t('imageStudio.outputSize') }}</label>
                 <input
@@ -311,7 +355,7 @@
                 />
               </div>
 
-              <div class="min-w-0">
+              <div v-if="!singleOutput" class="min-w-0">
                 <div class="mb-1 flex items-center justify-between gap-2 whitespace-nowrap">
                   <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('imageStudio.quantity') }}</span>
                   <span class="text-[11px] text-gray-400">{{ t('imageStudio.quantityLimit', { max: maxQuantity }) }}</span>
@@ -345,7 +389,7 @@
                   v-for="price in priceTiers"
                   :key="price.tier"
                   class="min-w-0 rounded-md border px-2 py-1.5"
-                  :class="resolution === price.tier ? 'border-primary-400 bg-primary-50/60 dark:bg-primary-950/20' : 'border-gray-200 dark:border-dark-700'"
+                  :class="priceTier === price.tier ? 'border-primary-400 bg-primary-50/60 dark:bg-primary-950/20' : 'border-gray-200 dark:border-dark-700'"
                 >
                   <div class="flex items-center justify-between gap-1">
                     <span class="text-[11px] font-semibold text-gray-700 dark:text-gray-300">{{ price.tier }}</span>
@@ -367,7 +411,13 @@
               <span>{{ actionButtonLabel }}</span>
               <span v-if="!isWorking && estimatedCost != null" class="text-white/75">{{ formatUSD(estimatedCost) }}</span>
             </button>
-            <p class="text-center text-[11px] leading-5 text-gray-400">{{ t('imageStudio.multitaskHint') }}</p>
+            <p v-if="isGif && !validGifSettings(gif)" class="text-xs leading-5 text-red-600 dark:text-red-400" role="alert">
+              {{ t('imageStudio.invalidGif', { max: maxFrames }) }}
+            </p>
+            <p v-else-if="isGif" class="text-xs leading-5 text-gray-500 dark:text-gray-400">
+              {{ t('imageStudio.gifHint', { seconds: gif.frame_count * gif.frame_duration_ms / 1000 }) }}
+            </p>
+            <p v-else class="text-center text-[11px] leading-5 text-gray-400">{{ t('imageStudio.multitaskHint') }}</p>
           </div>
           </form>
           </section>
@@ -447,9 +497,12 @@
                 <p v-if="showStack" class="w-full text-gray-500 dark:text-gray-400">{{ t('imageStudio.stackHint') }}</p>
                 <p v-if="images.length === 1" class="text-amber-600">{{ t('imageStudio.singleLayerHint') }}</p>
               </div>
-              <div v-if="activeImage" class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+              <div v-if="activeImage && activeHistoryItem" class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+                <p v-if="activeHistoryItem.request.output_format === 'gif' && activeImage.mimeType && activeImage.mimeType !== 'image/gif'" class="text-xs text-amber-700 dark:text-amber-400">
+                  {{ t('imageStudio.gifFallback') }}
+                </p>
                 <figure class="group flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-gray-200 bg-gray-50 dark:border-dark-700 dark:bg-dark-800">
-                  <div class="studio-single-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-gray-100 dark:bg-dark-950" :class="{ 'layer-checkerboard': isLayerResult }">
+                  <div class="studio-single-media relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-gray-100 dark:bg-dark-950" :class="{ 'layer-checkerboard': showCheckerboard }">
                     <template v-if="showStack">
                       <img
                         v-for="(image, index) in images" v-show="visibleLayers.includes(index)" :key="index"
@@ -509,7 +562,7 @@
                   </div>
                   <figcaption class="flex min-h-11 shrink-0 items-center justify-between gap-3 px-3 py-2">
                     <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ showStack ? t('imageStudio.stackLayers') : resultLabel(activeImageIndex) }}</span>
-                    <span class="text-xs text-gray-400">{{ displayResolution }} · {{ displayRatio }}</span>
+                    <span class="text-xs text-gray-400">{{ itemOutputLabel(activeHistoryItem) }}</span>
                   </figcaption>
                 </figure>
 
@@ -534,7 +587,7 @@
                     class="relative h-14 w-16 shrink-0 overflow-hidden rounded-md border-2 bg-gray-100 transition-colors dark:bg-dark-800"
                     :class="[
                       (showStack ? visibleLayers.includes(index) : activeImageIndex === index) ? 'border-primary-500' : 'border-transparent hover:border-gray-300 dark:hover:border-dark-500',
-                      { 'layer-checkerboard': isLayerResult, 'opacity-40': showStack && !visibleLayers.includes(index), 'ml-auto': index === 0, 'mr-auto': index === images.length - 1 },
+                      { 'layer-checkerboard': showCheckerboard, 'opacity-40': showStack && !visibleLayers.includes(index), 'ml-auto': index === 0, 'mr-auto': index === images.length - 1 },
                     ]"
                     :title="resultLabel(index)" :aria-label="resultLabel(index)"
                     :aria-selected="showStack ? undefined : activeImageIndex === index"
@@ -604,7 +657,7 @@
                   :title="item.prompt"
                   @click="selectHistoryItem(item)"
                 >
-                  <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-gray-100 dark:bg-dark-800">
+                  <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-gray-100 dark:bg-dark-800" :class="{ 'layer-checkerboard': item.request.background === 'transparent' }">
                     <img
                       v-if="item.thumbnail"
                       :src="item.thumbnail"
@@ -617,7 +670,7 @@
                   <div class="min-w-0 flex-1">
                     <p class="truncate text-xs font-medium text-gray-800 dark:text-gray-200">{{ item.prompt }}</p>
                     <div class="mt-1 truncate text-[11px] text-gray-400">
-                      <span>{{ itemOperationLabel(item) }} · {{ item.resolution }} · {{ itemRatioLabel(item) }}</span>
+                      <span>{{ itemOperationLabel(item) }} · {{ itemOutputLabel(item) }}</span>
                     </div>
                   </div>
                 </button>
@@ -641,7 +694,7 @@
     <BaseDialog :show="previewIndex !== null" :title="t('imageStudio.previewTitle')" width="full" @close="previewIndex = null">
       <div v-if="previewImage && activeHistoryItem" class="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div class="relative flex min-h-[280px] min-w-0 items-center justify-center overflow-hidden rounded-xl bg-gray-100 p-3 dark:bg-dark-950">
-          <img :src="previewImage.url" :alt="activeHistoryItem.prompt || t('imageStudio.previewTitle')" class="max-h-[68vh] w-full object-contain" :class="{ 'layer-checkerboard': isLayerResult }" />
+          <img :src="previewImage.url" :alt="activeHistoryItem.prompt || t('imageStudio.previewTitle')" class="max-h-[68vh] w-full object-contain" :class="{ 'layer-checkerboard': showCheckerboard }" />
           <div v-if="images.length > 1" class="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full bg-black/70 px-3 py-2 text-xs text-white">
             <button type="button" :aria-label="t('imageStudio.previousImage')" @click="previewIndex = ((previewIndex || 0) - 1 + images.length) % images.length"><Icon name="chevronLeft" size="sm" /></button>
             <span>{{ (previewIndex || 0) + 1 }} / {{ images.length }}</span>
@@ -657,8 +710,12 @@
           <dl class="grid grid-cols-2 gap-x-3 gap-y-4 rounded-lg bg-gray-50 p-3 text-xs dark:bg-dark-800">
             <div><dt class="text-gray-400">{{ t('imageStudio.generatedAt') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ formatHistoryTime(activeHistoryItem.createdAt) }}</dd></div>
             <div><dt class="text-gray-400">{{ t('imageStudio.duration') }}</dt><dd class="mt-1 tabular-nums text-gray-800 dark:text-gray-200">{{ itemDurationLabel(activeHistoryItem) }}</dd></div>
-            <div><dt class="text-gray-400">{{ t('imageStudio.resolution') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ activeHistoryItem.resolution }} · {{ displayRatio }}</dd></div>
+            <div><dt class="text-gray-400">{{ t(activeHistoryItem.request.output_format === 'gif' ? 'imageStudio.frameSize' : 'imageStudio.resolution') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ itemOutputLabel(activeHistoryItem) }}</dd></div>
             <div><dt class="text-gray-400">{{ t('imageStudio.operationMode') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ itemOperationLabel(activeHistoryItem) }}</dd></div>
+            <template v-if="activeHistoryItem.request.output_format === 'gif'">
+              <div><dt class="text-gray-400">{{ t('imageStudio.frameCount') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ activeHistoryItem.request.frame_count ?? '—' }}</dd></div>
+              <div><dt class="text-gray-400">{{ t('imageStudio.frameDuration') }}</dt><dd class="mt-1 text-gray-800 dark:text-gray-200">{{ activeHistoryItem.request.frame_duration_ms ?? defaultGif.frame_duration_ms }}</dd></div>
+            </template>
           </dl>
           <div class="min-h-0">
             <h4 class="mb-2 text-xs font-medium text-gray-500">{{ t('imageStudio.prompt') }}</h4>
@@ -681,7 +738,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -705,8 +762,11 @@ import {
 } from './api'
 import {
   buildGenerateImageRequest,
+  defaultGif,
   filterImageModels,
+  gifFrameLimits,
   getAspectRatioOptions,
+  getGPTImageOutputs,
   getImageModes,
   imageModeOf,
   getMaxImageQuantity,
@@ -717,15 +777,18 @@ import {
   isImageStudioPlatform,
   normalizeStudioSelection,
   supportsImageEditing,
+  validGifSettings,
 } from './capabilities'
 import { estimateImageCost, formatUSD, getImagePriceTiers } from './pricing'
 import { useImageTasks, historyDuration, formatHistoryTime, type StudioHistoryItem } from './useImageTasks'
 import type {
   GenerateImageRequest,
   ImageAspectRatio,
+  ImageBackground,
   ImageModel,
   ImageModelPricing,
   ImageMode,
+  ImageOutputFormat,
   ImageQuality,
   ImageResolutionTier,
   ImageStudioError,
@@ -768,6 +831,9 @@ const pricingError = ref('')
 const model = ref('')
 const prompt = ref('')
 const quality = ref<ImageQuality>('auto')
+const background = ref<ImageBackground>('auto')
+const outputFormat = ref<ImageOutputFormat>('png')
+const gif = reactive({ ...defaultGif })
 const resolution = ref<ImageResolutionTier>('1K')
 const ratio = ref<ImageAspectRatio>('1:1')
 const quantity = ref(1)
@@ -827,8 +893,27 @@ const qualityOptions = computed<Array<{ value: ImageQuality; label: string }>>((
   { value: 'medium', label: t('imageStudio.qualityMedium') },
   { value: 'high', label: t('imageStudio.qualityHigh') },
 ])
-const profile = computed(() => platform.value === 'gemini'
-  ? models.value.find(item => item.id === model.value)?.image_capabilities : undefined)
+const modelProfile = computed(() => models.value.find(item => item.id === model.value)?.image_capabilities)
+const profile = computed(() => platform.value === 'gemini' ? modelProfile.value : undefined)
+const gptOutputs = computed(() => getGPTImageOutputs(platform.value, model.value, modelProfile.value))
+const backgroundOptions = computed(() => [
+  { value: 'auto', label: t('imageStudio.qualityAuto') },
+  { value: 'opaque', label: t('imageStudio.opaque') },
+  { value: 'transparent', label: t('imageStudio.transparent') },
+] as const)
+const formatOptions = computed(() => [
+  { value: 'png', label: 'PNG' },
+  { value: 'gif', label: t('imageStudio.animatedGif') },
+] as const)
+const frameSizes = Object.keys(gifFrameLimits).map(value => ({ value, label: value.replace('x', ' × ') }))
+const maxFrames = computed(() => gifFrameLimits[gif.frame_size])
+const isGif = computed(() => gptOutputs.value.gif && outputFormat.value === 'gif')
+const singleOutput = computed(() => isGif.value || background.value === 'transparent')
+watch(gptOutputs, available => {
+  if (!available.background) background.value = 'auto'
+  if (!available.gif) outputFormat.value = 'png'
+}, { flush: 'sync' })
+watch(maxFrames, max => { if (gif.frame_count > max) gif.frame_count = max })
 const modes = computed(() => getImageModes(profile.value, operation.value === 'edit'))
 const canMatchSource = computed(() => operation.value === 'edit' && (mode.value === 'layers' || mode.value === 'svg'))
 const layerCounts = computed(() => Array.from({ length: (profile.value?.max_layers || 1) - 1 }, (_, index) => index + 2))
@@ -851,8 +936,9 @@ const outputSizeLabel = computed(() => platform.value === 'openai'
   ? getOpenAIImageSize(ratio.value, resolution.value).replace('x', ' x ')
   : resolution.value + ' · ' + (mode.value === 'mask' ? t('imageStudio.matchBase') : ratio.value))
 const priceTiers = computed(() => getImagePriceTiers(modelPricing.value).filter(price => allResolutionTiers.value.includes(price.tier)))
-const estimatedUnits = computed(() => mode.value === 'layers' ? layerCount.value : mode.value === 'svg' ? 2 : quantity.value)
-const estimatedCost = computed(() => estimateImageCost(modelPricing.value, resolution.value, estimatedUnits.value))
+const priceTier = computed(() => isGif.value ? '1K' : resolution.value)
+const estimatedUnits = computed(() => singleOutput.value ? 1 : mode.value === 'layers' ? layerCount.value : mode.value === 'svg' ? 2 : quantity.value)
+const estimatedCost = computed(() => estimateImageCost(modelPricing.value, priceTier.value, estimatedUnits.value))
 const outputs = computed(() => task.value ? extractTaskImageData(task.value) : [])
 const svgFile = computed(() => outputs.value.find(item => item.mimeType === 'image/svg+xml'))
 const images = computed(() => outputs.value.filter(item => item.mimeType !== 'image/svg+xml'))
@@ -860,8 +946,9 @@ const isLayerResult = computed(() => {
   const item = activeHistoryItem.value
   if (item?.request.layer) return true
   const capabilities = item && modelCatalogs.value.get(item.apiKeyId)?.find(model => model.id === item.model)?.image_capabilities
-  return !!capabilities && !svgFile.value && images.value.length > 1
+  return !!capabilities?.max_layers && !svgFile.value && images.value.length > 1
 })
+const showCheckerboard = computed(() => isLayerResult.value || activeHistoryItem.value?.request.background === 'transparent')
 const showStack = ref(false)
 const visibleLayers = ref<number[]>([])
 watch(activeHistoryId, () => { showStack.value = false })
@@ -891,6 +978,7 @@ const canGenerate = computed(() => {
   if (isWorking.value || !model.value.trim() || !(prompt.value.trim() || editDefaultPrompt.value)) return false
   if (loadingModels.value || loadingPricing.value || !modelPricing.value || pricingError.value) return false
   if (!resolutionOptions.value.includes(resolution.value) || !modes.value.includes(mode.value)) return false
+  if (isGif.value && !validGifSettings(gif)) return false
   if (operation.value === 'edit' && (!supportsImageEditing(platform.value) || referenceCount.value === 0 || referenceCount.value > maxSourceImages.value || invalidLink.value)) return false
   if (mode.value === 'mask' && !maskFile.value) return false
   return !!selectedKey.value
@@ -922,12 +1010,11 @@ const statusDotClass = computed(() => {
   return 'animate-pulse bg-amber-500'
 })
 const previewImage = computed(() => previewIndex.value == null ? null : images.value[previewIndex.value] || null)
-const displayResolution = computed(() => activeHistoryItem.value?.resolution || resolution.value)
-const displayRatio = computed(() => activeHistoryItem.value ? itemRatioLabel(activeHistoryItem.value) : ratio.value)
-
-function itemRatioLabel(item: StudioHistoryItem) {
+function itemOutputLabel(item: StudioHistoryItem) {
+  if (item.request.output_format === 'gif') return 'GIF · ' + (item.request.frame_size || defaultGif.frame_size).replace('x', ' × ')
   const automatic = item.operation === 'edit' && !item.request.aspect_ratio && imageModeOf(item.request) !== 'standard'
-  return automatic ? t('imageStudio.matchBase') : item.ratio
+  const dimensions = item.resolution + ' · ' + (automatic ? t('imageStudio.matchBase') : item.ratio)
+  return item.request.background === 'transparent' ? t('imageStudio.transparent') + ' · ' + dimensions : dimensions
 }
 
 function itemOperationLabel(item: StudioHistoryItem) {
@@ -1218,11 +1305,21 @@ async function reuseParameters(item: StudioHistoryItem, promptOnly = false) {
     layerCount.value = Math.min(profile.value?.max_layers || 4, item.request.layer_max_count || 4)
     prompt.value = item.prompt
     quality.value = item.request.quality || 'auto'
+    background.value = gptOutputs.value.background ? item.request.background || 'auto' : 'auto'
+    const requestedGif = item.request.output_format === 'gif'
+    outputFormat.value = requestedGif && gptOutputs.value.gif ? 'gif' : 'png'
+    // API clients can submit dimensions outside the studio presets.
+    const frameSize = item.request.frame_size || defaultGif.frame_size
+    gif.frame_size = frameSizes.some(option => option.value === frameSize) ? frameSize : defaultGif.frame_size
+    gif.frame_count = item.request.frame_count ?? defaultGif.frame_count
+    gif.frame_duration_ms = item.request.frame_duration_ms ?? defaultGif.frame_duration_ms
     quantity.value = Math.min(item.quantity, maxQuantity.value)
     const normalized = normalizeStudioSelection(platform.value, item.ratio, item.resolution, openAI4KEnabled.value, profile.value, mode.value)
     ratio.value = normalized.ratio
     resolution.value = normalized.resolution
-    if (ratio.value !== item.ratio || resolution.value !== item.resolution || mode.value !== previousMode) {
+    const outputChanged = requestedGif !== isGif.value || background.value !== (item.request.background || 'auto')
+      || (isGif.value && frameSize !== gif.frame_size)
+    if (outputChanged || (!isGif.value && (ratio.value !== item.ratio || resolution.value !== item.resolution)) || mode.value !== previousMode) {
       appStore.showError(t('imageStudio.reuseAdjusted'))
     }
     clearSourceImages()
@@ -1259,7 +1356,9 @@ function currentRequest(): GenerateImageRequest {
     platform: platform.value,
     model: model.value,
     prompt: prompt.value.trim() || editDefaultPrompt.value,
-    profile: profile.value,
+    profile: modelProfile.value,
+    background: background.value,
+    gif: isGif.value ? gif : undefined,
     mode: mode.value,
     layerCount: layerCount.value,
     imageUrls: imageUrls.value,
@@ -1284,7 +1383,7 @@ async function generateImages() {
     operation: operation.value,
     platform: platform.value,
     ratio: ratio.value,
-    resolution: resolution.value,
+    resolution: priceTier.value,
     sourceFiles: operation.value === 'edit'
       ? [...sourceImageFiles.value, ...(mode.value === 'mask' && maskFile.value ? [maskFile.value] : [])] : [],
   })
@@ -1384,7 +1483,8 @@ async function downloadImage(url: string, index: number) {
     const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' })
     if (!response.ok) throw new Error(response.statusText)
     const blob = await response.blob()
-    saveImageBlob(blob, name + '.' + imageExtension(type || blob.type))
+    const mime = blob.type.startsWith('image/') ? blob.type : type
+    saveImageBlob(blob, name + '.' + imageExtension(mime))
   } catch {
     const anchor = document.createElement('a')
     if (!/^https?:\/\//i.test(url)) return

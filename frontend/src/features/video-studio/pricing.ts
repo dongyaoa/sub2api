@@ -1,4 +1,4 @@
-import type { VideoModelPricing, VideoResolution } from './types'
+import { VIDEO_RESOLUTIONS, type VideoModelPricing, type VideoResolution } from './types'
 import type { Group } from '@/types'
 import { isGrokVideoModel, isVideo15Model } from './capabilities'
 
@@ -57,7 +57,7 @@ export function isVideoPerRequestPricing(pricing: VideoModelPricing | null): boo
 
 export function getVideoPriceTiers(pricing: VideoModelPricing | null): VideoPriceTier[] {
   if (!pricing?.tiers || !['per_request', 'image', 'video'].includes(pricing.billing_mode)) return []
-  return (['auto', '360p', '480p', '720p', '1080p', '4k'] as VideoResolution[]).flatMap(resolution => {
+  return VIDEO_RESOLUTIONS.flatMap(resolution => {
     const tier = pricing.tiers?.[resolution]
     if (!tier || !Number.isFinite(tier.unit_price) || tier.unit_price < 0
       || !Number.isFinite(tier.base_price) || tier.base_price < 0) return []

@@ -32,7 +32,8 @@ func (s *GatewayService) VideoStudioModels(ctx context.Context, group *Group) ([
 			if !allowed || !account.IsModelSupported(target) {
 				return
 			}
-			if isManagedVideoModel(model) && videoAccountEndpoint(account, model) != "" {
+			if endpoint := videoAccountEndpoint(account, model); IsManagedVideoModel(model) && endpoint != "" &&
+				(endpoint == OpenAIEndpointCapabilityMuseVideo || account.GetMappedModel(target) == model) {
 				candidates[model] = struct{}{}
 			}
 			if IsGeminiOmniVideoModel(model) && SupportsGeminiOmniVideoAccount(account) {
@@ -69,15 +70,23 @@ func (s *GatewayService) VideoStudioModels(ctx context.Context, group *Group) ([
 		// synchronization. Apply normal model mappings and group restrictions
 		// to each model; native Muse still needs catalog/allowlist evidence.
 		if snapshot == nil {
-			switch videoUpstreamHost(account) {
-			case "api.yy2img.ai":
+			switch {
+			case account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityHaojiVideo):
+				for model := range haojiVideoSpecs {
+					add(model)
+				}
+			case account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityAcrossVideo):
+				for model := range acrossVideoSpecs {
+					add(model)
+				}
+			case videoUpstreamHost(account) == "api.yy2img.ai":
 				for model := range yyVideoSpecs {
 					add(model)
 				}
 				for model := range yyCommonVideoSpecs {
 					add(model)
 				}
-			case "ai-proxy.niaotv.art":
+			case videoUpstreamHost(account) == "ai-proxy.niaotv.art":
 				add("seedance-2.5")
 				add("seedance-2.5-pro")
 			}

@@ -1,6 +1,6 @@
 # 图片生成接入文档
 
-通过统一的图片异步接口接入 OpenAI、Gemini 和 Grok 图片模型，支持文生图、图片编辑、多参考图和 Banana 3 的 8K、图层拆分、SVG 与蒙版编辑。模型权限、可用档位、价格和并发额度以当前 API Key 所属分组及实际接口响应为准。
+通过统一的图片异步接口接入 OpenAI、Gemini 和 Grok 图片模型，支持文生图、图片编辑和多参考图。GPT Image 可生成透明背景图片和 GIF 动图，Banana 3 支持 8K、图层拆分、SVG 与蒙版编辑。模型权限、可用档位、价格和并发额度以当前 API Key 所属分组及实际接口响应为准。
 
 ## 快速开始
 
@@ -77,6 +77,13 @@ curl "https://api.zicc.cc/v1/models?image_studio=1" \
 
 客户端应使用返回的完整 `id`，保留 `-preview` 等后缀。列表受分组白名单、账户模型配置和上游快照影响；模型广场展示某个模型，不代表当前 Key 一定有权限调用。
 
+从 `GET /v1/models?image_studio=1` 返回的 `data[]` 中选择模型。使用别名时也请检查对应条目的能力字段，提交时仍填写该条目的 `id`。
+
+| 目标 | 要检查的字段 | 请求参数 |
+| --- | --- | --- |
+| 透明背景 | `image_capabilities.transparent_background` 为 `true` | `background="transparent"`，建议用 PNG |
+| GIF 动图 | `image_capabilities.gif` 为 `true` | `output_format="gif"` 和帧参数 |
+
 ### 图片模型
 
 下表列出模型的适配档位，实际输出仍受当前渠道和上游支持限制。
@@ -84,12 +91,12 @@ curl "https://api.zicc.cc/v1/models?image_studio=1" \
 | 平台 | 模型 ID | 可请求档位 | 说明 |
 | --- | --- | --- | --- |
 | OpenAI | `gpt-image-2` | 1K / 2K / 4K | 使用具体 `size` |
-| OpenAI | `gpt-image-2.5` | 1K / 2K / 4K | 按本站模型映射接入，不推定为固定变体 |
-| OpenAI | `gpt-image-2.5-flare` | 1K / 2K / 4K | 文生图与图生图，具体能力依上游 |
-| OpenAI | `gpt-image-2.5-sunburst` | 1K / 2K / 4K | 文生图与图生图，具体能力依上游 |
-| OpenAI | `gpt-image-2.6` | 1K / 2K / 4K | 支持文生图与图生图，传质量参数 |
-| OpenAI | `gpt-image-2.6-flare` | 1K / 2K / 4K | 支持文生图与图生图，传质量参数 |
-| OpenAI | `gpt-image-2.6-sunburst` | 1K / 2K / 4K | 支持文生图与图生图，传质量参数 |
+| OpenAI | `gpt-image-2.5` | 1K / 2K / 4K | 可请求透明背景，取决于本站模型映射 |
+| OpenAI | `gpt-image-2.5-flare` | 1K / 2K / 4K | 文生图与图生图，可请求透明背景 |
+| OpenAI | `gpt-image-2.5-sunburst` | 1K / 2K / 4K | 文生图与图生图，可请求透明背景 |
+| OpenAI | `gpt-image-2.6` | 1K / 2K / 4K | 可请求透明背景和 GIF，取决于本站模型映射 |
+| OpenAI | `gpt-image-2.6-flare` | 1K / 2K / 4K | 文生图与图生图，可请求透明背景和 GIF |
+| OpenAI | `gpt-image-2.6-sunburst` | 1K / 2K / 4K | 文生图与图生图，可请求透明背景和 GIF |
 | Gemini | `gemini-3-pro-image` | 1K / 2K / 4K 参数 | 价格需查询当前报价 |
 | Gemini | `gemini-3-pro-image-preview` | 1K / 2K / 4K 参数 | 保留完整模型 ID |
 | Gemini | `gemini-3.1-flash-image` | 1K / 2K / 4K | 使用异步兼容接口 |
@@ -107,19 +114,24 @@ curl "https://api.zicc.cc/v1/models?image_studio=1" \
 | --- | --- | --- | --- |
 | `model` | string | 必填 | 当前 Key 可调用的完整模型 ID |
 | `prompt` | string | 必填 | 画面内容、风格、文字、构图等描述 |
-| `n` | integer | 建议显式填写 | OpenAI / Grok 为 1–4；Gemini 只能为 1；生产建议 1 |
-| `size` | string | OpenAI 建议填写 | 具体像素，如 `1024x1024`、`3840x2160` |
+| `n` | integer | 建议显式填写 | OpenAI 普通图片和 Grok 为 1–4。透明背景、GIF 和 Gemini 请填 1 |
+| `size` | string | OpenAI 静态图建议填写 | 具体像素，如 `1024x1024`、`3840x2160`。GIF 改用 `frame_size` |
 | `quality` | string | OpenAI 可选 | 工作台使用 `auto`、`low`、`medium`、`high` |
+| `background` | string | GPT Image 2.5 / 2.6 可选 | `auto` 自动、`opaque` 不透明、`transparent` 透明。透明背景推荐 PNG |
+| `output_format` | string | GPT Image 可选 | `png`（默认）。2.6 还可请求 `jpeg`、`webp`、`gif`。JPEG 不保留透明度 |
+| `frame_size` | string | 仅 GIF | 每帧宽高，默认 `576x1024`，也可用 `1024x576`、`512x512`、`960x960` |
+| `frame_count` | integer | 仅 GIF | 2–16 帧。`960x960` 最多 9 帧，`1024x576` 和 `576x1024` 最多 12 帧 |
+| `frame_duration_ms` | integer | 仅 GIF | 单帧显示时长，单位为毫秒，默认 `2000`，请填写正整数 |
 | `resolution` | string | Gemini / Grok 建议填写 | Gemini 支持 `1K` / `2K` / `4K`，Banana 3 另支持 `8K`。Grok 支持 `1k` / `2k` |
 | `aspect_ratio` | string | Gemini / Grok 建议填写 | 如 `16:9`，范围见下表 |
 
-异步接口不接受 `stream=true`。Banana 3 的 `mask` 为黑白蒙版文件。其他模型的 `quality`、蒙版和透明背景能力请以对应接口为准。
+异步接口不接受 `stream=true`。Banana 3 的 `mask` 为黑白蒙版文件。GPT Image 透明背景和 GIF 的用法见「透明背景与 GIF 动图」。
 
 ### 数量、参考图与比例
 
 | 平台 | 输出数量 `n` | 参考图数量 | 推荐比例 |
 | --- | --- | --- | --- |
-| OpenAI | 1–4 | API 接入建议不超过 10 张 | 1:1、3:2、2:3、16:9、9:16、4:3、3:4、21:9 |
+| OpenAI | 普通图片 1–4，透明背景和 GIF 用 1 | API 接入建议不超过 10 张 | 静态图可用 1:1、3:2、2:3、16:9、9:16、4:3、3:4、21:9。GIF 用 `frame_size` |
 | Banana 3 | 仅 1，可返回多层 | 最多 14 张，SVG 最多 1 张 | 下行全部比例及 4:5、5:4、21:9、8:1 |
 | Gemini 其他模型 | 仅 1 | 最多 14 张 | 1:1、16:9、9:16、4:3、3:4、3:2、2:3 |
 | Grok | 1–4 | 最多 10 张 | 1:1、16:9、9:16、4:3、3:4、3:2、2:3 |
@@ -128,7 +140,7 @@ curl "https://api.zicc.cc/v1/models?image_studio=1" \
 
 ### 输出分辨率与画幅
 
-文生图和图片编辑使用相同的尺寸字段。以下用横屏 16:9 为例：
+静态图的文生图和图片编辑使用相同的尺寸字段。下表以横屏 16:9 为例。
 
 | 平台 | 可选输出档位 | 2K 横屏请求字段 |
 | --- | --- | --- |
@@ -152,6 +164,80 @@ curl "https://api.zicc.cc/v1/models?image_studio=1" \
 | 21:9 | `1792x768` | `3584x1536` |
 
 4K 横屏 16:9 使用 `3840x2160`，不能统一写为 `4096x4096`。4K 取决于本站档位配置与上游支持；报价中的 `openai4k_allowed` 只是配置标志。Gemini / Grok 使用档位和比例组合，档位不保证固定输出像素。
+
+## 透明背景与 GIF 动图
+
+透明背景可选 GPT Image 2.5 或 2.6，GIF 动图请选 2.6。原版 `gpt-image-2` 不支持这两项功能。**本线路的透明图和 GIF 均使用 `n=1`**，需要多张时请分次提交。
+
+以下示例沿用「快速开始」中的 `BASE_URL` 和 `API_KEY`。调用 `GET /v1/models?image_studio=1`，确认模型对应的 `image_capabilities.transparent_background` 或 `image_capabilities.gif` 为 `true`。
+
+在创作台中，将「背景」设为「透明背景」即可请求透明图。要制作动图，选择 2.6 模型，在「输出格式」中选择「GIF 动图」，再设置帧尺寸、帧数和每帧时长。
+
+### 透明背景 PNG
+
+用 `background: "transparent"` 指定透明背景，用 `output_format: "png"` 保留透明通道。提示词中写明要保留的主体和边缘，避免同时指定背景颜色。
+
+```bash
+curl "$BASE_URL/v1/images/generations/async" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-image-2.5-flare",
+    "prompt": "单枚橙子切片贴纸，轮廓清晰，主体外完全透明，无阴影",
+    "n": 1,
+    "size": "1024x1024",
+    "background": "transparent",
+    "output_format": "png"
+  }'
+```
+
+### 循环 GIF
+
+用 `output_format: "gif"` 请求动图。每次请求一张动图（`n=1`），用 `frame_count` 设置帧数。只传帧尺寸，省略 `size`、`resolution` 和 `aspect_ratio`。下例中 8 帧各显示 150 毫秒，一轮约 1.2 秒。
+
+```bash
+curl "$BASE_URL/v1/images/generations/async" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-image-2.6-flare",
+    "prompt": "一只橙色小球原地弹跳，固定镜头，首尾自然循环",
+    "n": 1,
+    "quality": "high",
+    "output_format": "gif",
+    "frame_size": "512x512",
+    "frame_count": 8,
+    "frame_duration_ms": 150
+  }'
+```
+
+| 帧尺寸 `frame_size` | 帧数 `frame_count` |
+| --- | --- |
+| `576x1024`（默认）、`1024x576` | 2–12 |
+| `960x960` | 2–9 |
+| `512x512` | 2–16 |
+
+JSON 中的帧数和单帧时长请用整数。省略 `frame_duration_ms` 时，每帧默认显示 2000 毫秒。静态图片请省略全部 `frame_*` 字段。
+
+### 使用参考图
+
+编辑接口使用相同的字段名。以下示例将 `reference.png` 中的主体放在透明背景上。要制作动图，可把最后一行替换为 `-F "output_format=gif" -F "frame_size=512x512" -F "frame_count=8" -F "frame_duration_ms=150"`，并在提示词中描述动作。
+
+```bash
+curl "$BASE_URL/v1/images/edits/async" \
+  -H "Authorization: Bearer $API_KEY" \
+  -F "model=gpt-image-2.6-sunburst" \
+  -F "prompt=去掉背景，保留商品及边缘细节" \
+  -F "image=@reference.png;type=image/png" \
+  -F "n=1" -F "quality=high" \
+  -F "background=transparent" -F "output_format=png"
+```
+
+### 查询并验证结果
+
+用原 Key 查询 `GET /v1/images/tasks/{task_id}`。任务完成后从 `result.data[0].url` 下载原文件。`output_format` 指定文件格式，`response_format` 控制同步响应返回链接还是 Base64。
+
+部分渠道可能忽略参数，仍会生成图片并计费。批量提交前请先试一张。透明图可放在深浅两种底色上检查边缘。动图请确认下载的文件为 `image/gif` 且有多帧，按实际格式保存，避免转换为静态 PNG。
 
 ## 文生图示例
 

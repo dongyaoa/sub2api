@@ -53,7 +53,7 @@ const definitions = [
     id: 'image',
     title: '图片生成',
     englishTitle: 'Image generation',
-    description: '文生图、8K、拆分图层、分层 SVG 与蒙版编辑',
+    description: '文生图、透明背景、GIF 动图、8K、拆层、SVG 与蒙版编辑',
     filename: '图片生成接入文档.md',
     markdown: imageMarkdown
   },
@@ -80,21 +80,21 @@ export const docCategories: DocCategory[] = definitions.map(category => ({
   sections: splitSections(category.markdown)
 }))
 
+// Keep existing bookmarks pointing at the single current parameter chapter.
+const retiredVideoSections = new Set([
+  'muse-与-magi-按条视频', 'yy2img-官网分组视频参数', '官网分组请求字段与示例',
+  '混合视频分组', '按秒视频参数', '按秒视频请求字段与示例', 'seedance-2-5-与-pro-参数',
+  'muse-视频参数', 'muse-参数', '视频操作与参考素材绑定',
+])
+
 export function resolveSelection(categoryId: unknown, sectionId: unknown) {
   const category = docCategories.find(item => item.id === categoryId) ?? docCategories[0]!
-  // Keep links shared before the video chapter titles were renamed working.
-  const id = category.id === 'video' && typeof sectionId === 'string'
-    ? previousVideoSectionIds.get(sectionId) ?? sectionId
+  const id = category.id === 'video' && typeof sectionId === 'string' && retiredVideoSections.has(sectionId)
+    ? '视频分组参数'
     : sectionId
   const section = category.sections.find(item => item.id === id) ?? category.sections[0]!
   return { category, section }
 }
-
-const previousVideoSectionIds = new Map([
-  ['muse-与-magi-按条视频', '混合视频分组'],
-  ['yy2img-官网分组视频参数', '按秒视频参数'],
-  ['官网分组请求字段与示例', '按秒视频请求字段与示例'],
-])
 
 export function filterCategories(query: string): DocCategory[] {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)

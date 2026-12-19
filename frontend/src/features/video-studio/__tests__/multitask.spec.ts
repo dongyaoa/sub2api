@@ -89,6 +89,44 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('video studio independent tasks', () => {
+  it('uses one key across native tiers and drops previous media when the model changes', async () => {
+    api.listModels.mockResolvedValue({ data: ['pixverse-v7', 'kling-4.5', 'minimax-h3-30s']
+      .map(id => ({ id, studio_compatible: true })) })
+    api.getPricing.mockImplementation(async (_key: string, model: string) => ({
+      model, billing_mode: 'video', pricing_source: 'group', rate_multiplier: 1,
+      tiers: Object.fromEntries(['2k', '1080p', '1536p'].map(res => [res, { unit_price: 0.2, base_price: 0.2, configured: true }])),
+    }))
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      await wrapper.get('#video-studio-duration').setValue('60')
+      expect(wrapper.text()).toContain('videoStudio.estimate $12')
+      await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+      await wrapper.get('#video-studio-prompt').setValue('move')
+      expect(wrapper.find('#video-last-frame').exists()).toBe(false)
+      await wrapper.get('#video-studio-model').setValue('kling-4.5')
+      await flushPromises()
+      expect(wrapper.find('input[type="file"]').exists()).toBe(false)
+      expect(wrapper.find('#video-last-frame').exists()).toBe(true)
+      const first = wrapper.get('#video-first-frame')
+      await first.setValue('http://example.com/image.png')
+      await first.trigger('keydown', { key: 'Enter' })
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      await first.setValue('https://example.com/image.png')
+      await first.trigger('keydown', { key: 'Enter' })
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(api.submitTask.mock.calls[0]?.[1]).toMatchObject({ model: 'kling-4.5', first_frame: 'https://example.com/image.png', duration: 45 })
+      await wrapper.get('#video-studio-model').setValue('minimax-h3-30s')
+      await flushPromises()
+      expect(wrapper.find('#video-image-references').exists()).toBe(true)
+      expect(wrapper.find('#video-first-frame').exists()).toBe(false)
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.text()).toContain('videoStudio.estimate $6')
+      expect(sessionStorage.getItem('video_studio_active_tasks_v2:1')).not.toContain('example.com')
+    } finally { wrapper.unmount() }
+  })
+
   it('shows an account balance rejection after submitting a priced model and preserves subscription errors', async () => {
     i18n.global.setLocaleMessage('zh', zhMediaStudio)
     i18n.global.locale.value = 'zh'

@@ -5,13 +5,17 @@ export type StudioOperation = 'generate' | 'edit'
 export const imageResolutionTiers = ['1K', '2K', '4K', '8K'] as const
 export type ImageResolutionTier = typeof imageResolutionTiers[number]
 export type ImageQuality = 'auto' | 'low' | 'medium' | 'high'
+export type ImageBackground = 'auto' | 'opaque' | 'transparent'
+export type ImageOutputFormat = 'png' | 'gif'
 export const imageAspectRatios = ['1:1', '3:2', '2:3', '16:9', '9:16', '4:3', '3:4', '21:9', '4:5', '5:4', '8:1'] as const
 export type ImageAspectRatio = typeof imageAspectRatios[number]
 export type ImageMode = 'standard' | 'layers' | 'svg' | 'mask'
 
 export interface ImageCapabilities {
-  resolutions: ImageResolutionTier[]
-  aspect_ratios: ImageAspectRatio[]
+  resolutions?: ImageResolutionTier[]
+  aspect_ratios?: ImageAspectRatio[]
+  transparent_background?: boolean
+  gif?: boolean
   max_layers?: number
   svg_layering?: boolean
   mask_editing?: boolean
@@ -40,7 +44,15 @@ export interface ImageModelPricing {
   tiers: Partial<Record<ImageResolutionTier, { base_price: number; unit_price: number }>> | null
 }
 
-export interface ImageTaskOptions {
+export interface GifSettings {
+  frame_size: string
+  frame_count: number
+  frame_duration_ms: number
+}
+
+export interface ImageTaskOptions extends Partial<GifSettings> {
+  background?: ImageBackground
+  output_format?: ImageOutputFormat
   layer?: boolean
   layer_max_count?: number
   task?: 'SVG_LAYERING'
@@ -51,7 +63,7 @@ export interface GenerateImageRequest extends ImageTaskOptions {
   model: string
   prompt: string
   n: number
-  size: string
+  size?: string
   quality?: ImageQuality
   aspect_ratio?: ImageAspectRatio
   resolution?: string
@@ -60,6 +72,7 @@ export interface GenerateImageRequest extends ImageTaskOptions {
 
 export interface ImageGenerationData {
   mime_type?: string
+  output_format?: string
   url?: string
   b64_json?: string
   revised_prompt?: string
@@ -67,6 +80,7 @@ export interface ImageGenerationData {
 
 export interface ImageGenerationResult {
   created?: number
+  output_format?: string
   data?: ImageGenerationData[]
   image_url?: string
 }

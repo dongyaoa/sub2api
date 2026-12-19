@@ -5,7 +5,7 @@
 创建并下载：python video_client.py --payload payload.json --output video.mp4
 恢复任务：  python video_client.py --task-id 已有任务ID --output video.mp4
 
-只提交一次 POST。提交超时或断线时，请先查询任务历史，勿直接再次创建。
+只提交一次 POST。提交结果不明时，请先核对原任务，勿直接再次创建。
 """
 
 import argparse
@@ -101,7 +101,7 @@ class VideoClient:
                 if attempt + 1 < attempts:
                     self.pause(2 ** attempt)
                     continue
-                hint = "；创建未自动重试，请先检查任务历史" if method == "POST" else ""
+                hint = "；创建未自动重试，请先核对原任务" if method == "POST" else ""
                 raise RuntimeError(f"请求失败：{exc}{hint}") from None
 
     def json(self, method, path, payload=None):
@@ -118,12 +118,14 @@ class VideoClient:
         try:
             with self.request("GET", "/videos/" + quote(identifier, safe="") + "/content",
                               accept="video/*,application/octet-stream") as response:
-                content_type = response.headers.get("Content-Type", "").split(";")[0].lower()
+                if response.status != 200:
+                    raise RuntimeError(f"未取得完整视频，HTTP {response.status}")
+                content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
                 content_length = response.headers.get("Content-Length", "")
                 if not (content_type.startswith("video/") or content_type == "application/octet-stream"):
                     raise RuntimeError("内容接口未返回视频：" + error_text(response.read(8192)))
                 first = response.read(64)
-                if not ((len(first) >= 12 and first[4:8] == b"ftyp") or first.startswith(b"\x1aE\xdf\xa3")):
+                if len(first) < 12 or not (first[4:8] == b"ftyp" or first.startswith(b"\x1aE\xdf\xa3")):
                     raise RuntimeError("内容不是预期的 MP4/WebM，未写入输出文件")
                 with tempfile.NamedTemporaryFile(prefix=target.name + ".", suffix=".part", dir=target.parent, delete=False) as file:
                     temporary = Path(file.name)
@@ -169,12 +171,15 @@ def main():
         if args.payload:
             with open(args.payload, encoding="utf-8-sig") as file:
                 payload = json.load(file)
-            if not isinstance(payload, dict) or not payload.get("model") or not payload.get("prompt"):
-                raise ValueError("请求体必须是包含 model 和 prompt 的 JSON 对象")
+            if not isinstance(payload, dict) or not payload.get("model"):
+                raise ValueError("请求体必须是包含 model 的 JSON 对象")
+            upgrade = payload["model"] == "kling-4.5" and payload.get("draft_task_id")
+            if not payload.get("prompt") and not upgrade:
+                raise ValueError("生成任务需要 prompt，升级 Kling 预览请提供 draft_task_id")
             current = client.json("POST", "/videos", payload)
             identifier = task_id(current)
             if not identifier:
-                raise RuntimeError("创建响应没有任务 ID；请先检查历史，勿立即重新创建")
+                raise RuntimeError("创建响应没有任务 ID，请先核对原任务，勿立即重新创建")
         identifier = identifier.strip()
         if not identifier:
             raise ValueError("任务 ID 不能为空")

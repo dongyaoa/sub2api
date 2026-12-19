@@ -17,14 +17,14 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-type yyVideoSpec struct {
+type videoModelSpec struct {
 	resolutions                               []string
 	defaultResolution                         string
 	minDuration, maxDuration, defaultDuration int
 	maxImages, maxVideos, maxAudios           int
 }
 
-var yyVideoSpecs = map[string]yyVideoSpec{
+var yyVideoSpecs = map[string]videoModelSpec{
 	"seedance-2.0":       {[]string{"480p", "720p"}, "720p", 5, 15, 5, 9, 3, 3},
 	"seedance-2.0-fast":  {[]string{"480p", "720p"}, "720p", 5, 15, 5, 9, 3, 3},
 	"seedance-2.5":       {[]string{"480p", "720p", "1080p"}, "720p", 4, 30, 4, 30, 10, 10},
@@ -52,7 +52,7 @@ func yyVideoPixelTier(shortEdge int) string {
 	return ""
 }
 
-func yyVideoSize(tier, ratio string) string {
+func videoPixelSize(tier, ratio string) string {
 	height, err := strconv.Atoi(strings.TrimSuffix(strings.ToLower(tier), "p"))
 	if tier == "2k" {
 		height, err = 1440, nil
@@ -79,12 +79,12 @@ func yyVideoSize(tier, ratio string) string {
 }
 
 func YYVideoDimensions(payload []byte) (seconds, size string) {
-	return gjson.GetBytes(payload, "duration_seconds").String(), yyVideoSize(strings.ToLower(gjson.GetBytes(payload, "resolution").String()), gjson.GetBytes(payload, "aspect_ratio").String())
+	return gjson.GetBytes(payload, "duration_seconds").String(), videoPixelSize(strings.ToLower(gjson.GetBytes(payload, "resolution").String()), gjson.GetBytes(payload, "aspect_ratio").String())
 }
 
 // YY documents JSON video.v1. Accept the OpenAI SDK's multipart form too.
 // Bracket-shaped array/object fields are expanded only on the multipart path.
-func yyVideoFields(contentType string, body []byte) (map[string]json.RawMessage, error) {
+func videoRequestFields(contentType string, body []byte) (map[string]json.RawMessage, error) {
 	mediaType := "application/json"
 	var params map[string]string
 	var err error
@@ -232,7 +232,7 @@ func yyVideoAliasedSeconds(key string, raw json.RawMessage) (int, error) {
 	return n, nil
 }
 
-func yyVideoGeometry(fields map[string]json.RawMessage, spec yyVideoSpec) (string, string, error) {
+func yyVideoGeometry(fields map[string]json.RawMessage, spec videoModelSpec) (string, string, error) {
 	res, hasRes, err := seedanceQueueAliases(fields, seedanceQueueString, "resolution")
 	if err != nil {
 		return "", "", err
@@ -307,7 +307,7 @@ func yyVideoMediaInputs(fields map[string]json.RawMessage) ([]yyVideoMedia, erro
 	return media, nil
 }
 
-func yyVideoInputs(media []yyVideoMedia, model string, spec yyVideoSpec, info *GrokMediaRequestInfo) (string, error) {
+func yyVideoInputs(media []yyVideoMedia, model string, spec videoModelSpec, info *GrokMediaRequestInfo) (string, error) {
 	if IsYYCommonVideoModel(model) {
 		return yyCommonMediaOperation(media, model, spec, info)
 	}
@@ -357,9 +357,9 @@ func ParseYYVideoRequest(contentType string, body []byte) (GrokMediaRequestInfo,
 	return parseYYVideoRequest(contentType, body, yyVideoSpecs)
 }
 
-func parseYYVideoRequest(contentType string, body []byte, catalog map[string]yyVideoSpec) (GrokMediaRequestInfo, []byte, error) {
+func parseYYVideoRequest(contentType string, body []byte, catalog map[string]videoModelSpec) (GrokMediaRequestInfo, []byte, error) {
 	var info GrokMediaRequestInfo
-	fields, err := yyVideoFields(contentType, body)
+	fields, err := videoRequestFields(contentType, body)
 	if err != nil {
 		return info, nil, err
 	}
@@ -439,7 +439,7 @@ func parseYYVideoRequest(contentType string, body []byte, catalog map[string]yyV
 	fields["resolution"], _ = json.Marshal(res)
 	fields["aspect_ratio"], _ = json.Marshal(ratio)
 	info.DurationSeconds, info.Resolution, info.AspectRatio = dur, res, ratio
-	info.Size = yyVideoSize(res, ratio)
+	info.Size = videoPixelSize(res, ratio)
 	payload, err := json.Marshal(fields)
 	return info, payload, err
 }

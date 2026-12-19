@@ -433,6 +433,35 @@ func TestParseAsyncImageTaskMetadata(t *testing.T) {
 	}, editMetadata)
 }
 
+func TestParseAsyncImageTaskGIFMetadata(t *testing.T) {
+	payload := []byte(`{"model":"gpt-image-2.6-flare","prompt":"waving","background":"transparent","output_format":"gif","frame_size":"512x512","frame_count":8,"frame_duration_ms":150}`)
+	want := service.ImageTaskMetadata{
+		Operation:       "generate",
+		Model:           "gpt-image-2.6-flare",
+		Prompt:          "waving",
+		Quantity:        1,
+		Background:      "transparent",
+		OutputFormat:    "gif",
+		FrameSize:       "512x512",
+		FrameCount:      8,
+		FrameDurationMS: 150,
+	}
+	got := parseAsyncImageTaskMetadata("/v1/images/generations/async", "application/json", payload)
+	require.Equal(t, want, got)
+
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(payload, &fields))
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for name, value := range fields {
+		require.NoError(t, writer.WriteField(name, fmt.Sprint(value)))
+	}
+	require.NoError(t, writer.Close())
+	want.Operation = "edit"
+	edit := parseAsyncImageTaskMetadata("/v1/images/edits/async", writer.FormDataContentType(), body.Bytes())
+	require.Equal(t, want, edit)
+}
+
 func TestAsyncImageHandlerListAndClear(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := &asyncImageMemoryStore{tasks: make(map[string]*service.ImageTaskRecord)}

@@ -1621,7 +1621,7 @@ export interface CodexUsageSnapshot {
 export type OpenAICompactMode = 'auto' | 'force_on' | 'force_off'
 export type OpenAIResponsesMode = 'auto' | 'force_responses' | 'force_chat_completions'
 export type GroupVideoProvider = '' | 'yy2_official' | 'yy2_common'
-export type OpenAIEndpointCapability = 'chat_completions' | 'embeddings' | 'seedance' | 'seedance_queue' | 'yy2_official_video' | 'yy2_common_video'
+export type OpenAIEndpointCapability = 'chat_completions' | 'embeddings' | 'seedance' | 'seedance_queue' | 'yy2_official_video' | 'yy2_common_video' | 'haoji_video' | 'across_video'
 
 export interface OpenAICompactState {
   openai_compact_mode?: OpenAICompactMode

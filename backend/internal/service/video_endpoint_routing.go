@@ -15,8 +15,8 @@ func WithVideoEndpoint(ctx context.Context, capability OpenAIEndpointCapability)
 	return context.WithValue(ctx, videoEndpointContextKey{}, capability)
 }
 
-func isManagedVideoModel(model string) bool {
-	return IsSeedanceQueueModel(model) || IsYYVideoModel(model) || IsYYCommonVideoModel(model)
+func IsManagedVideoModel(model string) bool {
+	return ProviderVideoEndpoint(model) != "" || IsSeedanceQueueModel(model) || IsYYVideoModel(model) || IsYYCommonVideoModel(model)
 }
 
 func videoUpstreamHost(account *Account) string {
@@ -32,6 +32,10 @@ func videoUpstreamHost(account *Account) string {
 
 func upstreamVideoHostCapability(host string, capability OpenAIEndpointCapability) (supported, known bool) {
 	switch host {
+	case "haoji.io", "api.haoji.io":
+		return capability == OpenAIEndpointCapabilityHaojiVideo, true
+	case "across.fyi", "api.across.fyi":
+		return capability == OpenAIEndpointCapabilityAcrossVideo, true
 	case "api.yy2img.ai":
 		return capability == OpenAIEndpointCapabilityYY2OfficialVideo || capability == OpenAIEndpointCapabilityYY2CommonVideo, true
 	case "ai-proxy.niaotv.art":
@@ -51,8 +55,12 @@ func yyVideoModelEndpoint(model string) OpenAIEndpointCapability {
 	return ""
 }
 
-func yyProviderForEndpoint(capability OpenAIEndpointCapability) string {
+func videoTaskProvider(capability OpenAIEndpointCapability) string {
 	switch capability {
+	case OpenAIEndpointCapabilityHaojiVideo:
+		return haojiVideoProvider
+	case OpenAIEndpointCapabilityAcrossVideo:
+		return acrossVideoProvider
 	case OpenAIEndpointCapabilityYY2OfficialVideo:
 		return yyVideoProvider
 	case OpenAIEndpointCapabilityYY2CommonVideo:
@@ -63,6 +71,9 @@ func yyProviderForEndpoint(capability OpenAIEndpointCapability) string {
 }
 
 func videoAccountEndpoint(account *Account, model string) OpenAIEndpointCapability {
+	if endpoint := ProviderVideoEndpoint(model); endpoint != "" && account.SupportsOpenAIEndpointCapability(endpoint) {
+		return endpoint
+	}
 	if yy := yyVideoModelEndpoint(model); yy != "" && account.SupportsOpenAIEndpointCapability(yy) {
 		return yy
 	}
@@ -81,16 +92,6 @@ func videoEndpointAcceptsTariff(endpoint OpenAIEndpointCapability, model string,
 	}
 	var labels []string
 	switch endpoint {
-	case OpenAIEndpointCapabilityYY2OfficialVideo:
-		if price.Mode != BillingModeVideo {
-			return false
-		}
-		labels = YYVideoResolutions(model)
-	case OpenAIEndpointCapabilityYY2CommonVideo:
-		if price.Mode != BillingModePerRequest {
-			return false
-		}
-		labels = yyCommonPricingLabels(model)
 	case OpenAIEndpointCapabilitySeedanceQueue:
 		if price.Mode != BillingModePerRequest {
 			return false
@@ -102,7 +103,11 @@ func videoEndpointAcceptsTariff(endpoint OpenAIEndpointCapability, model string,
 		}
 		labels = []string{"auto"}
 	default:
-		return false
+		mode, tiers := videoTaskTariff(endpoint, model)
+		if price.Mode != mode {
+			return false
+		}
+		labels = tiers
 	}
 	for _, label := range labels {
 		if hasVideoRequestTierPrice(price, label) {
@@ -114,7 +119,7 @@ func videoEndpointAcceptsTariff(endpoint OpenAIEndpointCapability, model string,
 
 func (s *OpenAIGatewayService) ResolveVideoEndpoint(ctx context.Context, key *APIKey, model string) (OpenAIEndpointCapability, error) {
 	model = strings.TrimSpace(model)
-	if !isManagedVideoModel(model) {
+	if !IsManagedVideoModel(model) {
 		return "", nil
 	}
 	if key == nil || key.Group == nil || !key.Group.ModelAllowlist.Allows(model) {
@@ -139,6 +144,7 @@ func (s *OpenAIGatewayService) ResolveVideoEndpoint(ctx context.Context, key *AP
 	var selected OpenAIEndpointCapability
 	bestPriority, bestID := 0, int64(0)
 	priced := false
+	preferred := ProviderVideoEndpoint(model)
 	for i := range accounts {
 		account := &accounts[i]
 		if !account.IsSchedulableForModelWithContext(ctx, routingModel) || !account.IsModelSupported(routingModel) {
@@ -149,7 +155,13 @@ func (s *OpenAIGatewayService) ResolveVideoEndpoint(ctx context.Context, key *AP
 			continue
 		}
 		matches := videoEndpointAcceptsTariff(capability, model, card)
-		if selected == "" || (matches && !priced) || (matches == priced && (account.Priority < bestPriority || (account.Priority == bestPriority && account.ID < bestID))) {
+		// Prefer the current protocol when a legacy account advertises the same
+		// name and tariff. Account priority still orders peers of one protocol.
+		better := account.Priority < bestPriority || (account.Priority == bestPriority && account.ID < bestID)
+		if preferred != "" && capability != selected && (capability == preferred || selected == preferred) {
+			better = capability == preferred
+		}
+		if selected == "" || (matches && !priced) || (matches == priced && better) {
 			selected, bestPriority, bestID, priced = capability, account.Priority, account.ID, matches
 		}
 	}
@@ -175,5 +187,8 @@ func (s *OpenAIGatewayService) videoPricingEndpoint(ctx context.Context, key *AP
 			return OpenAIEndpointCapabilityYY2CommonVideo, nil
 		}
 	}
-	return "", nil
+	if IsSeedanceQueueModel(model) {
+		return OpenAIEndpointCapabilitySeedanceQueue, nil
+	}
+	return ProviderVideoEndpoint(model), nil
 }

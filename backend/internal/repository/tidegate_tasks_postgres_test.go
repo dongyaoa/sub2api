@@ -78,6 +78,12 @@ func TestSeedanceQueuePostgresLedger(t *testing.T) {
 		_, err = db.ExecContext(ctx, string(migration))
 		require.NoError(t, err)
 	}
+	migration, err = migrations.FS.ReadFile("292_video_reference_usage.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.ExecContext(ctx, string(migration))
+		require.NoError(t, err)
+	}
 	_, err = db.ExecContext(ctx, `CREATE TABLE users(id bigint PRIMARY KEY, balance numeric, deleted_at timestamptz);
 		INSERT INTO users(id,balance) VALUES(31,1.00)`)
 	require.NoError(t, err)
@@ -92,6 +98,10 @@ func TestSeedanceQueuePostgresLedger(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "tidegate", legacy.Provider)
 	require.Equal(t, service.BillingModePerRequest, legacy.BillingMode)
+	require.False(t, legacy.HasBillableReference)
+	require.Zero(t, legacy.ReferenceBasePrice)
+	require.Zero(t, legacy.ReferenceUnitPrice)
+	require.Zero(t, legacy.ReferenceSeconds)
 	require.Empty(t, legacy.PricingTier)
 	require.Nil(t, legacy.SubmissionStartedAt)
 	require.Empty(t, legacy.SubmissionDiagnostic)
@@ -181,6 +191,51 @@ func TestSeedanceQueuePostgresLedger(t *testing.T) {
 	nothing, err = stores[0].ClaimDue(ctx, "terminal", time.Minute, 6*time.Minute)
 	require.NoError(t, err)
 	require.Nil(t, nothing)
+
+	// Capture the reference tariff at admission. A worker on another connection
+	// records fractional usage without changing the accepted prices.
+	for _, tc := range []struct {
+		provider, model string
+		mode            service.BillingMode
+	}{
+		{"haoji", "happywan", service.BillingModePerRequest},
+		{"across", "happywanJM", service.BillingModeVideo},
+	} {
+		t.Run(tc.provider+" reference usage", func(t *testing.T) {
+			task := newTask(tc.provider+"-ref", tc.provider+"-idem")
+			task.Model, task.BillingModel, task.UpstreamModel = tc.model, tc.model, tc.model
+			task.Provider, task.BillingMode, task.Resolution = tc.provider, tc.mode, "720p"
+			task.HasBillableReference = true
+			if tc.provider == "across" {
+				task.ReferenceSeconds = 8
+			}
+			task.ReferenceBasePrice, task.ReferenceUnitPrice = 0.09, 0.135
+			created, err := stores[0].Create(ctx, task)
+			require.NoError(t, err)
+			require.True(t, created.HasBillableReference)
+			require.Equal(t, task.ReferenceBasePrice, created.ReferenceBasePrice)
+			require.Equal(t, task.ReferenceUnitPrice, created.ReferenceUnitPrice)
+			require.Equal(t, task.ReferenceSeconds, created.ReferenceSeconds)
+
+			claimed, err := stores[1].ClaimDue(ctx, tc.provider+"-lease", time.Minute, 6*time.Minute)
+			require.NoError(t, err)
+			require.NotNil(t, claimed)
+			require.Equal(t, task.ID, claimed.ID)
+			require.Greater(t, time.Until(*claimed.LeaseUntil), 5*time.Minute)
+			require.NoError(t, stores[1].MarkSubmitting(ctx, claimed))
+			claimed.State, claimed.BillingState = "completed", "charged"
+			claimed.ReferenceSeconds = 3.125
+			require.NoError(t, stores[1].SaveClaim(ctx, claimed, 0))
+			persisted, err := stores[0].GetOwned(ctx, task.UserID, task.APIKeyID, task.GroupID, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.provider, persisted.Provider)
+			require.True(t, persisted.HasBillableReference)
+			require.Equal(t, task.ReferenceBasePrice, persisted.ReferenceBasePrice)
+			require.Equal(t, task.ReferenceUnitPrice, persisted.ReferenceUnitPrice)
+			require.Equal(t, claimed.ReferenceSeconds, persisted.ReferenceSeconds)
+		})
+	}
+
 	_, err = stores[0].Create(ctx, newTask("after-failure", ""))
 	require.NoError(t, err, "a failed generation releases its reserved balance")
 	yy := newTask("yy", "yy-idem")

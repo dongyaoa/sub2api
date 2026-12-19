@@ -17,7 +17,45 @@ const GEMINI_OMNI_MODELS = new Set([GEMINI_OMNI_VIDEO_MODEL, 'gemini-omni-flash'
 export const DEFAULT_VIDEO_ASPECT_RATIO: VideoAspectRatio = '16:9'
 export const VIDEO_ASPECT_RATIOS: VideoAspectRatio[] = ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3']
 
+interface VideoEndpointSpec {
+  min: number
+  max: number
+  resolutions: VideoResolution[]
+  ratios: VideoAspectRatio[]
+  imageField: 'first_frame' | 'image_url' | 'reference_images'
+  lastFrame?: boolean
+  maxImages?: number
+  upload: 'https' | 'png-jpeg' | 'standard'
+}
+
+const fixedRatios: VideoAspectRatio[] = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
+const happywan: VideoEndpointSpec = {
+  min: 4, max: 45, resolutions: ['480p', '720p', '1080p'], ratios: [...fixedRatios, 'adaptive'],
+  imageField: 'first_frame', lastFrame: true, upload: 'png-jpeg',
+}
+const minimaxH3: VideoEndpointSpec = {
+  min: 3, max: 15, resolutions: ['480p', '768p', '1088p', '1440p', '1536p'], ratios: ['16:9', '9:16'],
+  imageField: 'reference_images', maxImages: 9, upload: 'standard',
+}
+const videoEndpoints = new Map<string, VideoEndpointSpec>([
+  ['happywan', happywan],
+  ['happywan-seconds', happywan],
+  ['seedance-2.5', { ...happywan, max: 30 }],
+  ['seedance-2.6', { ...happywan, max: 30, resolutions: ['720p', '1080p', '4k'] }],
+  ['pixverse-v7', { ...happywan, max: 60, resolutions: [...happywan.resolutions, '2k'], ratios: fixedRatios, lastFrame: false }],
+  ['kling-4.5', { min: 3, max: 45, resolutions: ['480p', '1080p'], ratios: [...fixedRatios, 'auto'], imageField: 'image_url', lastFrame: true, upload: 'https' }],
+  ['happywanJM', { min: 4, max: 45, resolutions: happywan.resolutions, ratios: fixedRatios, imageField: 'reference_images', maxImages: 50, upload: 'https' }],
+  ['minimax-h3', minimaxH3],
+  ['minimax-h3-30s', { ...minimaxH3, max: 30 }],
+  ['muse-video-2', { min: 5, max: 30, resolutions: ['720p'], ratios: ['16:9', '9:16'], imageField: 'reference_images', maxImages: 10, upload: 'https' }],
+])
+
+export function getVideoEndpointSpec(model: string) {
+  return videoEndpoints.get(model.trim())
+}
+
 export function isVideoGenerationModel(modelId: string): boolean {
+  if (getVideoEndpointSpec(modelId)) return true
   const id = modelId.trim().toLowerCase()
   return id === STANDARD_VIDEO_MODEL || id === IMAGE_VIDEO_MODEL || id === SVG_IMAGE_VIDEO_MODEL || id === MUSE_VIDEO_MODEL || isGeminiOmniVideoModel(id)
 }
@@ -30,7 +68,9 @@ export function filterVideoModels(models: VideoModel[]): VideoModel[] {
   const seen = new Set<string>()
   return models.filter((item) => {
     const id = item.id?.trim()
-    if (!id || seen.has(id) || !isVideoGenerationModel(id)) return false
+    if (!id || seen.has(id) || item.studio_compatible === false || !isVideoGenerationModel(id)) return false
+    // Older catalogs also contain these IDs under incompatible wire protocols.
+    if ((id === 'seedance-2.5' || id === 'minimax-h3') && !item.studio_compatible) return false
     seen.add(id)
     return true
   })
@@ -46,6 +86,8 @@ export function isGrokVideoModel(modelId: string): boolean {
 }
 
 export function getVideoResolutionOptions(modelId: string): VideoResolution[] {
+  const spec = getVideoEndpointSpec(modelId)
+  if (spec) return spec.resolutions
   if (isMuseVideoModel(modelId)) return ['auto', '720p', '1080p']
   if (isGeminiOmniVideoModel(modelId)) return ['360p', '720p', '1080p', '4k']
   return isVideo15Model(modelId) ? ['480p', '720p', '1080p'] : ['480p', '720p']
@@ -56,15 +98,15 @@ export function isMuseVideoModel(modelId: string): boolean {
 }
 
 export function getVideoMaxDuration(modelId: string): number {
-  return isMuseVideoModel(modelId) ? 10 : 15
+  return getVideoEndpointSpec(modelId)?.max ?? (isMuseVideoModel(modelId) ? 10 : 15)
 }
 
 export function getVideoMinDuration(modelId: string): number {
-  return isGeminiOmniVideoModel(modelId) ? 3 : 1
+  return getVideoEndpointSpec(modelId)?.min ?? (isGeminiOmniVideoModel(modelId) ? 3 : 1)
 }
 
 export function getVideoAspectRatioOptions(modelId: string): VideoAspectRatio[] {
-  return isGeminiOmniVideoModel(modelId) ? ['16:9', '9:16', 'auto'] : VIDEO_ASPECT_RATIOS
+  return getVideoEndpointSpec(modelId)?.ratios ?? (isGeminiOmniVideoModel(modelId) ? ['16:9', '9:16', 'auto'] : VIDEO_ASPECT_RATIOS)
 }
 
 export function normalizeVideoDuration(modelId: string, duration: number): number {

@@ -393,7 +393,8 @@ type InflightEstimateRequest struct {
 	// 视频：分辨率与时长（秒）。
 	VideoResolution      string
 	VideoDurationSeconds int
-	VideoPricingTier     string // YY common fixed-price tier selected from the normalized request.
+	VideoPricingTier     string
+	VideoHasReference    bool
 	// 音频：模式（tts/stt/realtime）与计量单位（百万字符/小时/分钟）。
 	AudioMode          string
 	AudioUnits         float64
@@ -970,18 +971,18 @@ func (s *OpenAIGatewayService) EstimateInflightReservation(ctx context.Context, 
 	if s == nil {
 		return 0, false
 	}
-	if req.Kind == InflightEstimateVideo && isManagedVideoModel(req.Model) {
+	if req.Kind == InflightEstimateVideo && IsManagedVideoModel(req.Model) {
 		endpoint, err := s.videoPricingEndpoint(ctx, apiKey, req.Model)
 		if err != nil {
 			return 0, false
 		}
-		if yyProviderForEndpoint(endpoint) == "" {
+		if videoTaskProvider(endpoint) == "" {
 			return s.inflightEstimateDeps().estimate(ctx, apiKey, req)
 		}
 		// Use exactly the same provider-specific tariff and multiplier as the
 		// durable reservation. Generic video normalization loses 2k/768p, and
 		// Seedance 2.5 names also exist on a different per-request provider.
-		quote, err := s.yyVideoPricingForEndpoint(ctx, apiKey, req.Model, endpoint)
+		quote, err := s.videoTaskPricingForEndpoint(ctx, apiKey, req.Model, endpoint)
 		if err != nil || req.VideoDurationSeconds <= 0 {
 			return 0, false
 		}
@@ -994,7 +995,18 @@ func (s *OpenAIGatewayService) EstimateInflightReservation(ctx context.Context, 
 		if !ok || !tier.Configured {
 			return 0, false
 		}
-		return tier.UnitPrice * float64(max(1, req.Units)) * units, true
+		amount := tier.UnitPrice * units
+		if req.VideoHasReference && endpoint == OpenAIEndpointCapabilityHaojiVideo {
+			ref := tier
+			if req.Model == "happywan" {
+				ref = quote.Tiers[referencePricePrefix+label]
+				if !ref.Configured {
+					return 0, false
+				}
+			}
+			amount += ref.UnitPrice * maxReferenceSeconds(req.Model)
+		}
+		return amount * float64(max(1, req.Units)), true
 	}
 	return s.inflightEstimateDeps().estimate(ctx, apiKey, req)
 }

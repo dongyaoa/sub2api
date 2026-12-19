@@ -71,25 +71,25 @@
 
     <!-- Per-request / Image mode: tier label + context range + price -->
     <template v-else>
-      <div class="w-24">
+      <div :class="videoTier && mode === 'per_request' ? 'w-40 max-w-[55%]' : 'w-24'">
         <label class="text-xs text-gray-400">
           {{ mode === 'image' || mode === 'video' ? t('admin.channels.form.resolution') : t('admin.channels.form.tierLabel') }}
         </label>
         <input :value="interval.tier_label" @input="emitField('tier_label', ($event.target as HTMLInputElement).value)"
           type="text" class="input mt-0.5 text-xs" :placeholder="mode === 'image' ? '1K / 2K / 4K / 8K' : ''" />
       </div>
-      <div class="w-20">
+      <div v-if="showBounds" class="w-20">
         <label class="text-xs text-gray-400">{{ t('admin.channels.form.minTokens') }}</label>
         <input :value="interval.min_tokens" @input="emitField('min_tokens', toInt(($event.target as HTMLInputElement).value))"
           type="number" min="0" class="input mt-0.5 text-xs" />
       </div>
-      <div class="w-20">
+      <div v-if="showBounds" class="w-20">
         <label class="text-xs text-gray-400">{{ t('admin.channels.form.maxTokens') }} <span class="text-gray-300">{{ t('admin.channels.form.inclusive') }}</span></label>
         <input :value="interval.max_tokens ?? ''" @input="emitField('max_tokens', toIntOrNull(($event.target as HTMLInputElement).value))"
           type="number" min="0" class="input mt-0.5 text-xs" :placeholder="'∞'" />
       </div>
       <div class="flex-1">
-        <label class="text-xs text-gray-400">{{ mode === 'video' ? t('admin.channels.form.perSecondPrice') : t('admin.channels.form.perRequestPrice') }} <span v-if="isEmpty" class="text-red-500">*</span> <span class="text-gray-300">$</span></label>
+        <label class="text-xs text-gray-400">{{ perSecond ? t('admin.channels.form.perSecondPrice') : t('admin.channels.form.perRequestPrice') }} <span v-if="isEmpty" class="text-red-500">*</span> <span class="text-gray-300">$</span></label>
         <input :value="interval.per_request_price" @input="emitField('per_request_price', ($event.target as HTMLInputElement).value)"
           type="number" step="any" min="0" class="input mt-0.5 text-xs" />
       </div>
@@ -113,6 +113,7 @@ const { t } = useI18n()
 const props = defineProps<{
   interval: IntervalFormEntry
   mode: BillingMode
+  videoTier?: boolean
   platform?: string
   enableMultipliers?: boolean
 }>()
@@ -121,6 +122,11 @@ const emit = defineEmits<{
   update: [interval: IntervalFormEntry]
   remove: []
 }>()
+
+// Resolution tiers have no token bounds. Keep any existing bounds editable.
+const showBounds = computed(() => !props.videoTier || props.interval.min_tokens !== 0 || props.interval.max_tokens != null)
+const perSecond = computed(() => props.mode === 'video' ||
+  (props.videoTier && props.interval.tier_label?.trim().toLowerCase().startsWith('reference-')))
 
 // 检测所有价格字段是否都为空
 const isEmpty = computed(() => {
