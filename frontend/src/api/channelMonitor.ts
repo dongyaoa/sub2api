@@ -19,6 +19,8 @@ export interface UserMonitorExtraModel {
   model: string
   status: MonitorStatus
   latency_ms: number | null
+  availability_7d?: number | null
+  timeline?: MonitorTimelinePoint[]
 }
 
 export interface MonitorTimelinePoint {
@@ -35,11 +37,15 @@ export interface UserMonitorView {
   group_name: string
   /** Current default multiplier of the matching platform/group. */
   group_rate_multiplier?: number | null
+  /** Group cache-read share of input tokens over the last 90 minutes, in [0, 1]. */
+  group_cache_rate?: number | null
+  group_billing_mode?: 'per_request' | 'token' | 'image' | 'video' | 'mixed'
   primary_model: string
   primary_status: MonitorStatus
   primary_latency_ms: number | null
   primary_ping_latency_ms: number | null
   availability_7d: number
+  availability_7d_has_data?: boolean
   extra_models: UserMonitorExtraModel[]
   timeline: MonitorTimelinePoint[]
   interval_seconds?: number
@@ -64,6 +70,9 @@ export interface UserMonitorModelDetail {
   availability_7d: number
   availability_15d: number
   availability_30d: number
+  availability_7d_has_data?: boolean
+  availability_15d_has_data?: boolean
+  availability_30d_has_data?: boolean
   avg_latency_7d_ms: number | null
 }
 

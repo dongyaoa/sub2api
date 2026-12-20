@@ -1,35 +1,106 @@
 <template>
-  <div class="monitor-layout space-y-6">
-    <div v-if="loading && items.length === 0" class="monitor-grid" aria-busy="true">
-      <div v-for="i in 6" :key="i" class="monitor-skeleton flex flex-col animate-pulse rounded-[28px] border border-white/80 bg-white/70 p-6 dark:border-dark-700 dark:bg-dark-800/60">
-        <div class="flex gap-3"><div class="h-9 w-9 rounded-xl bg-gray-200 dark:bg-dark-700" /><div class="h-4 w-1/2 rounded bg-gray-200 dark:bg-dark-700" /></div>
-        <div class="mt-7 grid grid-cols-3 gap-2.5"><div v-for="n in 3" :key="n" class="h-[88px] rounded-2xl bg-gray-100 dark:bg-dark-900/40" /></div>
-        <div class="mt-auto h-[21px] rounded bg-gray-100 dark:bg-dark-900/40" />
+  <div class="monitor-layout space-y-5">
+    <div v-if="loading && !items.length" class="monitor-grid" aria-busy="true">
+      <div
+        v-for="i in 5"
+        :key="i"
+        class="animate-pulse rounded-[20px] border border-gray-200/80 bg-white p-4 dark:border-dark-700 dark:bg-dark-800"
+      >
+        <div class="flex items-center gap-2.5">
+          <div class="h-[38px] w-[38px] rounded-xl bg-gray-100 dark:bg-dark-700" />
+          <div class="h-4 w-1/2 rounded bg-gray-200 dark:bg-dark-700" />
+        </div>
+        <div class="my-4 flex items-center gap-2">
+          <div class="mr-auto h-10 w-12 rounded-lg bg-gray-100 dark:bg-dark-700" />
+          <div class="h-10 w-14 rounded-lg bg-gray-100 dark:bg-dark-700" />
+          <div class="aspect-square w-[30%] rounded-full border-[5px] border-gray-100 dark:border-dark-700" />
+        </div>
+        <div class="h-[19px] rounded bg-gray-100 dark:bg-dark-700" />
       </div>
     </div>
-    <EmptyState v-else-if="items.length === 0" :title="t('channelStatus.empty.title')" :description="t('channelStatus.empty.description')" />
+    <EmptyState
+      v-else-if="!items.length"
+      :title="t('channelStatus.empty.title')"
+      :description="t('channelStatus.empty.description')"
+    />
     <template v-else>
-      <section v-for="group in groups" :key="group.id" :aria-labelledby="`monitor-group-${group.id}`">
-        <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <button :id="`monitor-group-${group.id}`" type="button" class="inline-flex shrink-0 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500" :aria-expanded="!collapsed.has(group.id)" :aria-controls="`monitor-grid-${group.id}`" @click="toggleGroup(group.id)">
-            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-xl ring-1 ring-black/5 dark:ring-white/10" :class="groupIconClass(group.id)">
-              <Icon v-if="group.id === 'other'" name="grid" size="sm" />
-              <ProviderIcon v-else :provider="group.id" :size="19" />
+      <section
+        v-for="group in groups"
+        :key="group.id"
+        :aria-labelledby="`monitor-group-${group.id}`"
+      >
+        <div class="mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <button
+            :id="`monitor-group-${group.id}`"
+            type="button"
+            class="inline-flex min-w-0 flex-wrap items-center gap-2 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-primary-500"
+            :aria-expanded="!collapsed.has(group.id)"
+            :aria-controls="`monitor-grid-${group.id}`"
+            @click="toggleGroup(group.id)"
+          >
+            <Icon v-if="group.provider === 'other'" name="grid" size="md" class="text-slate-500" />
+            <ProviderIcon
+              v-else
+              :provider="group.provider"
+              :size="24"
+              :class="group.perRequest ? 'text-violet-500' : providerTintClass(group.provider)"
+            />
+            <span class="text-base font-semibold tracking-tight text-gray-900 dark:text-gray-100">
+              {{ group.perRequest ? providerLabel('gemini') : t(`channelStatus.groups.${group.provider}`) }}
             </span>
-            <span class="text-sm font-semibold text-gray-900 dark:text-gray-100">{{ t(`channelStatus.groups.${group.id}`) }}</span>
-            <span class="rounded-md bg-white/60 px-1.5 py-0.5 text-[11px] tabular-nums text-gray-500 dark:bg-dark-800 dark:text-gray-400">{{ group.items.length }}</span>
+            <template v-if="group.perRequest">
+              <span
+                class="rounded-full bg-violet-100/80 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:bg-violet-400/15 dark:text-violet-300"
+              >{{ t('channelStatus.groups.perRequest') }}</span>
+              <span v-if="geminiLabel(group.perRequest)" class="max-w-[15rem] truncate text-xs text-slate-500 dark:text-slate-400" :title="group.perRequest.name">
+                {{ geminiLabel(group.perRequest) }}
+              </span>
+            </template>
+            <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+              {{ group.perRequest ? t('channelStatus.groups.models', { count: group.items.length }) : group.items.length }}
+            </span>
+            <span v-if="group.perRequest" class="text-xs text-slate-500 dark:text-slate-400">
+              · {{ t('channelStatus.cards.timelineLabel', { n: MODEL_TIMELINE_LENGTH }) }}
+            </span>
             <Icon :name="collapsed.has(group.id) ? 'chevronRight' : 'chevronDown'" size="xs" class="text-gray-400" />
           </button>
-          <span class="ml-auto flex flex-wrap items-center justify-end gap-x-2 text-[11px] text-gray-500 dark:text-gray-400">
-            <span>{{ t('channelStatus.groups.healthSummary', { normal: group.normal, abnormal: group.abnormal }) }}</span>
-            <span v-if="group.stale" class="text-amber-600 dark:text-amber-400">{{ t('channelStatus.groups.staleCount', { count: group.stale }) }}</span>
-            <span v-if="group.unknown">{{ t('channelStatus.groups.unknownCount', { count: group.unknown }) }}</span>
-          </span>
+          <div class="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+            <span v-if="collapsed.has(group.id)">
+              {{ t('channelStatus.groups.healthSummary', { normal: group.stats.healthy, abnormal: group.stats.degraded + group.stats.failed }) }}
+            </span>
+            <span v-if="group.stats.stale" class="text-amber-700 dark:text-amber-400">
+              {{ t('channelStatus.groups.staleCount', { count: group.stats.stale }) }}
+            </span>
+            <span v-if="group.stats.unknown">{{ t('channelStatus.groups.unknownCount', { count: group.stats.unknown }) }}</span>
+          </div>
         </div>
-        <div v-show="!collapsed.has(group.id)" :id="`monitor-grid-${group.id}`" class="monitor-grid">
-          <MonitorCard v-for="item in group.items" :key="item.id" :item="item" :window="window" :availability-value="resolveAvailability(item)" :countdown-seconds="countdownSeconds" :now="now" @click="emit('cardClick', item)" />
+        <div
+          v-show="!collapsed.has(group.id)"
+          :id="`monitor-grid-${group.id}`"
+          class="monitor-grid"
+          :class="{
+            'model-grid': group.perRequest,
+            'four-cards': group.items.length === 4,
+            'small-group': !group.perRequest && group.items.length < 4,
+          }"
+          :style="{ '--card-count': group.items.length }"
+        >
+          <MonitorCard
+            v-for="item in group.items"
+            :key="`${item.id}:${item.primary_model}`"
+            :item="item"
+            :model-card="!!group.perRequest"
+            :window="window"
+            :availability-value="resolveAvailability(item)"
+            :countdown-seconds="countdownSeconds"
+            :now="now"
+            @click="emit('cardClick', group.perRequest ?? item)"
+          />
         </div>
       </section>
+      <p v-if="hasAdjustedRates" class="text-xs text-slate-500 dark:text-slate-400">
+        {{ t('channelStatus.cards.cacheAdjustment') }}
+      </p>
     </template>
   </div>
 </template>
@@ -40,8 +111,11 @@ import { useI18n } from 'vue-i18n'
 import type { MonitorDisplayGroup, MonitorDisplayOrder, UserMonitorView, UserMonitorDetail } from '@/api/channelMonitor'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { providerGradient } from '@/composables/useChannelMonitorFormat'
-import { getMonitorFreshness, groupMonitorItems, providerTintClass } from '@/utils/channelMonitorDisplay'
+import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
+import {
+  groupMonitorItems, hasCacheRateAdjustment, modelAvailability, monitorCards, providerTintClass, summarizeMonitors,
+  MODEL_TIMELINE_LENGTH,
+} from '@/utils/channelMonitorDisplay'
 import MonitorCard from './MonitorCard.vue'
 import ProviderIcon from './ProviderIcon.vue'
 
@@ -56,34 +130,57 @@ const props = withDefaults(defineProps<{
 }>(), { now: () => Date.now() })
 const emit = defineEmits<{ (e: 'cardClick', item: UserMonitorView): void }>()
 const { t } = useI18n()
-const collapsed = ref(new Set<MonitorDisplayGroup>())
-const groups = computed(() => groupMonitorItems(props.items, props.displayOrder).map(group => {
-  let normal = 0, abnormal = 0, stale = 0, unknown = 0
-  for (const item of group.items) {
-    const freshness = getMonitorFreshness(item, props.now)
-    if (freshness === 'stale') stale++
-    else if (freshness === 'unknown') unknown++
-    else if (item.primary_status === 'operational') normal++
-    else abnormal++
+const { providerLabel } = useChannelMonitorFormat()
+const collapsed = ref(new Set<string>())
+
+interface Section {
+  id: string
+  provider: MonitorDisplayGroup | 'gemini'
+  items: UserMonitorView[]
+  perRequest?: UserMonitorView
+}
+
+// Partition after sorting so the configured order survives in both sections.
+// The multi-model layout is a display convention, independent of billing rules.
+const sections = computed(() => {
+  const regular: Section[] = []
+  const perRequest: Section[] = []
+  for (const group of groupMonitorItems(props.items, props.displayOrder)) {
+    const items: UserMonitorView[] = []
+    for (const item of group.items) {
+      const cards = monitorCards(item)
+      if (cards.length > 1) {
+        perRequest.push({ id: `gemini-${item.id}`, provider: 'gemini', items: cards, perRequest: item })
+      } else {
+        items.push(item)
+      }
+    }
+    if (items.length) regular.push({ id: group.id, provider: group.id, items })
   }
-  return { ...group, normal, abnormal, stale, unknown }
-}))
-function toggleGroup(id: MonitorDisplayGroup) {
-  const next = new Set(collapsed.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  collapsed.value = next
+  return [...regular, ...perRequest]
+})
+const hasAdjustedRates = computed(() => sections.value.some(
+  section => !section.perRequest && section.items.some(item => hasCacheRateAdjustment(item.group_cache_rate)),
+))
+const groups = computed(() => sections.value.map(section => ({
+  ...section,
+  stats: summarizeMonitors(section.items, props.now),
+})))
+
+function geminiLabel(item: UserMonitorView) {
+  const name = item.name.trim()
+  return /^gemini(?:[\s-]*(?:按次|per request))?$/i.test(name) ? '' : name
 }
-function groupIconClass(id: MonitorDisplayGroup) {
-  return id === 'other'
-    ? 'bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300'
-    : `${providerGradient(id)} ${providerTintClass(id)}`
+
+function toggleGroup(id: string) {
+  if (collapsed.value.has(id)) collapsed.value.delete(id)
+  else collapsed.value.add(id)
 }
+
 function resolveAvailability(item: UserMonitorView): number | null {
-  if (props.window === '7d') return item.availability_7d ?? null
-  const primary = props.detailCache[item.id]?.models.find(m => m.model === item.primary_model)
-  if (!primary) return null
-  return props.window === '15d' ? primary.availability_15d ?? null : primary.availability_30d ?? null
+  if (props.window === '7d') return item.availability_7d_has_data === false ? null : item.availability_7d ?? null
+  const model = props.detailCache[item.id]?.models.find(m => m.model === item.primary_model)
+  return model ? modelAvailability(model, props.window) : null
 }
 </script>
 
@@ -93,33 +190,56 @@ function resolveAvailability(item: UserMonitorView): number | null {
 }
 
 .monitor-grid {
+  --gap: clamp(12px, 1.1cqw, 18px);
+  --max-card-width: 360px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: clamp(14px, 1.2cqw, 24px);
-  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 236px), 1fr));
+  gap: var(--gap);
+  max-width: calc((var(--max-card-width) + var(--gap)) * var(--card-count, 5) - var(--gap));
 }
 
-.monitor-skeleton {
-  aspect-ratio: 1.46;
-  min-height: 248px;
-  padding: clamp(14px, 1.25cqw, 24px);
+.model-grid {
+  --max-card-width: 450px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
+  gap: 12px;
 }
 
-@container monitor-layout (min-width: 560px) {
-  .monitor-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+/* Let a full row of four reach both edges without stretching smaller groups. */
+.monitor-grid.four-cards {
+  max-width: none;
+}
+
+/* Above five 236px cards plus gaps, wrap additional monitors to the next row. */
+@container monitor-layout (min-width: 1250px) {
+  .monitor-grid:not(.model-grid) {
+    grid-template-columns: repeat(min(5, var(--card-count, 5)), minmax(0, 1fr));
   }
 }
 
-@container monitor-layout (min-width: 840px) {
-  .monitor-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+/* Match the regular grid once four 236px cards and their gaps fit. */
+@container monitor-layout (min-width: 980px) {
+  /* Small groups take half the extra width of a stretched four-card row. */
+  .monitor-grid.small-group {
+    --four-column-width: calc((100cqw - 3 * var(--gap)) / 4);
+    --max-card-width: clamp(360px, (360px + var(--four-column-width)) / 2, 390px);
+  }
+
+  .monitor-grid.four-cards {
+    --timeline-max-height: 20px;
+  }
+
+  .model-grid {
+    grid-template-columns: repeat(min(4, var(--card-count)), minmax(0, 1fr));
+  }
+
+  .model-grid.four-cards {
+    gap: var(--gap);
   }
 }
 
-@container monitor-layout (min-width: 1080px) {
-  .monitor-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+@container monitor-layout (min-width: 1500px) {
+  .monitor-grid.four-cards {
+    --timeline-extra-gap: 0.5px;
   }
 }
 </style>

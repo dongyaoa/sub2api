@@ -32,7 +32,7 @@ func (r *channelMonitorAPIKeyGroupResolver) ResolveByKeys(
 		Where(apikey.KeyIn(keys...)).
 		Select(apikey.FieldKey, apikey.FieldGroupID).
 		WithGroup(func(q *dbent.GroupQuery) {
-			q.Select(group.FieldName, group.FieldRateMultiplier)
+			q.Select(group.FieldName, group.FieldRateMultiplier, group.FieldModelPricing)
 		}).
 		All(ctx)
 	if err != nil {
@@ -44,8 +44,10 @@ func (r *channelMonitorAPIKeyGroupResolver) ResolveByKeys(
 			continue
 		}
 		out[row.Key] = service.ChannelMonitorAPIKeyGroup{
+			ID:             resolvedGroup.ID,
 			Name:           resolvedGroup.Name,
 			RateMultiplier: resolvedGroup.RateMultiplier,
+			ModelPricing:   groupEntityToService(resolvedGroup).ModelPricing,
 		}
 	}
 	return out, nil

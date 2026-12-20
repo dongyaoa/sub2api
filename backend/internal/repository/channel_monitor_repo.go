@@ -254,7 +254,9 @@ func hydrateMonitorGroupRates(ctx context.Context, client *dbent.Client, monitor
 		return nil
 	}
 
-	groups, err := client.Group.Query().Where(group.NameIn(names...)).All(ctx)
+	groups, err := client.Group.Query().Where(group.NameIn(names...)).
+		Select(group.FieldName, group.FieldPlatform, group.FieldRateMultiplier, group.FieldModelPricing).
+		All(ctx)
 	if err != nil {
 		return fmt.Errorf("query monitor groups: %w", err)
 	}
@@ -263,21 +265,53 @@ func hydrateMonitorGroupRates(ctx context.Context, client *dbent.Client, monitor
 }
 
 func assignMonitorGroupRates(monitors []*service.ChannelMonitor, groups []*dbent.Group) {
-	rates := make(map[string]float64, len(groups))
+	byName := make(map[string]*service.Group, len(groups))
 	for _, row := range groups {
-		rates[monitorGroupRateKey(row.Platform, row.Name)] = row.RateMultiplier
+		byName[monitorGroupRateKey(row.Platform, row.Name)] = groupEntityToService(row)
 	}
 	for _, monitor := range monitors {
-		rate, ok := rates[monitorGroupRateKey(monitor.Provider, strings.TrimSpace(monitor.GroupName))]
+		resolved, ok := byName[monitorGroupRateKey(monitor.Provider, strings.TrimSpace(monitor.GroupName))]
 		if !ok {
 			continue
 		}
-		monitor.GroupRateMultiplier = &rate
+		monitor.ResolvedGroupID = resolved.ID
+		monitor.GroupRateMultiplier = &resolved.RateMultiplier
+		monitor.GroupModelPricing = resolved.ModelPricing
 	}
 }
 
 func monitorGroupRateKey(platform, name string) string {
 	return strings.TrimSpace(platform) + "\x00" + strings.TrimSpace(name)
+}
+
+// GroupCacheRates90m 与 V2 的成功用量及输入 token 口径一致。直接按日志中的
+// 分组统计，不随历史 API Key 后续换组而改变，也不依赖 V2 任务开启。
+func (r *channelMonitorRepository) GroupCacheRates90m(ctx context.Context, groupIDs []int64) (map[int64]float64, error) {
+	rates := make(map[int64]float64, len(groupIDs))
+	if len(groupIDs) == 0 {
+		return rates, nil
+	}
+	const q = `
+		SELECT ul.group_id, SUM(ul.input_tokens), SUM(ul.cache_creation_tokens), SUM(ul.cache_read_tokens)
+		FROM usage_logs ul
+		WHERE ul.group_id = ANY($1) AND ul.created_at >= NOW() - INTERVAL '90 minutes'
+		  AND ul.created_at < NOW() AND ` + usageLogSuccessFilterUL + `
+		GROUP BY ul.group_id`
+	rows, err := r.db.QueryContext(ctx, q, pq.Array(groupIDs))
+	if err != nil {
+		return nil, fmt.Errorf("query monitor group cache rates: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, input, creation, read int64
+		if err := rows.Scan(&id, &input, &creation, &read); err != nil {
+			return nil, fmt.Errorf("scan monitor group cache rate: %w", err)
+		}
+		if total := input + creation + read; total > 0 && read >= 0 && read <= total {
+			rates[id] = float64(read) / float64(total)
+		}
+	}
+	return rates, rows.Err()
 }
 
 func (r *channelMonitorRepository) MarkChecked(ctx context.Context, id int64, checkedAt time.Time) error {
@@ -516,48 +550,41 @@ func (r *channelMonitorRepository) ListLatestForMonitorIDs(ctx context.Context, 
 	return out, nil
 }
 
-// ListRecentHistoryForMonitors 为多个 monitor 批量取各自"指定模型"最近 N 条历史（按 checked_at DESC，最新在前）。
-// primaryModels[monitorID] 指定该监控要过滤的模型名；monitor 不在 primaryModels 中的记录不返回。
-// 通过 CTE + unnest(两个 int8/text 数组) 构造 (monitor_id, model) 白名单，
-// 再用 ROW_NUMBER() OVER (PARTITION BY monitor_id) 取各自前 N 条。
-//
-// 返回值：map[monitorID] -> []*ChannelMonitorHistoryEntry（不含 message，减少网络开销）。
-// 空 ids / 空 primaryModels 返回空 map，不报错。
+// ListRecentHistoryForMonitors 仅查询配置中的模型。每个模型可通过
+// (monitor_id, model, checked_at DESC) 索引独立取满 N 条后停止。
 func (r *channelMonitorRepository) ListRecentHistoryForMonitors(
 	ctx context.Context,
-	ids []int64,
-	primaryModels map[int64]string,
-	perMonitorLimit int,
-) (map[int64][]*service.ChannelMonitorHistoryEntry, error) {
-	out := make(map[int64][]*service.ChannelMonitorHistoryEntry, len(ids))
-	pairIDs, pairModels := buildMonitorModelPairs(ids, primaryModels)
+	models map[int64][]string,
+	limit int,
+) (service.ChannelMonitorTimelines, error) {
+	out := make(service.ChannelMonitorTimelines, len(models))
+	pairIDs := make([]int64, 0, len(models))
+	pairModels := make([]string, 0, len(models))
+	for id, names := range models {
+		for _, name := range names {
+			if strings.TrimSpace(name) != "" {
+				pairIDs = append(pairIDs, id)
+				pairModels = append(pairModels, name)
+			}
+		}
+	}
 	if len(pairIDs) == 0 {
 		return out, nil
 	}
-	perMonitorLimit = clampTimelineLimit(perMonitorLimit)
 
 	const q = `
-		WITH targets AS (
-		    SELECT unnest($1::bigint[]) AS monitor_id,
-		           unnest($2::text[])   AS model
-		),
-		ranked AS (
-		    SELECT h.monitor_id,
-		           h.status,
-		           h.latency_ms,
-		           h.ping_latency_ms,
-		           h.checked_at,
-		           ROW_NUMBER() OVER (PARTITION BY h.monitor_id ORDER BY h.checked_at DESC) AS rn
-		    FROM channel_monitor_histories h
-		    JOIN targets t
-		      ON t.monitor_id = h.monitor_id AND t.model = h.model
-		)
-		SELECT monitor_id, status, latency_ms, ping_latency_ms, checked_at
-		FROM ranked
-		WHERE rn <= $3
-		ORDER BY monitor_id, checked_at DESC
+		SELECT t.monitor_id, t.model, h.status, h.latency_ms, h.ping_latency_ms, h.checked_at
+		FROM (SELECT DISTINCT * FROM unnest($1::bigint[], $2::text[])) AS t(monitor_id, model)
+		CROSS JOIN LATERAL (
+		    SELECT status, latency_ms, ping_latency_ms, checked_at, id
+		    FROM channel_monitor_histories
+		    WHERE monitor_id = t.monitor_id AND model = t.model
+		    ORDER BY checked_at DESC, id DESC
+		    LIMIT $3
+		) AS h
+		ORDER BY t.monitor_id, t.model, h.checked_at DESC, h.id DESC
 	`
-	rows, err := r.db.QueryContext(ctx, q, pq.Array(pairIDs), pq.Array(pairModels), perMonitorLimit)
+	rows, err := r.db.QueryContext(ctx, q, pq.Array(pairIDs), pq.Array(pairModels), clampTimelineLimit(limit))
 	if err != nil {
 		return nil, fmt.Errorf("query recent history batch: %w", err)
 	}
@@ -567,12 +594,15 @@ func (r *channelMonitorRepository) ListRecentHistoryForMonitors(
 		var monitorID int64
 		entry := &service.ChannelMonitorHistoryEntry{}
 		var latency, ping sql.NullInt64
-		if err := rows.Scan(&monitorID, &entry.Status, &latency, &ping, &entry.CheckedAt); err != nil {
+		if err := rows.Scan(&monitorID, &entry.Model, &entry.Status, &latency, &ping, &entry.CheckedAt); err != nil {
 			return nil, fmt.Errorf("scan recent history row: %w", err)
 		}
 		assignNullInt(&entry.LatencyMs, latency)
 		assignNullInt(&entry.PingLatencyMs, ping)
-		out[monitorID] = append(out[monitorID], entry)
+		if out[monitorID] == nil {
+			out[monitorID] = make(map[string][]*service.ChannelMonitorHistoryEntry)
+		}
+		out[monitorID][entry.Model] = append(out[monitorID][entry.Model], entry)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -580,27 +610,7 @@ func (r *channelMonitorRepository) ListRecentHistoryForMonitors(
 	return out, nil
 }
 
-// buildMonitorModelPairs 基于 ids 过滤出有效的 (monitor_id, model) 对，model 为空时跳过。
-// 保证两个数组长度一致且一一对应，供 unnest 展开。
-func buildMonitorModelPairs(ids []int64, primaryModels map[int64]string) ([]int64, []string) {
-	if len(ids) == 0 || len(primaryModels) == 0 {
-		return nil, nil
-	}
-	pairIDs := make([]int64, 0, len(ids))
-	pairModels := make([]string, 0, len(ids))
-	for _, id := range ids {
-		model, ok := primaryModels[id]
-		if !ok || strings.TrimSpace(model) == "" {
-			continue
-		}
-		pairIDs = append(pairIDs, id)
-		pairModels = append(pairModels, model)
-	}
-	return pairIDs, pairModels
-}
-
-// timelineLimit* 批量 timeline 查询的 perMonitorLimit 夹紧范围。
-// 下限 1 表示至少返回最近一条；上限 200 控制单次响应体与 SQL 内存占用（ROW_NUMBER 窗口上限）。
+// 批量时间线查询按模型限制返回条数。
 const (
 	timelineLimitMin = 1
 	timelineLimitMax = 200

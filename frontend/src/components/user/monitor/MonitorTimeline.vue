@@ -1,8 +1,8 @@
 <template>
-  <div class="w-full min-w-0">
-    <div class="mb-[7px] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] leading-[15px] text-gray-400">
-      <span>{{ t('channelStatus.cards.timelineLabel', { n: length }) }}</span>
-      <span class="flex items-center gap-1.5 tabular-nums" :title="lastCheckedTitle">
+  <div class="timeline w-full min-w-0" :class="{ compact }">
+    <div class="timeline-info">
+      <span v-if="!compact">{{ t('channelStatus.cards.timelineLabel', { n: length }) }}</span>
+      <span class="flex flex-wrap items-center justify-center gap-x-1.5 tabular-nums" :title="lastCheckedTitle">
         <span>{{ latestCheckLabel }}</span>
         <span v-if="stale" class="rounded bg-amber-50 px-1 text-amber-600 dark:bg-amber-500/10 dark:text-amber-300">
           {{ t('channelStatus.cards.stale') }}
@@ -12,13 +12,13 @@
 
     <div
       v-if="maintenance"
-      class="flex h-[21px] w-full items-center justify-center rounded border border-dashed border-gray-300 text-[10px] text-gray-400 dark:border-dark-600"
+      class="col-span-full flex h-[19px] w-full items-center justify-center rounded border border-dashed border-gray-300 text-[10px] text-gray-400 dark:border-dark-600"
     >
       {{ t('monitorCommon.maintenancePaused') }}
     </div>
     <div
       v-else
-      class="grid h-[21px] w-full items-end gap-[2px]"
+      class="timeline-bars grid w-full items-end"
       :style="{ gridTemplateColumns: `repeat(${length}, minmax(0, 1fr))` }"
       role="img"
       :aria-label="t('channelStatus.cards.timelineAria', { n: realPoints.length })"
@@ -34,11 +34,8 @@
         :data-checked-at="bar.checkedAt"
       ></span>
     </div>
-
-    <div class="mt-[5px] flex justify-between text-[9px] leading-3 tracking-[0.7px] text-gray-400" aria-hidden="true">
-      <span>PAST</span>
-      <span>NOW</span>
-    </div>
+    <span class="timeline-start" aria-hidden="true">{{ t('monitorCommon.past') }}</span>
+    <span class="timeline-end" aria-hidden="true">{{ t('monitorCommon.now') }}</span>
   </div>
 </template>
 
@@ -50,6 +47,7 @@ import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 
 const props = withDefaults(defineProps<{
   buckets?: MonitorTimelinePoint[]
+  compact?: boolean
   countdownSeconds?: number
   length?: number
   maintenance?: boolean
@@ -88,13 +86,13 @@ const STATUS_COLOR: Record<string, string> = {
   degraded: 'bg-amber-500',
   failed: 'bg-red-500',
   error: 'bg-red-500',
-  empty: 'bg-gray-300 dark:bg-dark-600',
+  empty: 'bg-slate-200 dark:bg-dark-600',
 }
 
-// The API returns real checks newest-first. Keep only the latest 45, then put
+// The API returns real checks newest-first. Keep only the selected count, then put
 // the newest on the right; padding belongs on the older (left) side.
-const realPoints = computed(() => props.buckets.slice(0, props.length).reverse())
-const effectiveLastCheckedAt = computed(() => props.lastCheckedAt ?? props.buckets[0]?.checked_at ?? null)
+const realPoints = computed(() => (props.buckets ?? []).slice(0, props.length).reverse())
+const effectiveLastCheckedAt = computed(() => props.lastCheckedAt ?? props.buckets?.[0]?.checked_at ?? null)
 
 function absoluteTime(value: string | null | undefined): string {
   if (!value || Number.isNaN(Date.parse(value))) return t('channelStatus.cards.timeUnknown')
@@ -130,10 +128,51 @@ const displayBars = computed<Bar[]>(() => {
     bars.push({
       colorClass: STATUS_COLOR[point.status] ?? STATUS_COLOR.empty,
       heightPct: STATUS_HEIGHT[point.status] ?? STATUS_HEIGHT.empty,
-      title: `${absoluteTime(point.checked_at)} · ${statusLabel(point.status)} · ${formatLatency(point.latency_ms)}ms`,
+      title: `${absoluteTime(point.checked_at)} · ${statusLabel(point.status)}${point.latency_ms == null ? '' : ` · ${formatLatency(point.latency_ms)} ms`}`,
       checkedAt: point.checked_at,
     })
   }
   return bars
 })
 </script>
+
+<style scoped>
+.timeline {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  row-gap: 4px;
+}
+
+.timeline-info {
+  @apply flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] leading-4 text-slate-500 dark:text-slate-400;
+  grid-column: 1 / -1;
+  margin-bottom: 2px;
+}
+
+.timeline-bars {
+  grid-column: 1 / -1;
+  /* Scale with the card's content box, not the viewport. */
+  height: clamp(14px, 6.25cqw, var(--timeline-max-height, 19px));
+  --bar-gap: clamp(1px, .6cqw, 2px);
+  column-gap: calc(var(--bar-gap) + var(--timeline-extra-gap, 0px));
+}
+
+.timeline-start, .timeline-end {
+  @apply self-center text-[9px] font-medium leading-3 tracking-[0.08em] text-slate-400 dark:text-slate-500;
+}
+
+.timeline-end {
+  grid-column: 3;
+}
+
+/* Per-model cards share their history length in the section heading. */
+.compact .timeline-info {
+  grid-area: 2 / 2;
+  justify-content: center;
+  margin: 0;
+}
+
+.compact .timeline-bars {
+  --bar-gap: 2.5px;
+}
+</style>

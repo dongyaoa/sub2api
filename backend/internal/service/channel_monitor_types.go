@@ -46,6 +46,10 @@ type ChannelMonitor struct {
 	// user-facing monitor cards. It is not persisted with the monitor, so group
 	// rate changes are reflected on the next status refresh.
 	GroupRateMultiplier *float64
+	// ResolvedGroupID and GroupModelPricing are transient lookups, never
+	// persisted or returned by the public monitor API.
+	ResolvedGroupID   int64                 `json:"-"`
+	GroupModelPricing []ChannelModelPricing `json:"-"`
 
 	Enabled         bool
 	IntervalSeconds int
@@ -155,21 +159,24 @@ type CheckResult struct {
 
 // UserMonitorView 用户只读视图：监控概览（含主模型最近状态 + 7d 可用率 + 附加模型最近状态）。
 type UserMonitorView struct {
-	ID                   int64
-	IntervalSeconds      int
-	JitterSeconds        int
-	LastCheckedAt        *time.Time
-	Name                 string
-	Provider             string
-	GroupName            string
-	GroupRateMultiplier  *float64
-	PrimaryModel         string
-	PrimaryStatus        string
-	PrimaryLatencyMs     *int
-	PrimaryPingLatencyMs *int    // 主模型最近一次 ping 延迟
-	Availability7d       float64 // 0-100
-	ExtraModels          []ExtraModelStatus
-	Timeline             []UserMonitorTimelinePoint // 主模型最近 N 个历史点（按 checked_at DESC，最新在前）
+	ID                    int64
+	IntervalSeconds       int
+	JitterSeconds         int
+	LastCheckedAt         *time.Time
+	Name                  string
+	Provider              string
+	GroupName             string
+	GroupRateMultiplier   *float64
+	GroupCacheRate        *float64 // Rolling 90-minute ratio, nil when there are no input tokens.
+	GroupBillingMode      string
+	PrimaryModel          string
+	PrimaryStatus         string
+	PrimaryLatencyMs      *int
+	PrimaryPingLatencyMs  *int    // 主模型最近一次 ping 延迟
+	Availability7d        float64 // 0-100
+	Availability7dHasData bool
+	ExtraModels           []ExtraModelStatus
+	Timeline              []UserMonitorTimelinePoint // 主模型最近 N 个历史点（按 checked_at DESC，最新在前）
 	// LatestQuota 主模型最近一次配额快照；channel_monitor_show_quota=false
 	// 时由 handler 服务端剥离。
 	LatestQuota *domain.MonitorQuotaSnapshot
@@ -185,10 +192,15 @@ type UserMonitorTimelinePoint struct {
 
 // ExtraModelStatus 附加模型最近一次状态。
 type ExtraModelStatus struct {
-	Model     string
-	Status    string
-	LatencyMs *int
+	Model          string
+	Status         string
+	LatencyMs      *int
+	Availability7d *float64
+	Timeline       []UserMonitorTimelinePoint
 }
+
+// ChannelMonitorTimelines 分别按监控及模型索引最新的探测记录。
+type ChannelMonitorTimelines map[int64]map[string][]*ChannelMonitorHistoryEntry
 
 // UserMonitorDetail 用户只读视图：监控详情（含全部模型 7d/15d/30d 可用率与平均延迟）。
 type UserMonitorDetail struct {
@@ -201,13 +213,16 @@ type UserMonitorDetail struct {
 
 // ModelDetail 单个模型的可用率/延迟统计。
 type ModelDetail struct {
-	Model           string
-	LatestStatus    string
-	LatestLatencyMs *int
-	Availability7d  float64 // 0-100
-	Availability15d float64
-	Availability30d float64
-	AvgLatency7dMs  *int
+	Model                  string
+	LatestStatus           string
+	LatestLatencyMs        *int
+	Availability7d         float64 // 0-100
+	Availability15d        float64
+	Availability30d        float64
+	Availability7dHasData  bool
+	Availability15dHasData bool
+	Availability30dHasData bool
+	AvgLatency7dMs         *int
 }
 
 // ChannelMonitorHistoryRow 历史记录入库行（service 层向 repository 提交的数据）。
@@ -258,9 +273,10 @@ type ChannelMonitorAvailability struct {
 // PrimaryStatus / PrimaryLatencyMs 描述主模型最近状态；Availability7d 是主模型 7 天可用率；
 // ExtraModels 描述附加模型最近状态（用于 hover 展示）。
 type MonitorStatusSummary struct {
-	PrimaryStatus    string // 空字符串表示无历史
-	PrimaryLatencyMs *int
-	Availability7d   float64 // 0-100，无历史时为 0
-	ExtraModels      []ExtraModelStatus
-	LatestQuota      *domain.MonitorQuotaSnapshot // 主模型最近配额快照（配额模式）
+	PrimaryStatus         string // 空字符串表示无历史
+	PrimaryLatencyMs      *int
+	Availability7d        float64 // 0-100，无历史时为 0
+	Availability7dHasData bool
+	ExtraModels           []ExtraModelStatus
+	LatestQuota           *domain.MonitorQuotaSnapshot // 主模型最近配额快照（配额模式）
 }

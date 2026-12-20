@@ -1,35 +1,36 @@
 <template>
-  <AppLayout>
-    <MonitorHero
-      :overall-status="overallStatus"
-      :interval-seconds="DEFAULT_INTERVAL_SECONDS"
-      :window="currentWindow"
-      :loading="loading"
-      :auto-refresh="autoRefresh"
-      :refreshing="refreshing"
-      :last-updated="lastUpdated"
-      :refresh-error="refreshError"
-      @update:window="handleWindowChange"
-      @refresh="manualReload"
-    />
+  <AppLayout flush-content>
+    <div class="monitor-page">
+      <MonitorHero
+        :summary="summary"
+        :window="currentWindow"
+        :loading="loading"
+        :auto-refresh="autoRefresh"
+        :refreshing="refreshing"
+        :last-updated="lastUpdated"
+        :refresh-error="refreshError"
+        @update:window="handleWindowChange"
+        @refresh="manualReload"
+      />
 
-    <MonitorCardGrid
-      :items="items"
-      :window="currentWindow"
-      :countdown-seconds="countdown"
-      :loading="loading"
-      :detail-cache="detailCache"
-      :display-order="displayOrder"
-      :now="now"
-      @card-click="openDetail"
-    />
+      <MonitorCardGrid
+        :items="items"
+        :window="currentWindow"
+        :countdown-seconds="countdown"
+        :loading="loading"
+        :detail-cache="detailCache"
+        :display-order="displayOrder"
+        :now="now"
+        @card-click="openDetail"
+      />
 
-    <MonitorDetailDialog
-      :show="showDetail"
-      :monitor-id="detailTarget?.id ?? null"
-      :title="detailTitle"
-      @close="closeDetail"
-    />
+      <MonitorDetailDialog
+        :show="showDetail"
+        :monitor-id="detailTarget?.id ?? null"
+        :title="detailTitle"
+        @close="closeDetail"
+      />
+    </div>
   </AppLayout>
 </template>
 
@@ -46,15 +47,12 @@ import {
   type MonitorDisplayOrder,
 } from '@/api/channelMonitor'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import MonitorHero, {
-  type MonitorWindow,
-  type OverallStatus,
-} from '@/components/user/monitor/MonitorHero.vue'
+import MonitorHero, { type MonitorWindow } from '@/components/user/monitor/MonitorHero.vue'
 import MonitorCardGrid from '@/components/user/monitor/MonitorCardGrid.vue'
 import MonitorDetailDialog from '@/components/user/MonitorDetailDialog.vue'
-import { DEFAULT_INTERVAL_SECONDS, STATUS_OPERATIONAL } from '@/constants/channelMonitor'
+import { DEFAULT_INTERVAL_SECONDS } from '@/constants/channelMonitor'
 import { useAutoRefresh } from '@/composables/useAutoRefresh'
-import { getMonitorFreshness } from '@/utils/channelMonitorDisplay'
+import { monitorCards, summarizeMonitors } from '@/utils/channelMonitorDisplay'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -86,14 +84,8 @@ const autoRefresh = useAutoRefresh({
 const countdown = autoRefresh.countdown
 
 // ── Computed ──
-const overallStatus = computed<OverallStatus>(() => {
-  if (items.value.length === 0) return 'unknown'
-  if (items.value.every(item => getMonitorFreshness(item, now.value) === 'unknown')) return 'unknown'
-  for (const it of items.value) {
-    if (it.primary_status !== STATUS_OPERATIONAL || getMonitorFreshness(it, now.value) !== 'fresh') return 'degraded'
-  }
-  return 'operational'
-})
+const cards = computed(() => items.value.flatMap(monitorCards))
+const summary = computed(() => summarizeMonitors(cards.value, now.value))
 
 const detailTitle = computed(() => {
   return detailTarget.value?.name || t('channelStatus.detailTitle')
@@ -190,3 +182,20 @@ onBeforeUnmount(() => {
   if (freshnessTimer) clearInterval(freshnessTimer)
 })
 </script>
+
+<style scoped>
+.monitor-page {
+  min-height: calc(100vh - 4rem);
+  padding: clamp(14px, 1.55vw, 28px);
+  background:
+    radial-gradient(ellipse 72% 44rem at 12% 0%, rgb(197 241 229 / 54%), transparent 80%),
+    radial-gradient(ellipse 60% 38rem at 96% 15%, rgb(207 231 255 / 52%), transparent 82%),
+    linear-gradient(155deg, #f4fbfb 8%, #f5f8fd 57%, #f2effc 100%);
+}
+
+:global(.dark .monitor-page) {
+  background:
+    radial-gradient(ellipse 68% 40rem at 8% 0%, rgb(32 139 126 / 13%), transparent),
+    linear-gradient(140deg, #111d29, #15192b);
+}
+</style>

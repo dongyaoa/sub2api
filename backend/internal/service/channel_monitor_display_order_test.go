@@ -52,7 +52,7 @@ func (r *monitorDisplayOrderRepoStub) ListLatestForMonitorIDs(context.Context, [
 func (r *monitorDisplayOrderRepoStub) ComputeAvailabilityForMonitors(context.Context, []int64, int) (map[int64][]*ChannelMonitorAvailability, error) {
 	return nil, nil
 }
-func (r *monitorDisplayOrderRepoStub) ListRecentHistoryForMonitors(_ context.Context, _ []int64, _ map[int64]string, limit int) (map[int64][]*ChannelMonitorHistoryEntry, error) {
+func (r *monitorDisplayOrderRepoStub) ListRecentHistoryForMonitors(_ context.Context, _ map[int64][]string, limit int) (ChannelMonitorTimelines, error) {
 	r.timelineLimit = limit
 	return nil, nil
 }

@@ -1,46 +1,90 @@
 <template>
-  <section class="mb-6 rounded-2xl border border-white/80 bg-white/65 p-4 shadow-sm backdrop-blur-xl dark:border-dark-700/70 dark:bg-dark-800/60">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex flex-wrap items-center gap-3">
-        <h1 class="text-lg font-semibold tracking-tight text-gray-900 dark:text-gray-100">{{ t('channelStatus.title') }}</h1>
-        <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium" :class="overallChipClass">
-          <span class="h-1.5 w-1.5 rounded-full bg-current" />{{ t(`channelStatus.health.${overallStatus}`) }}
+  <section class="mb-5" :aria-label="t('channelStatus.title')">
+    <div class="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 text-xs text-slate-500 dark:text-slate-400">
+      <h1 class="sr-only">{{ t('channelStatus.title') }}</h1>
+      <div class="flex flex-wrap items-center gap-x-3.5 gap-y-2 tabular-nums">
+        <strong class="border-r border-gray-200 pr-3.5 text-sm font-semibold text-gray-900 dark:border-dark-700 dark:text-gray-100">
+          {{ t('channelStatus.toolbar.total', { count: summary.total }) }}
+        </strong>
+        <span v-if="summary.healthy" class="indicator">
+          <i class="bg-emerald-500"/>{{ t('channelStatus.toolbar.healthy', { count: summary.healthy }) }}
+        </span>
+        <span v-if="summary.degraded" class="indicator text-amber-700 dark:text-amber-400">
+          <i class="rotate-45 rounded-sm bg-amber-500"/>{{ t('channelStatus.toolbar.degraded', { count: summary.degraded }) }}
+        </span>
+        <span v-if="summary.failed" class="indicator text-rose-600 dark:text-rose-400">
+          <i class="rounded-sm bg-rose-500"/>{{ t('channelStatus.toolbar.failed', { count: summary.failed }) }}
+        </span>
+        <span v-if="summary.stale" class="indicator text-amber-700 dark:text-amber-400">
+          <i class="bg-amber-400"/>{{ t('channelStatus.groups.staleCount', { count: summary.stale }) }}
+        </span>
+        <span v-if="summary.unknown" class="indicator">
+          <i class="bg-gray-400"/>{{ t('channelStatus.groups.unknownCount', { count: summary.unknown }) }}
         </span>
       </div>
-      <div class="text-[11px] tabular-nums text-gray-500 dark:text-gray-400" aria-live="polite">
-        <template v-if="lastUpdated">{{ t('channelStatus.toolbar.updatedAt') }}<time :datetime="lastUpdated" class="ml-1 text-gray-700 dark:text-gray-300">{{ formattedUpdatedAt }}</time></template>
-        <span v-else>{{ t('channelStatus.toolbar.notUpdated') }}</span>
-      </div>
-    </div>
-    <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex flex-wrap items-center gap-2.5">
-        <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('channelStatus.toolbar.statisticsPeriod') }}</span>
-        <div class="relative isolate grid grid-cols-3 rounded-xl bg-gray-100/80 p-1 dark:bg-dark-900/50" role="group" :aria-label="t('channelStatus.toolbar.statisticsPeriod')">
-          <span aria-hidden="true" class="absolute bottom-1 left-1 top-1 -z-10 rounded-lg bg-white shadow-sm transition-transform duration-200 motion-reduce:transition-none dark:bg-dark-700" :style="{ width: 'calc((100% - 8px) / 3)', transform: `translateX(${windowOptions.findIndex(opt => opt.value === window) * 100}%)` }" />
-          <button v-for="opt in windowOptions" :key="opt.value" type="button" :aria-pressed="window === opt.value" class="min-w-12 rounded-lg px-3 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500" :class="window === opt.value ? 'font-medium text-primary-700 dark:text-primary-300' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'" @click="emit('update:window', opt.value)">{{ opt.label }}</button>
+
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div
+          role="group"
+          :aria-label="t('channelStatus.toolbar.statisticsPeriod')"
+          class="flex items-center gap-0.5 rounded-[11px] bg-slate-200/60 p-[3px] dark:bg-dark-800"
+        >
+          <span class="hidden px-2 sm:inline">{{ t('channelStatus.cards.uptime') }}</span>
+          <button
+            v-for="opt in windowOptions"
+            :key="opt.value"
+            type="button"
+            :aria-pressed="window === opt.value"
+            class="rounded-lg px-3 py-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-primary-500"
+            :class="window === opt.value
+              ? 'bg-white font-semibold text-gray-900 shadow-sm dark:bg-dark-600 dark:text-white'
+              : 'hover:text-gray-900 dark:hover:text-white'"
+            @click="emit('update:window', opt.value)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+        <span aria-live="polite" class="text-[11.5px] tabular-nums">
+          <time v-if="lastUpdated" :datetime="lastUpdated">{{ t('monitorCommon.updatedAt', { time: formattedUpdatedAt }) }}</time>
+          <template v-else>{{ t('channelStatus.toolbar.notUpdated') }}</template>
+        </span>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-600 shadow-sm transition-colors hover:text-primary-600 disabled:opacity-50 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300"
+            :disabled="loading || refreshing"
+            @click="emit('refresh')"
+          >
+            <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading || refreshing }" />
+            {{ t('common.refresh') }}
+          </button>
+          <AutoRefreshButton
+            v-if="autoRefresh"
+            :enabled="autoRefresh.enabled.value"
+            :interval-seconds="autoRefresh.intervalSeconds.value"
+            :countdown="autoRefresh.countdown.value"
+            :intervals="autoRefresh.intervals"
+            @update:enabled="autoRefresh.setEnabled"
+            @update:interval="autoRefresh.setInterval"
+          />
         </div>
       </div>
-      <div class="flex items-center gap-2">
-        <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200/80 bg-white/60 px-2.5 text-xs text-gray-600 transition-colors hover:bg-white disabled:opacity-50 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300 dark:hover:bg-dark-700" :disabled="loading || refreshing" @click="emit('refresh')">
-          <Icon name="refresh" size="sm" :class="loading || refreshing ? 'animate-spin' : ''" />{{ t('common.refresh') }}
-        </button>
-        <AutoRefreshButton v-if="autoRefresh" :enabled="autoRefresh.enabled.value" :interval-seconds="autoRefresh.intervalSeconds.value" :countdown="autoRefresh.countdown.value" :intervals="autoRefresh.intervals" @update:enabled="autoRefresh.setEnabled" @update:interval="autoRefresh.setInterval" />
-      </div>
     </div>
-    <p v-if="refreshError" role="status" class="mt-3 text-xs text-amber-700 dark:text-amber-300">{{ t('channelStatus.toolbar.refreshFailed') }}</p>
+    <p v-if="refreshError" role="status" class="mt-3 text-xs text-amber-700 dark:text-amber-300">
+      {{ t('channelStatus.toolbar.refreshFailed') }}
+    </p>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { summarizeMonitors } from '@/utils/channelMonitorDisplay'
 import Icon from '@/components/icons/Icon.vue'
 import AutoRefreshButton from '@/components/common/AutoRefreshButton.vue'
 export type MonitorWindow = '7d' | '15d' | '30d'
-export type OverallStatus = 'operational' | 'degraded' | 'unknown'
 const props = defineProps<{
-  overallStatus: OverallStatus
-  intervalSeconds: number
+  summary: ReturnType<typeof summarizeMonitors>
   window: MonitorWindow
   loading: boolean
   refreshing?: boolean
@@ -63,13 +107,20 @@ const { t, locale } = useI18n()
 const windowOptions = computed(() => (['7d', '15d', '30d'] as const).map(value => ({ value, label: t(`channelStatus.windowTab.${value}`) })))
 const formattedUpdatedAt = computed(() => {
   if (!props.lastUpdated) return ''
-  return new Date(props.lastUpdated).toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US', {
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  return new Date(props.lastUpdated).toLocaleTimeString(locale.value === 'zh' ? 'zh-CN' : 'en-US', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   })
 })
-const overallChipClass = computed(() => {
-  if (props.overallStatus === 'operational') return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300'
-  if (props.overallStatus === 'degraded') return 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'
-  return 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
-})
 </script>
+
+<style scoped>
+.indicator {
+  @apply inline-flex items-center gap-1.5 whitespace-nowrap;
+}
+.indicator i {
+  @apply h-[7px] w-[7px] rounded-full;
+}
+.indicator i.rounded-sm {
+  border-radius: 2px;
+}
+</style>

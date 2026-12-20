@@ -44,9 +44,9 @@ type ChannelMonitorRepository interface {
 	// 批量聚合（admin/user list 用，避免 N+1）
 	ListLatestForMonitorIDs(ctx context.Context, ids []int64) (map[int64][]*ChannelMonitorLatest, error)
 	ComputeAvailabilityForMonitors(ctx context.Context, ids []int64, windowDays int) (map[int64][]*ChannelMonitorAvailability, error)
-	// ListRecentHistoryForMonitors 批量取多个 monitor 各自主模型（primaryModels[monitorID]）最近 perMonitorLimit 条历史。
-	// 返回的 entry 已按 checked_at DESC 排序（最新在前），不含 message 字段。
-	ListRecentHistoryForMonitors(ctx context.Context, ids []int64, primaryModels map[int64]string, perMonitorLimit int) (map[int64][]*ChannelMonitorHistoryEntry, error)
+	// 每个 (监控, 模型) 独立取最近 limit 条，最新在前，不含 message。
+	ListRecentHistoryForMonitors(ctx context.Context, models map[int64][]string, limit int) (ChannelMonitorTimelines, error)
+	GroupCacheRates90m(ctx context.Context, groupIDs []int64) (map[int64]float64, error)
 
 	// ---------- 聚合维护（OpsCleanupService 调用） ----------
 
@@ -72,8 +72,10 @@ type channelMonitorRuntimeReader interface {
 // ChannelMonitorAPIKeyGroup is the current billing group resolved from a
 // locally-issued API key used by a monitor.
 type ChannelMonitorAPIKeyGroup struct {
+	ID             int64
 	Name           string
 	RateMultiplier float64
+	ModelPricing   []ChannelModelPricing
 }
 
 // ChannelMonitorAPIKeyGroupResolver batch-resolves locally-issued monitor keys
@@ -93,6 +95,13 @@ type ChannelMonitorService struct {
 	// Production injects a batch DB resolver so existing monitors do not need a
 	// copied group name or rate snapshot.
 	apiKeyGroupResolver ChannelMonitorAPIKeyGroupResolver
+	// One short-lived snapshot shared by all public and authenticated list requests.
+	groupCache struct {
+		sync.Mutex
+		ids     []int64
+		rates   map[int64]float64
+		expires time.Time
+	}
 	// scheduler 由 wire 通过 SetScheduler 注入；CRUD 后调用对应钩子即时同步任务。
 	// 测试或未注入场景下保持 nil，所有钩子调用变为 no-op。
 	scheduler MonitorScheduler

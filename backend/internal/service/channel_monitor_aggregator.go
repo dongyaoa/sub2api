@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
+	"time"
 )
 
 // 渠道监控聚合层：把 latest + availability 拼成 admin/user 视图所需的 summary / detail。
@@ -23,15 +25,20 @@ func (s *ChannelMonitorService) BatchMonitorStatusSummary(
 	primaryByID map[int64]string,
 	extrasByID map[int64][]string,
 ) map[int64]MonitorStatusSummary {
-	out := make(map[int64]MonitorStatusSummary, len(ids))
 	if len(ids) == 0 {
-		return out
+		return map[int64]MonitorStatusSummary{}
 	}
-	latestMap, err := s.repo.ListLatestForMonitorIDs(ctx, ids)
-	if err != nil {
-		slog.Warn("channel_monitor: batch load latest failed", "error", err)
-		latestMap = map[int64][]*ChannelMonitorLatest{}
-	}
+	return s.batchSummaries(ctx, ids, primaryByID, extrasByID, s.batchLatest(ctx, ids))
+}
+
+func (s *ChannelMonitorService) batchSummaries(
+	ctx context.Context,
+	ids []int64,
+	primaryByID map[int64]string,
+	extrasByID map[int64][]string,
+	latestMap map[int64][]*ChannelMonitorLatest,
+) map[int64]MonitorStatusSummary {
+	out := make(map[int64]MonitorStatusSummary, len(ids))
 	availMap, err := s.repo.ComputeAvailabilityForMonitors(ctx, ids, monitorAvailability7Days)
 	if err != nil {
 		slog.Warn("channel_monitor: batch compute availability failed", "error", err)
@@ -55,7 +62,8 @@ func (s *ChannelMonitorService) BatchMonitorStatusSummary(
 //	1 次查 monitors；
 //	1 次批量 latest（含 ping_latency_ms）；
 //	1 次批量 7d availability；
-//	1 次批量 timeline（主模型最近 N 条）。
+//	1 次批量 timeline（主模型及 Gemini 附加模型各最近 N 条）；
+//	1 次批量分组缓存率（短期共享）。
 func (s *ChannelMonitorService) ListUserView(ctx context.Context) ([]*UserMonitorView, error) {
 	views, _, err := s.ListUserViewWithDisplayOrder(ctx)
 	return views, err
@@ -72,16 +80,83 @@ func (s *ChannelMonitorService) listUserView(ctx context.Context) ([]*UserMonito
 	s.hydrateMonitorGroupsFromAPIKeys(ctx, monitors)
 
 	ids, primaryByID, extrasByID := collectMonitorIndexes(monitors)
-	summaries := s.BatchMonitorStatusSummary(ctx, ids, primaryByID, extrasByID)
 	latestMap := s.batchLatest(ctx, ids)
-	timelineMap := s.batchTimeline(ctx, ids, primaryByID)
+	summaries := s.batchSummaries(ctx, ids, primaryByID, extrasByID, latestMap)
+	timelineMap := s.batchTimeline(ctx, monitors)
+	rates := s.monitorGroupCacheRates(ctx, monitors)
 
 	views := make([]*UserMonitorView, 0, len(monitors))
 	for _, m := range monitors {
 		primaryLatest := pickLatest(latestMap[m.ID], m.PrimaryModel)
-		views = append(views, buildUserViewFromSummary(m, summaries[m.ID], primaryLatest, timelineMap[m.ID]))
+		history := timelineMap[m.ID]
+		view := buildUserViewFromSummary(m, summaries[m.ID], primaryLatest, history[m.PrimaryModel])
+		if rate, ok := rates[m.ResolvedGroupID]; ok {
+			view.GroupCacheRate = &rate
+		}
+		if m.Provider == MonitorProviderGemini {
+			view.GroupBillingMode = monitorGroupBillingMode(m)
+			for i := range view.ExtraModels {
+				extra := &view.ExtraModels[i]
+				extra.Timeline = buildTimelinePoints(history[extra.Model])
+			}
+		}
+		views = append(views, view)
 	}
 	return views, nil
+}
+
+// Only report a common mode when the group has explicit prices for every
+// monitored model. Unmatched channel or built-in prices are not guessed.
+func monitorGroupBillingMode(m *ChannelMonitor) string {
+	group := &Group{ModelPricing: m.GroupModelPricing}
+	var mode BillingMode
+	for _, name := range append([]string{m.PrimaryModel}, m.ExtraModels...) {
+		pricing := matchGroupModelPricing(group, name)
+		if pricing == nil || pricing.BillingMode == "" || !pricing.BillingMode.IsValid() {
+			return ""
+		}
+		if mode != "" && pricing.BillingMode != mode {
+			return "mixed"
+		}
+		mode = pricing.BillingMode
+	}
+	return string(mode)
+}
+
+// The public list refreshes frequently. Reuse just the most recent group set
+// and coalesce simultaneous reads, including empty results. New group IDs
+// immediately invalidate the snapshot.
+func (s *ChannelMonitorService) monitorGroupCacheRates(ctx context.Context, monitors []*ChannelMonitor) map[int64]float64 {
+	ids := make([]int64, 0, len(monitors))
+	for _, m := range monitors {
+		if m.ResolvedGroupID > 0 {
+			ids = append(ids, m.ResolvedGroupID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	c := &s.groupCache
+	c.Lock()
+	defer c.Unlock()
+	if time.Now().Before(c.expires) && slices.Equal(ids, c.ids) {
+		return c.rates
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	rates, err := s.repo.GroupCacheRates90m(queryCtx, ids)
+	if err != nil {
+		if ctx.Err() == nil {
+			// Avoid queuing repeated slow queries on every status page request.
+			c.ids, c.rates, c.expires = ids, nil, time.Now().Add(10*time.Second)
+			slog.Warn("channel_monitor: group cache rates unavailable", "error", err)
+		}
+		return nil
+	}
+	c.ids, c.rates, c.expires = ids, rates, time.Now().Add(time.Minute)
+	return rates
 }
 
 // hydrateMonitorGroupsFromAPIKeys resolves the real group behind locally-issued
@@ -115,6 +190,8 @@ func (s *ChannelMonitorService) hydrateMonitorGroupsFromAPIKeys(ctx context.Cont
 	for key, group := range groupsByKey {
 		for _, monitor := range monitorsByKey[key] {
 			rate := group.RateMultiplier
+			monitor.ResolvedGroupID = group.ID
+			monitor.GroupModelPricing = group.ModelPricing
 			monitor.GroupName = group.Name
 			monitor.GroupRateMultiplier = &rate
 		}
@@ -138,22 +215,24 @@ func collectMonitorIndexes(monitors []*ChannelMonitor) ([]int64, map[int64]strin
 func (s *ChannelMonitorService) batchLatest(ctx context.Context, ids []int64) map[int64][]*ChannelMonitorLatest {
 	latestMap, err := s.repo.ListLatestForMonitorIDs(ctx, ids)
 	if err != nil {
-		slog.Warn("channel_monitor: user view batch latest failed", "error", err)
+		slog.Warn("channel_monitor: batch latest failed", "error", err)
 		return map[int64][]*ChannelMonitorLatest{}
 	}
 	return latestMap
 }
 
-// batchTimeline 批量取每个 monitor 主模型最近 monitorTimelineMaxPoints 条历史。
-func (s *ChannelMonitorService) batchTimeline(
-	ctx context.Context,
-	ids []int64,
-	primaryByID map[int64]string,
-) map[int64][]*ChannelMonitorHistoryEntry {
-	timelineMap, err := s.repo.ListRecentHistoryForMonitors(ctx, ids, primaryByID, monitorTimelineMaxPoints)
+func (s *ChannelMonitorService) batchTimeline(ctx context.Context, monitors []*ChannelMonitor) ChannelMonitorTimelines {
+	models := make(map[int64][]string, len(monitors))
+	for _, m := range monitors {
+		models[m.ID] = []string{m.PrimaryModel}
+		if m.Provider == MonitorProviderGemini {
+			models[m.ID] = append(models[m.ID], m.ExtraModels...)
+		}
+	}
+	timelineMap, err := s.repo.ListRecentHistoryForMonitors(ctx, models, monitorTimelineMaxPoints)
 	if err != nil {
 		slog.Warn("channel_monitor: user view batch timeline failed", "error", err)
-		return map[int64][]*ChannelMonitorHistoryEntry{}
+		return nil
 	}
 	return timelineMap
 }
@@ -253,10 +332,14 @@ func buildStatusSummary(
 		}
 		if a, ok := availByModel[primary]; ok {
 			summary.Availability7d = a.AvailabilityPct
+			summary.Availability7dHasData = a.TotalChecks > 0
 		}
 	}
 	for _, model := range extras {
 		entry := ExtraModelStatus{Model: model}
+		if a, ok := availByModel[model]; ok && a.TotalChecks > 0 {
+			entry.Availability7d = &a.AvailabilityPct
+		}
 		if l, ok := latestByModel[model]; ok {
 			entry.Status = l.Status
 			entry.LatencyMs = l.LatencyMs
@@ -275,19 +358,20 @@ func buildUserViewFromSummary(
 	timelineEntries []*ChannelMonitorHistoryEntry,
 ) *UserMonitorView {
 	view := &UserMonitorView{
-		ID:                  m.ID,
-		IntervalSeconds:     m.IntervalSeconds,
-		JitterSeconds:       m.JitterSeconds,
-		Name:                m.Name,
-		Provider:            m.Provider,
-		GroupName:           m.GroupName,
-		GroupRateMultiplier: m.GroupRateMultiplier,
-		PrimaryModel:        m.PrimaryModel,
-		PrimaryStatus:       summary.PrimaryStatus,
-		PrimaryLatencyMs:    summary.PrimaryLatencyMs,
-		Availability7d:      summary.Availability7d,
-		ExtraModels:         summary.ExtraModels,
-		Timeline:            buildTimelinePoints(timelineEntries),
+		ID:                    m.ID,
+		IntervalSeconds:       m.IntervalSeconds,
+		JitterSeconds:         m.JitterSeconds,
+		Name:                  m.Name,
+		Provider:              m.Provider,
+		GroupName:             m.GroupName,
+		GroupRateMultiplier:   m.GroupRateMultiplier,
+		PrimaryModel:          m.PrimaryModel,
+		PrimaryStatus:         summary.PrimaryStatus,
+		PrimaryLatencyMs:      summary.PrimaryLatencyMs,
+		Availability7d:        summary.Availability7d,
+		Availability7dHasData: summary.Availability7dHasData,
+		ExtraModels:           summary.ExtraModels,
+		Timeline:              buildTimelinePoints(timelineEntries),
 	}
 	if primaryLatest != nil {
 		checkedAt := primaryLatest.CheckedAt
@@ -335,13 +419,16 @@ func mergeModelDetails(
 		}
 		if a, ok := availMap[monitorAvailability7Days][model]; ok {
 			d.Availability7d = a.AvailabilityPct
+			d.Availability7dHasData = a.TotalChecks > 0
 			d.AvgLatency7dMs = a.AvgLatencyMs
 		}
 		if a, ok := availMap[monitorAvailability15Days][model]; ok {
 			d.Availability15d = a.AvailabilityPct
+			d.Availability15dHasData = a.TotalChecks > 0
 		}
 		if a, ok := availMap[monitorAvailability30Days][model]; ok {
 			d.Availability30d = a.AvailabilityPct
+			d.Availability30dHasData = a.TotalChecks > 0
 		}
 		out = append(out, d)
 	}

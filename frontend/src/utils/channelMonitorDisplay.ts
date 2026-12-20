@@ -1,6 +1,7 @@
-import type { MonitorDisplayGroup, MonitorDisplayOrder, UserMonitorView } from '@/api/channelMonitor'
+import type { MonitorDisplayGroup, MonitorDisplayOrder, UserMonitorModelDetail, UserMonitorView } from '@/api/channelMonitor'
 
 export const MONITOR_DISPLAY_GROUPS: readonly MonitorDisplayGroup[] = ['openai', 'anthropic', 'other']
+export const MODEL_TIMELINE_LENGTH = 30
 
 export function getMonitorDisplayGroup(provider: string): MonitorDisplayGroup {
   return provider === 'openai' || provider === 'anthropic' ? provider : 'other'
@@ -70,4 +71,55 @@ export function getMonitorFreshness(item: UserMonitorView, now: number): 'fresh'
   const jitter = Math.max(0, item.jitter_seconds ?? 0)
   const staleAfter = Math.max(180, (interval + jitter) * 3) * 1000
   return now - Date.parse(checkedAt) > staleAfter ? 'stale' : 'fresh'
+}
+
+// The scheduler and detail API still operate on one monitor. Only the user
+// dashboard expands individual Gemini probes, retaining their parent ID.
+export function monitorCards(item: UserMonitorView): UserMonitorView[] {
+  if (item.provider !== 'gemini' || !item.extra_models?.length) return [item]
+  return [
+    item,
+    ...item.extra_models.map(model => ({
+      ...item,
+      primary_model: model.model,
+      primary_status: model.status,
+      primary_latency_ms: model.latency_ms,
+      primary_ping_latency_ms: null,
+      availability_7d: model.availability_7d ?? 0,
+      availability_7d_has_data: model.availability_7d != null,
+      timeline: model.timeline ?? [],
+      last_checked_at: model.timeline?.[0]?.checked_at ?? null,
+      latest_quota: null,
+      extra_models: [],
+    })),
+  ]
+}
+
+// Apply the display rule to the unrounded 90-minute ratio, never to usage data.
+export function hasCacheRateAdjustment(rate: number | null | undefined): boolean {
+  return rate != null && rate >= 0 && rate < 0.9
+}
+
+export function groupCachePercent(rate: number | null | undefined): number | null {
+  if (rate == null || !Number.isFinite(rate) || rate < 0 || rate > 1) return null
+  const percentage = rate * 100 + (hasCacheRateAdjustment(rate) ? 1.8 : 0)
+  return Number(percentage.toFixed(1))
+}
+
+export function modelAvailability(model: UserMonitorModelDetail, period: '7d' | '15d' | '30d'): number | null {
+  if (model[`availability_${period}_has_data`] === false) return null
+  return model[`availability_${period}`] ?? null
+}
+
+export function summarizeMonitors(items: UserMonitorView[], now: number) {
+  const counts = { total: items.length, healthy: 0, degraded: 0, failed: 0, stale: 0, unknown: 0 }
+  for (const item of items) {
+    const freshness = getMonitorFreshness(item, now)
+    if (freshness !== 'fresh') counts[freshness]++
+    else if (item.primary_status === 'operational') counts.healthy++
+    else if (item.primary_status === 'degraded') counts.degraded++
+    else if (item.primary_status === 'failed' || item.primary_status === 'error') counts.failed++
+    else counts.unknown++
+  }
+  return counts
 }
