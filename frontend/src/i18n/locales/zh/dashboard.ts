@@ -598,7 +598,7 @@ export default {
       responseLatency: '响应延迟',
       endpointLatency: '端点延迟',
       cacheRate: '缓存率',
-      cacheAdjustment: '近 90 分钟的实际缓存率低于 90% 时，页面显示值上调 1.8 个百分点。',
+      cacheAdjustment: '缓存率默认统计最近 90 分钟，样本不足的分组统计最近 24 小时。实际缓存率低于 90% 时，页面显示值上调 1.8 个百分点。',
       uptime: '可用率',
       awaiting: '待检测',
       availability: '{days}天可用率',
@@ -627,6 +627,9 @@ export default {
     },
     toolbar: {
       statisticsPeriod: '可用率统计周期',
+      columns: '普通渠道每行列数（仅保存在本机）',
+      autoColumns: '自动列数',
+      maxColumns: '最多 {count} 列',
       total: '{count} 项监测',
       healthy: '{count} 正常',
       degraded: '{count} 波动',

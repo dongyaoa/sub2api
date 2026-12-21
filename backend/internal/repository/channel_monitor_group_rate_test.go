@@ -4,6 +4,7 @@ package repository
 
 import (
 	"context"
+	"database/sql/driver"
 	"testing"
 	"time"
 
@@ -38,21 +39,89 @@ func TestAssignMonitorGroupRatesMatchesCurrentPlatformAndName(t *testing.T) {
 	require.Nil(t, monitors[3].GroupRateMultiplier)
 }
 
-func TestChannelMonitorGroupCacheRates90m(t *testing.T) {
+func TestChannelMonitorGroupCacheRates(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer db.Close()
 	repo := &channelMonitorRepository{db: db}
-	mock.ExpectQuery(`SELECT ul.group_id, SUM\(ul.input_tokens\), SUM\(ul.cache_creation_tokens\), SUM\(ul.cache_read_tokens\).*ul.group_id = ANY\(\$1\) AND ul.created_at >= NOW\(\) - INTERVAL '90 minutes' AND ul.created_at < NOW\(\) AND ul.actual_cost > 0 GROUP BY ul.group_id`).
-		WithArgs("{5,8,9,11}").
-		WillReturnRows(sqlmock.NewRows([]string{"group_id", "input", "creation", "read"}).
-			AddRow(5, 150, 100, 750).
-			AddRow(8, 0, 0, 0).
-			AddRow(9, 300, 0, 0))
+	columns := []string{"group_id", "input", "creation", "read", "users", "requests"}
 
-	rates, err := repo.GroupCacheRates90m(context.Background(), []int64{5, 8, 9, 11})
+	// The two windows must meet at exactly the same instant.
+	var cutoff time.Time
+	mock.ExpectQuery(monitorRecentQuery).
+		WithArgs("{5,7,8,9,11,12}", cacheTimeArg(func(t time.Time) bool {
+			cutoff = t
+			return !t.IsZero()
+		}), cacheTimeArg(func(t time.Time) bool { return t.Sub(cutoff) == 90*time.Minute }), 500).
+		WillReturnRows(sqlmock.NewRows(columns).
+			AddRow(5, 150, 100, 750, 3, 50). // enough activity at the exact thresholds
+			AddRow(7, 100, 0, 0, 2, 100).    // too few users, despite many requests
+			AddRow(8, 10, 10, 80, 9, 49).    // too few requests, despite many users
+			AddRow(9, 300, 0, 0, 5, 120))    // genuine zero hits on an active group
+	mock.ExpectQuery(monitorOlderQuery).
+		WithArgs("{7,8,11,12}", cacheTimeArg(func(t time.Time) bool { return cutoff.Sub(t) == 24*time.Hour-90*time.Minute }),
+			cacheTimeArg(func(t time.Time) bool { return t.Equal(cutoff) }), 500).
+		WillReturnRows(sqlmock.NewRows(columns).
+			AddRow(7, 50, 50, 200, 0, 0).
+			AddRow(8, 600, 100, 200, 0, 0).
+			AddRow(11, 0, 0, 150, 0, 0)) // group 12 has no usage all day
+
+	rates, err := repo.GroupCacheRates(context.Background(), []int64{5, 7, 8, 9, 11, 12})
 	require.NoError(t, err)
-	require.Equal(t, map[int64]float64{5: 0.75, 9: 0}, rates)
+	require.Equal(t, map[int64]float64{5: 0.75, 7: 0.5, 8: 0.28, 9: 0, 11: 1}, rates)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+type cacheTimeArg func(time.Time) bool
+
+func (match cacheTimeArg) Match(value driver.Value) bool {
+	t, ok := value.(time.Time)
+	return ok && match(t)
+}
+
+const (
+	monitorUsageFilter = `FROM usage_logs ul WHERE ul.group_id = ANY\(\$1\) AND ul.created_at >= \$2 AND ul.created_at < \$3 AND ul.actual_cost > 0 ` +
+		`AND \(ul.input_tokens > 0 OR ul.cache_creation_tokens > 0 OR ul.cache_read_tokens > 0\) ` +
+		`AND \(ul.input_tokens::bigint \+ ul.output_tokens \+ ul.cache_creation_tokens \+ ul.cache_read_tokens\) >= \$4 GROUP BY ul.group_id`
+	monitorRecentQuery = `COUNT\(DISTINCT ul.user_id\), COUNT\(\*\) ` + monitorUsageFilter
+	monitorOlderQuery  = `0, 0 ` + monitorUsageFilter
+)
+
+func TestChannelMonitorGroupCacheRatesSkipsUnneededHistory(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+	repo := &channelMonitorRepository{db: db}
+	rates, err := repo.GroupCacheRates(context.Background(), nil)
+	require.NoError(t, err)
+	require.Empty(t, rates)
+
+	mock.ExpectQuery(monitorRecentQuery).
+		WithArgs("{4}", sqlmock.AnyArg(), sqlmock.AnyArg(), 500).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "input", "creation", "read", "users", "requests"}).
+			AddRow(4, 100, 0, 0, 3, 50))
+	rates, err = repo.GroupCacheRates(context.Background(), []int64{4})
+	require.NoError(t, err)
+	require.Equal(t, map[int64]float64{4: 0}, rates)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestChannelMonitorGroupCacheRatesPreservesActiveGroupsOnHistoryError(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+	repo := &channelMonitorRepository{db: db}
+	mock.ExpectQuery(monitorRecentQuery).
+		WithArgs("{4,7}", sqlmock.AnyArg(), sqlmock.AnyArg(), 500).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "input", "creation", "read", "users", "requests"}).
+			AddRow(4, 50, 0, 150, 5, 120).
+			AddRow(7, 0, 0, 10, 1, 1))
+	mock.ExpectQuery(monitorOlderQuery).
+		WithArgs("{7}", sqlmock.AnyArg(), sqlmock.AnyArg(), 500).
+		WillReturnError(context.DeadlineExceeded)
+	rates, err := repo.GroupCacheRates(context.Background(), []int64{4, 7})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Equal(t, map[int64]float64{4: 0.75}, rates)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

@@ -37,7 +37,7 @@ export interface UserMonitorView {
   group_name: string
   /** Current default multiplier of the matching platform/group. */
   group_rate_multiplier?: number | null
-  /** Group cache-read share of input tokens over the last 90 minutes, in [0, 1]. */
+  /** Input token share read from cache, in [0, 1]. Sparse groups use 24h instead of 90m. */
   group_cache_rate?: number | null
   group_billing_mode?: 'per_request' | 'token' | 'image' | 'video' | 'mixed'
   primary_model: string

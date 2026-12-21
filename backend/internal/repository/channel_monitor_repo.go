@@ -284,34 +284,101 @@ func monitorGroupRateKey(platform, name string) string {
 	return strings.TrimSpace(platform) + "\x00" + strings.TrimSpace(name)
 }
 
-// GroupCacheRates90m 与 V2 的成功用量及输入 token 口径一致。直接按日志中的
-// 分组统计，不随历史 API Key 后续换组而改变，也不依赖 V2 任务开启。
-func (r *channelMonitorRepository) GroupCacheRates90m(ctx context.Context, groupIDs []int64) (map[int64]float64, error) {
+// Use the V2 default sample size, and avoid letting one or two heavy users
+// determine the short-window rate for the entire group.
+const (
+	monitorCacheMinUsers       = 3
+	monitorCacheMinRequests    = 50
+	monitorCacheMinTotalTokens = 500
+)
+
+type monitorCacheUsage struct {
+	input, creation, read int64
+	users, requests       int64
+}
+
+func (u monitorCacheUsage) rate() (float64, bool) {
+	total := u.input + u.creation + u.read
+	if total <= 0 || u.read < 0 || u.read > total {
+		return 0, false
+	}
+	return float64(u.read) / float64(total), true
+}
+
+// GroupCacheRates batches the recent window for all groups. Only sparse
+// groups need the older part of the day. Both half-open ranges share a cutoff.
+func (r *channelMonitorRepository) GroupCacheRates(ctx context.Context, groupIDs []int64) (map[int64]float64, error) {
 	rates := make(map[int64]float64, len(groupIDs))
 	if len(groupIDs) == 0 {
 		return rates, nil
 	}
-	const q = `
-		SELECT ul.group_id, SUM(ul.input_tokens), SUM(ul.cache_creation_tokens), SUM(ul.cache_read_tokens)
-		FROM usage_logs ul
-		WHERE ul.group_id = ANY($1) AND ul.created_at >= NOW() - INTERVAL '90 minutes'
-		  AND ul.created_at < NOW() AND ` + usageLogSuccessFilterUL + `
-		GROUP BY ul.group_id`
-	rows, err := r.db.QueryContext(ctx, q, pq.Array(groupIDs))
+	end := time.Now().UTC()
+	cutoff := end.Add(-90 * time.Minute)
+	recent, err := r.monitorCacheUsage(ctx, groupIDs, cutoff, end, true)
 	if err != nil {
-		return nil, fmt.Errorf("query monitor group cache rates: %w", err)
+		return nil, err
+	}
+
+	var sparse []int64
+	for _, id := range groupIDs {
+		sample := recent[id]
+		if sample.users < monitorCacheMinUsers || sample.requests < monitorCacheMinRequests {
+			sparse = append(sparse, id)
+		} else if rate, ok := sample.rate(); ok {
+			rates[id] = rate
+		}
+	}
+	if len(sparse) == 0 {
+		return rates, nil
+	}
+
+	older, err := r.monitorCacheUsage(ctx, sparse, end.Add(-24*time.Hour), cutoff, false)
+	if err != nil {
+		// Preserve complete 90-minute metrics even if the longer query times out.
+		return rates, err
+	}
+	for _, id := range sparse {
+		sample, prior := recent[id], older[id]
+		sample.input += prior.input
+		sample.creation += prior.creation
+		sample.read += prior.read
+		if rate, ok := sample.rate(); ok {
+			rates[id] = rate
+		}
+	}
+	return rates, nil
+}
+
+// Apply the usage detail's TotalTokens threshold per request in both windows,
+// before counting users or summing tokens. Output never enters the cache ratio.
+func (r *channelMonitorRepository) monitorCacheUsage(ctx context.Context, ids []int64, start, end time.Time, countActivity bool) (map[int64]monitorCacheUsage, error) {
+	activity := "0, 0"
+	if countActivity {
+		activity = "COUNT(DISTINCT ul.user_id), COUNT(*)"
+	}
+	q := `
+		SELECT ul.group_id, SUM(ul.input_tokens), SUM(ul.cache_creation_tokens), SUM(ul.cache_read_tokens), ` + activity + `
+		FROM usage_logs ul
+		WHERE ul.group_id = ANY($1) AND ul.created_at >= $2 AND ul.created_at < $3
+		  AND ` + usageLogSuccessFilterUL + `
+		  AND (ul.input_tokens > 0 OR ul.cache_creation_tokens > 0 OR ul.cache_read_tokens > 0)
+		  AND (ul.input_tokens::bigint + ul.output_tokens + ul.cache_creation_tokens + ul.cache_read_tokens) >= $4
+		GROUP BY ul.group_id`
+	rows, err := r.db.QueryContext(ctx, q, pq.Array(ids), start, end, monitorCacheMinTotalTokens)
+	if err != nil {
+		return nil, fmt.Errorf("query monitor group cache usage: %w", err)
 	}
 	defer rows.Close()
+	usage := make(map[int64]monitorCacheUsage, len(ids))
 	for rows.Next() {
-		var id, input, creation, read int64
-		if err := rows.Scan(&id, &input, &creation, &read); err != nil {
-			return nil, fmt.Errorf("scan monitor group cache rate: %w", err)
+		var id int64
+		var sample monitorCacheUsage
+		if err := rows.Scan(&id, &sample.input, &sample.creation, &sample.read, &sample.users, &sample.requests); err != nil {
+			return nil, fmt.Errorf("scan monitor group cache usage: %w", err)
 		}
-		if total := input + creation + read; total > 0 && read >= 0 && read <= total {
-			rates[id] = float64(read) / float64(total)
-		}
+		usage[id] = sample
 	}
-	return rates, rows.Err()
+	return usage, rows.Err()
 }
 
 func (r *channelMonitorRepository) MarkChecked(ctx context.Context, id int64, checkedAt time.Time) error {

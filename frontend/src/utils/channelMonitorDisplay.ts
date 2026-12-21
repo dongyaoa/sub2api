@@ -2,6 +2,7 @@ import type { MonitorDisplayGroup, MonitorDisplayOrder, UserMonitorModelDetail, 
 
 export const MONITOR_DISPLAY_GROUPS: readonly MonitorDisplayGroup[] = ['openai', 'anthropic', 'other']
 export const MODEL_TIMELINE_LENGTH = 30
+export type MonitorColumns = 'auto' | '4' | '5'
 
 export function getMonitorDisplayGroup(provider: string): MonitorDisplayGroup {
   return provider === 'openai' || provider === 'anthropic' ? provider : 'other'
@@ -95,7 +96,7 @@ export function monitorCards(item: UserMonitorView): UserMonitorView[] {
   ]
 }
 
-// Apply the display rule to the unrounded 90-minute ratio, never to usage data.
+// Apply the display rule only after the server has selected the group's sample window.
 export function hasCacheRateAdjustment(rate: number | null | undefined): boolean {
   return rate != null && rate >= 0 && rate < 0.9
 }

@@ -146,14 +146,14 @@ func (s *ChannelMonitorService) monitorGroupCacheRates(ctx context.Context, moni
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	rates, err := s.repo.GroupCacheRates90m(queryCtx, ids)
+	rates, err := s.repo.GroupCacheRates(queryCtx, ids)
 	if err != nil {
 		if ctx.Err() == nil {
 			// Avoid queuing repeated slow queries on every status page request.
-			c.ids, c.rates, c.expires = ids, nil, time.Now().Add(10*time.Second)
+			c.ids, c.rates, c.expires = ids, rates, time.Now().Add(10*time.Second)
 			slog.Warn("channel_monitor: group cache rates unavailable", "error", err)
 		}
-		return nil
+		return rates
 	}
 	c.ids, c.rates, c.expires = ids, rates, time.Now().Add(time.Minute)
 	return rates

@@ -1,5 +1,5 @@
 <template>
-  <div class="monitor-layout space-y-5">
+  <div class="monitor-layout space-y-5" :data-columns="columns">
     <div v-if="loading && !items.length" class="monitor-grid" aria-busy="true">
       <div
         v-for="i in 5"
@@ -114,13 +114,14 @@ import Icon from '@/components/icons/Icon.vue'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import {
   groupMonitorItems, hasCacheRateAdjustment, modelAvailability, monitorCards, providerTintClass, summarizeMonitors,
-  MODEL_TIMELINE_LENGTH,
+  MODEL_TIMELINE_LENGTH, type MonitorColumns,
 } from '@/utils/channelMonitorDisplay'
 import MonitorCard from './MonitorCard.vue'
 import ProviderIcon from './ProviderIcon.vue'
 
 const props = withDefaults(defineProps<{
   items: UserMonitorView[]
+  columns?: MonitorColumns
   window: '7d' | '15d' | '30d'
   countdownSeconds: number
   loading: boolean
@@ -209,15 +210,12 @@ function resolveAvailability(item: UserMonitorView): number | null {
   max-width: none;
 }
 
-/* Above five 236px cards plus gaps, wrap additional monitors to the next row. */
-@container monitor-layout (min-width: 1250px) {
-  .monitor-grid:not(.model-grid) {
-    grid-template-columns: repeat(min(5, var(--card-count, 5)), minmax(0, 1fr));
-  }
-}
-
-/* Match the regular grid once four 236px cards and their gaps fit. */
+/* Cap auto-fit before it starts packing five narrow cards into a laptop window. */
 @container monitor-layout (min-width: 980px) {
+  .monitor-grid {
+    grid-template-columns: repeat(min(var(--column-limit, 4), var(--card-count, 5)), minmax(0, 1fr));
+  }
+
   /* Small groups take half the extra width of a stretched four-card row. */
   .monitor-grid.small-group {
     --four-column-width: calc((100cqw - 3 * var(--gap)) / 4);
@@ -228,12 +226,22 @@ function resolveAvailability(item: UserMonitorView): number | null {
     --timeline-max-height: 20px;
   }
 
-  .model-grid {
-    grid-template-columns: repeat(min(4, var(--card-count)), minmax(0, 1fr));
-  }
-
   .model-grid.four-cards {
     gap: var(--gap);
+  }
+}
+
+/* Even the explicit five-column setting needs room for five 236px cards. */
+@container monitor-layout (min-width: 1250px) {
+  .monitor-layout[data-columns='5'] .monitor-grid:not(.model-grid) {
+    --column-limit: 5;
+  }
+}
+
+/* Auto uses the space left after sidebar, page padding and browser scaling. */
+@container monitor-layout (min-width: 1640px) {
+  .monitor-layout:not([data-columns='4']) .monitor-grid:not(.model-grid) {
+    --column-limit: 5;
   }
 }
 

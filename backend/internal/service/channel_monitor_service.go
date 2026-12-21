@@ -46,7 +46,7 @@ type ChannelMonitorRepository interface {
 	ComputeAvailabilityForMonitors(ctx context.Context, ids []int64, windowDays int) (map[int64][]*ChannelMonitorAvailability, error)
 	// 每个 (监控, 模型) 独立取最近 limit 条，最新在前，不含 message。
 	ListRecentHistoryForMonitors(ctx context.Context, models map[int64][]string, limit int) (ChannelMonitorTimelines, error)
-	GroupCacheRates90m(ctx context.Context, groupIDs []int64) (map[int64]float64, error)
+	GroupCacheRates(ctx context.Context, groupIDs []int64) (map[int64]float64, error)
 
 	// ---------- 聚合维护（OpsCleanupService 调用） ----------
 

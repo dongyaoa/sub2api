@@ -167,7 +167,7 @@ type UserMonitorView struct {
 	Provider              string
 	GroupName             string
 	GroupRateMultiplier   *float64
-	GroupCacheRate        *float64 // Rolling 90-minute ratio, nil when there are no input tokens.
+	GroupCacheRate        *float64 // Rolling 90 minutes, or 24 hours for sparse groups. Nil without input.
 	GroupBillingMode      string
 	PrimaryModel          string
 	PrimaryStatus         string

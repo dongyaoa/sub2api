@@ -1,5 +1,5 @@
 <template>
-  <section class="mb-5" :aria-label="t('channelStatus.title')">
+  <section class="monitor-toolbar mb-5" :aria-label="t('channelStatus.title')">
     <div class="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 text-xs text-slate-500 dark:text-slate-400">
       <h1 class="sr-only">{{ t('channelStatus.title') }}</h1>
       <div class="flex flex-wrap items-center gap-x-3.5 gap-y-2 tabular-nums">
@@ -24,6 +24,20 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <label class="column-picker relative items-center" :title="t('channelStatus.toolbar.columns')">
+          <Icon name="grid" size="sm" class="pointer-events-none absolute left-2.5" aria-hidden="true" />
+          <select
+            v-model="columns"
+            :aria-label="t('channelStatus.toolbar.columns')"
+            class="h-8 cursor-pointer appearance-none rounded-lg border border-gray-200 bg-white pl-8 pr-7 text-xs text-gray-700 shadow-sm transition-colors hover:text-primary-600 focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300"
+          >
+            <option value="auto">{{ t('channelStatus.toolbar.autoColumns') }}</option>
+            <option v-for="count in [4, 5]" :key="count" :value="String(count)">
+              {{ t('channelStatus.toolbar.maxColumns', { count }) }}
+            </option>
+          </select>
+          <Icon name="chevronDown" size="xs" class="pointer-events-none absolute right-2" aria-hidden="true" />
+        </label>
         <div
           role="group"
           :aria-label="t('channelStatus.toolbar.statisticsPeriod')"
@@ -79,10 +93,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { summarizeMonitors } from '@/utils/channelMonitorDisplay'
+import type { MonitorColumns, summarizeMonitors } from '@/utils/channelMonitorDisplay'
 import Icon from '@/components/icons/Icon.vue'
 import AutoRefreshButton from '@/components/common/AutoRefreshButton.vue'
 export type MonitorWindow = '7d' | '15d' | '30d'
+const columns = defineModel<MonitorColumns>('columns', { default: 'auto' })
 const props = defineProps<{
   summary: ReturnType<typeof summarizeMonitors>
   window: MonitorWindow
@@ -114,6 +129,20 @@ const formattedUpdatedAt = computed(() => {
 </script>
 
 <style scoped>
+.monitor-toolbar {
+  container: monitor-toolbar / inline-size;
+}
+
+.column-picker {
+  display: none;
+}
+
+@container monitor-toolbar (min-width: 1250px) {
+  .column-picker {
+    display: inline-flex;
+  }
+}
+
 .indicator {
   @apply inline-flex items-center gap-1.5 whitespace-nowrap;
 }

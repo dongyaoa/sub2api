@@ -2,6 +2,7 @@
   <AppLayout flush-content>
     <div class="monitor-page">
       <MonitorHero
+        v-model:columns="columns"
         :summary="summary"
         :window="currentWindow"
         :loading="loading"
@@ -15,6 +16,7 @@
 
       <MonitorCardGrid
         :items="items"
+        :columns="columns"
         :window="currentWindow"
         :countdown-seconds="countdown"
         :loading="loading"
@@ -36,6 +38,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useLocalStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -52,7 +55,7 @@ import MonitorCardGrid from '@/components/user/monitor/MonitorCardGrid.vue'
 import MonitorDetailDialog from '@/components/user/MonitorDetailDialog.vue'
 import { DEFAULT_INTERVAL_SECONDS } from '@/constants/channelMonitor'
 import { useAutoRefresh } from '@/composables/useAutoRefresh'
-import { monitorCards, summarizeMonitors } from '@/utils/channelMonitorDisplay'
+import { monitorCards, summarizeMonitors, type MonitorColumns } from '@/utils/channelMonitorDisplay'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -66,6 +69,13 @@ const lastUpdated = ref<string | null>(null)
 const now = ref(Date.now())
 const displayOrder = ref<MonitorDisplayOrder>()
 const currentWindow = ref<MonitorWindow>('7d')
+const columns = useLocalStorage<MonitorColumns>('channel-status-columns', 'auto', {
+  writeDefaults: false,
+  serializer: {
+    read: value => value === '4' || value === '5' ? value : 'auto',
+    write: value => value,
+  },
+})
 const detailCache = reactive<Record<number, UserMonitorDetail>>({})
 const showDetail = ref(false)
 const detailTarget = ref<UserMonitorView | null>(null)

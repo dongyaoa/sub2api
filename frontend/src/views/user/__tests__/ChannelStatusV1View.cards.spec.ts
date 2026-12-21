@@ -72,6 +72,32 @@ function availabilityColor(percent: number) {
 }
 
 describe('channel monitor cards', () => {
+  it('remembers the local column limit without reloading monitor data', async () => {
+    const items = Array.from({ length: 5 }, (_, index) => ({ ...monitor, id: index + 1 }))
+    const wrapper = await mountView(items)
+    const picker = wrapper.get('.column-picker select')
+    expect(wrapper.get('.monitor-layout').attributes('data-columns')).toBe('auto')
+    await picker.setValue('4')
+    expect(wrapper.get('.monitor-layout').attributes('data-columns')).toBe('4')
+    expect(wrapper.findAllComponents(MonitorCard)).toHaveLength(5)
+    expect(api.list).toHaveBeenCalledTimes(1)
+    expect(api.status).not.toHaveBeenCalled()
+    wrapper.unmount()
+
+    const reopened = await mountView(items)
+    expect(reopened.get('.monitor-layout').attributes('data-columns')).toBe('4')
+    await reopened.get('.column-picker select').setValue('5')
+    expect(reopened.get('.monitor-layout').attributes('data-columns')).toBe('5')
+    await reopened.get('.column-picker select').setValue('auto')
+    expect(reopened.get('.monitor-layout').attributes('data-columns')).toBe('auto')
+  })
+
+  it('falls back to automatic columns if the local preference is invalid', async () => {
+    localStorage.setItem('channel-status-columns', '12')
+    const wrapper = await mountView([monitor])
+    expect(wrapper.get('.monitor-layout').attributes('data-columns')).toBe('auto')
+  })
+
   it('displays the availability ring and the last checks without opening the detail dialog', async () => {
     const wrapper = await mountView([{ ...monitor, group_cache_rate: 0.8264 }])
     const card = wrapper.getComponent(MonitorCard)

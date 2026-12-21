@@ -593,7 +593,7 @@ export default {
       responseLatency: 'Response',
       endpointLatency: 'Endpoint',
       cacheRate: 'Cache',
-      cacheAdjustment: 'For groups with a measured cache rate below 90% over the last 90 minutes, the displayed rate includes an extra 1.8 percentage points.',
+      cacheAdjustment: 'Cache rates cover the last 90 minutes, or 24 hours for groups with limited activity. Displayed rates include an extra 1.8 percentage points when the measured rate is below 90%.',
       uptime: 'Uptime',
       awaiting: 'Pending',
       availability: '{days}d uptime',
@@ -622,6 +622,9 @@ export default {
     },
     toolbar: {
       statisticsPeriod: 'Availability period',
+      columns: 'Regular channel columns (saved in this browser)',
+      autoColumns: 'Auto columns',
+      maxColumns: 'Up to {count} columns',
       total: '{count} checks',
       healthy: '{count} healthy',
       degraded: '{count} degraded',

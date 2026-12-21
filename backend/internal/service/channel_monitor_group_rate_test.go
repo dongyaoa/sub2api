@@ -28,9 +28,12 @@ type monitorCardRepo struct {
 	models       map[int64][]string
 }
 
-func (r *monitorCardRepo) GroupCacheRates90m(_ context.Context, ids []int64) (map[int64]float64, error) {
+func (r *monitorCardRepo) GroupCacheRates(_ context.Context, ids []int64) (map[int64]float64, error) {
 	r.cacheBatches = append(r.cacheBatches, ids)
-	return map[int64]float64{7: 0.54, 9: 0}, r.cacheErr
+	if r.cacheErr != nil {
+		return nil, r.cacheErr
+	}
+	return map[int64]float64{7: 0.54, 9: 0}, nil
 }
 
 func (r *monitorCardRepo) ComputeAvailabilityForMonitors(context.Context, []int64, int) (map[int64][]*ChannelMonitorAvailability, error) {
