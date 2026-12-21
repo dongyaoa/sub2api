@@ -14,9 +14,60 @@ const geminiImageOutputCounterKey = "gemini_image_output_counter"
 // Keep the largest multiplicity of each image across SSE events. This handles
 // incremental and cumulative streams without retaining large image payloads.
 type geminiImageOutputCounter struct {
-	count int
-	svg   bool
-	seen  map[uint64]int
+	count      int
+	svg        bool
+	blocked    bool
+	seen       map[geminiAssetKey]int
+	candidates map[int]*geminiImageTotals
+}
+
+type geminiAssetKey struct {
+	candidate int
+	hash      uint64
+	svg       bool
+}
+
+type geminiImageTotals struct {
+	raster, svg int
+}
+
+// Keep raster previews and SVG files as separate assets for delivery, but
+// charge the larger count per candidate, even if they arrive in separate SSE events.
+func (counter *geminiImageOutputCounter) observe(payload []byte) {
+	// An explicit safety refusal is not an image even for a known image model.
+	if !counter.blocked && (gjson.GetBytes(payload, "promptFeedback.blockReason").String() != "" ||
+		gjson.GetBytes(payload, "response.promptFeedback.blockReason").String() != "") {
+		counter.blocked = true
+	}
+	var inEvent map[geminiAssetKey]int
+	visitGeminiImageParts(payload, func(candidate int, item GeminiImageOutput) {
+		if counter.seen == nil {
+			counter.seen = make(map[geminiAssetKey]int)
+			counter.candidates = make(map[int]*geminiImageTotals)
+		}
+		if inEvent == nil {
+			inEvent = make(map[geminiAssetKey]int)
+		}
+		key := geminiAssetKey{candidate, xxhash.Sum64String(item.Data + item.URL), item.MimeType == "image/svg+xml"}
+		inEvent[key]++
+		if inEvent[key] <= counter.seen[key] {
+			return
+		}
+		counter.seen[key] = inEvent[key]
+		totals := counter.candidates[candidate]
+		if totals == nil {
+			totals = &geminiImageTotals{}
+			counter.candidates[candidate] = totals
+		}
+		before := max(totals.raster, totals.svg)
+		if key.svg {
+			totals.svg++
+			counter.svg = true
+		} else {
+			totals.raster++
+		}
+		counter.count += max(totals.raster, totals.svg) - before
+	})
 }
 
 // beginGeminiImageOutputObservation 在每次 Forward 开头重置计数器。
@@ -50,22 +101,7 @@ func observeGeminiImageOutputs(c *gin.Context, payload []byte) {
 	if counter == nil {
 		return
 	}
-	var inEvent map[uint64]int
-	VisitGeminiImageOutputs(payload, func(item GeminiImageOutput) {
-		if counter.seen == nil {
-			counter.seen = make(map[uint64]int)
-		}
-		if inEvent == nil {
-			inEvent = make(map[uint64]int)
-		}
-		key := xxhash.Sum64String(item.Data + item.URL)
-		inEvent[key]++
-		if inEvent[key] > counter.seen[key] {
-			counter.seen[key] = inEvent[key]
-			counter.count++
-		}
-		counter.svg = counter.svg || item.MimeType == "image/svg+xml"
-	})
+	counter.observe(payload)
 }
 
 func observedGeminiImageOutputs(c *gin.Context) int {
@@ -88,8 +124,8 @@ func observedGeminiImageOutputs(c *gin.Context) int {
 // 启发式，保证老行为不回退；这里额外也认映射后的上游模型名，与 shouldSkipCodexPlanGatedImageModelCooldown 对
 // requestedModel / modelKey 双取的口径一致。
 func resolveGeminiImageCount(c *gin.Context, originalModel, mappedModel string) int {
-	if observed := observedGeminiImageOutputs(c); observed > 0 {
-		return observed
+	if counter := geminiImageOutputCounterFromContext(c); counter != nil && (counter.count > 0 || counter.blocked) {
+		return counter.count
 	}
 	if isImageGenerationModel(originalModel) || isImageGenerationModel(mappedModel) {
 		return 1
@@ -98,9 +134,9 @@ func resolveGeminiImageCount(c *gin.Context, originalModel, mappedModel string) 
 }
 
 func countGeminiImageOutputs(payload []byte) int {
-	count := 0
-	VisitGeminiImageOutputs(payload, func(GeminiImageOutput) { count++ })
-	return count
+	var counter geminiImageOutputCounter
+	counter.observe(payload)
+	return counter.count
 }
 
 type GeminiImageOutput struct {
@@ -113,6 +149,10 @@ type GeminiImageOutput struct {
 // VisitGeminiImageOutputs keeps native response order. URL adapters may also
 // return Markdown for the same image. Only structured parts are assets.
 func VisitGeminiImageOutputs(payload []byte, visit func(GeminiImageOutput)) {
+	visitGeminiImageParts(payload, func(_ int, item GeminiImageOutput) { visit(item) })
+}
+
+func visitGeminiImageParts(payload []byte, visit func(int, GeminiImageOutput)) {
 	if !gjson.ValidBytes(payload) {
 		return
 	}
@@ -120,7 +160,11 @@ func VisitGeminiImageOutputs(payload []byte, visit func(GeminiImageOutput)) {
 	if nested := root.Get("response"); nested.IsObject() {
 		root = nested
 	}
-	root.Get("candidates").ForEach(func(_, candidate gjson.Result) bool {
+	root.Get("candidates").ForEach(func(index, candidate gjson.Result) bool {
+		id := int(index.Int())
+		if explicit := candidate.Get("index"); explicit.Type == gjson.Number {
+			id = int(explicit.Int())
+		}
 		var text strings.Builder
 		candidate.Get("content.parts").ForEach(func(_, part gjson.Result) bool {
 			if part.Get("thought").Bool() {
@@ -131,7 +175,7 @@ func VisitGeminiImageOutputs(payload []byte, visit func(GeminiImageOutput)) {
 			}
 			if item, ok := geminiImagePart(part); ok {
 				item.Text = strings.TrimSpace(text.String())
-				visit(item)
+				visit(id, item)
 			}
 			return true
 		})
@@ -150,7 +194,7 @@ func geminiImagePart(part gjson.Result) (GeminiImageOutput, bool) {
 			mimeType = partData.Get("mime_type").Str
 		}
 		item := GeminiImageOutput{MimeType: strings.ToLower(strings.TrimSpace(mimeType))}
-		if !isGeminiInlineImageMIMEType(item.MimeType) && item.MimeType != "image/svg+xml" {
+		if geminiImageKindForMIME(item.MimeType) == geminiImagePartNone {
 			continue
 		}
 		if key == "fileData" || key == "file_data" {
@@ -166,4 +210,22 @@ func geminiImagePart(part gjson.Result) (GeminiImageOutput, bool) {
 		}
 	}
 	return GeminiImageOutput{}, false
+}
+
+type geminiImagePartKind uint8
+
+const (
+	geminiImagePartNone geminiImagePartKind = iota
+	geminiImagePartRaster
+	geminiImagePartSVG
+)
+
+func geminiImageKindForMIME(mimeType string) geminiImagePartKind {
+	if isGeminiInlineImageMIMEType(mimeType) {
+		return geminiImagePartRaster
+	}
+	if mimeType == "image/svg+xml" {
+		return geminiImagePartSVG
+	}
+	return geminiImagePartNone
 }

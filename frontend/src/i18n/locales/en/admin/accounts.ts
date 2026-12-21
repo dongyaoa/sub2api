@@ -731,18 +731,12 @@ export default {
           'Automatic passthrough is currently enabled: it only affects HTTP passthrough and does not disable WS mode.',
         responsesMode: 'Responses API support',
         responsesModeDesc:
-          'Controls text routing for OpenAI API keys. Auto follows probe results. Force modes override probing. Video forwarding requires an available Responses endpoint.',
+          'Only applies to the OpenAI API Key text forwarding path. Auto follows probe results; force modes override probing.',
         responsesModeAuto: 'Auto',
         responsesModeForceResponses: 'Force Responses',
         responsesModeForceChatCompletions: 'Force Chat Completions',
         responsesModeTextDisabledHint:
           'Not applicable when the Responses / Chat Completions endpoint is not enabled.',
-        videoReadForward: 'Forward video understanding requests (video_read)',
-        videoReadForwardDesc:
-          'Requires a custom base URL and an upstream that supports the Sub2API video_read protocol. The gateway uploads the entire MP4 to the upstream for frame extraction and content moderation. Only non-streaming /v1/responses requests are supported.',
-        videoReadForwardBaseUrlHint: 'Enter a custom upstream base URL. Video forwarding is unavailable at the default api.openai.com address.',
-        videoReadForwardUnavailable:
-          'This route cannot handle video requests. Enable the text endpoint and verify that the upstream supports Responses. If automatic detection is incorrect, select Force Responses.',
         imagesUrlToB64Json: 'Image result URL to base64',
         imagesUrlToB64JsonDesc:
           'Only applies to non-streaming Images responses of OpenAI API Key accounts. When an upstream image item has a url but no b64_json, the gateway downloads the url and fills b64_json with its base64 content (url is kept) for clients built on the official API; the response is returned unchanged if the download fails.',
@@ -812,12 +806,16 @@ export default {
         codexVideoReadBridge: 'Codex video_read bridge',
         codexVideoReadBridgeDesc:
           'Controls in-memory MP4 staging (/v1/files) and server-side video_read bridging on non-streaming /v1/responses requests for direct OpenAI OAuth accounts. Account policy takes precedence over channel and global settings.',
+        codexVideoReadBridgeApiKeyDesc:
+          'Controls /v1/files upload and non-streaming /v1/responses video_read relay for OpenAI API key accounts backed by an upstream OAuth / video_read gateway. Off by default and never enabled implicitly by channel or global settings.',
         codexVideoReadBridgeInherit: 'Follow channel / global',
         codexVideoReadBridgeInheritDesc: 'No account override; follows the channel or global bridge setting.',
         codexVideoReadBridgeEnabled: 'Enable video_read bridge',
         codexVideoReadBridgeEnabledDesc: 'Explicitly enable /v1/files staging and server-side video_read bridging (also enables its group when global default is off).',
+        codexVideoReadBridgeApiKeyEnabledDesc: 'Explicitly enable /v1/files relay upload and /v1/responses video_read forwarding for this API key account (use only when its upstream supports video_read; also enables its group when global default is off).',
         codexVideoReadBridgeDisabled: 'Disable video_read bridge',
         codexVideoReadBridgeDisabledDesc: 'Explicitly exclude this account from video_read bridging even when enabled by channel or global settings.',
+        codexVideoReadBridgeApiKeyDisabledDesc: 'Default off; this API key account will not participate in video_read routing.',
         codexVideoReadBridgeBadgeInherit: 'Channel / global policy',
         codexVideoReadBridgeBadgeEnabled: 'Video bridge on',
         codexVideoReadBridgeBadgeDisabled: 'Video bridge off',

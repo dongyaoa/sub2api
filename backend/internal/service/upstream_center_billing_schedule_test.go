@@ -75,8 +75,10 @@ func (r *upstreamBillingOverviewRepo) PopulateStatistics(context.Context, []*Ups
 }
 
 func TestUpstreamIndependentScheduledBillingAndReadOnlyOverview(t *testing.T) {
-	for _, embedded := range []bool{false, true} {
-		t.Run(fmt.Sprintf("embedded_billing_%t", embedded), func(t *testing.T) {
+	for _, tc := range []struct {
+		embedded, groupName bool
+	}{{false, false}, {true, false}, {true, true}} {
+		t.Run(fmt.Sprintf("embedded_billing_%t_group_name_%t", tc.embedded, tc.groupName), func(t *testing.T) {
 			now := time.Now().UTC()
 			repo := &upstreamScheduledBillingRepo{target: &UpstreamFinanceTarget{ID: 7, Provider: "openai", Endpoint: "https://8.8.8.8", APIKeyEncrypted: "test-secret", WalletRef: "default"}, next: now}
 			finance := NewUpstreamFinanceService(repo, financeTestCipher{}, nil, nil, nil)
@@ -92,8 +94,12 @@ func TestUpstreamIndependentScheduledBillingAndReadOnlyOverview(t *testing.T) {
 				switch req.URL.Path {
 				case "/v1/usage":
 					body = `{"balance":10}`
-					if embedded {
-						body = `{"balance":10,"billing":` + remoteBillingFixture(rate, now) + `}`
+					if tc.embedded {
+						billing := remoteBillingFixture(rate, now)
+						if tc.groupName {
+							billing = strings.TrimSuffix(billing, "}") + `,"group_name":"upstream"}`
+						}
+						body = `{"balance":10,"billing":` + billing + `}`
 					}
 				case "/v1/sub2api/billing":
 					body = remoteBillingFixture(rate, now)
@@ -114,8 +120,11 @@ func TestUpstreamIndependentScheduledBillingAndReadOnlyOverview(t *testing.T) {
 			require.Equal(t, "ok", repo.snapshot.Billing.Status)
 			require.Equal(t, rate, *repo.snapshot.Billing.EffectiveRateMultiplier)
 			expectedPaths := []string{"/v1/usage"}
-			if !embedded {
+			if !tc.groupName {
+				// A rate without a group name needs the optional include=group lookup.
 				expectedPaths = append(expectedPaths, "/v1/sub2api/billing")
+			} else {
+				require.Equal(t, "upstream", *repo.snapshot.Billing.GroupName)
 			}
 			require.Equal(t, expectedPaths, paths, "reuse complete embedded billing without a redundant request")
 			require.Equal(t, now.Add(time.Minute), repo.next)

@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openaivideo"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -164,6 +165,15 @@ func (s *OpenAIGatewayService) GenerateExplicitSessionHash(c *gin.Context, body 
 func (s *OpenAIGatewayService) GenerateSessionHash(c *gin.Context, body []byte) string {
 	if c == nil {
 		return ""
+	}
+	// A validated local file is a soft routing preference, never an upstream
+	// file cache. Keep all ordinary eligibility checks and failover decisions.
+	if c.Request != nil {
+		if id := openaivideo.FileID(c.Request.Context()); id != "" {
+			current, legacy := deriveOpenAISessionHashes("video_read:" + id)
+			attachOpenAILegacySessionHashToGin(c, legacy)
+			return current
+		}
 	}
 
 	isGrok := isGrokRequestContext(c)

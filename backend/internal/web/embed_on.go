@@ -102,8 +102,8 @@ func (s *FrontendServer) Middleware() gin.HandlerFunc {
 			cleanPath = "index.html"
 		}
 
-		// For index.html or SPA routes, serve with injected settings
-		if cleanPath == "index.html" || !s.fileExists(cleanPath) {
+		// For index.html, always serve with injected settings
+		if cleanPath == "index.html" {
 			if !allowWebPage(c, s.webAccess) {
 				return
 			}
@@ -119,6 +119,19 @@ func (s *FrontendServer) Middleware() gin.HandlerFunc {
 			setFrontendHTMLCacheHeaders(c)
 		}
 		if s.tryServeOverride(c, cleanPath) {
+			return
+		}
+
+		// Missing embedded files: return 404 + no-store for /assets/* so version
+		// transitions never serve or cache index.html as a JS/CSS bundle.
+		if !s.fileExists(cleanPath) {
+			if isEmbeddedAssetPath(cleanPath) {
+				serveMissingAsset(c)
+				return
+			}
+			if allowWebPage(c, s.webAccess) {
+				s.serveIndexHTML(c)
+			}
 			return
 		}
 
@@ -343,20 +356,20 @@ func ServeEmbeddedFrontend(accessProviders ...WebAccessProvider) gin.HandlerFunc
 			cleanPath = "index.html"
 		}
 
+		html := strings.HasSuffix(strings.ToLower(cleanPath), ".html")
+		if html {
+			if !allowWebPage(c, accessProvider) {
+				return
+			}
+			setFrontendHTMLCacheHeaders(c)
+		}
+		if cleanPath != "index.html" && tryServeOverrideFile(c, overrideDir, cleanPath) {
+			return
+		}
 		if file, err := distFS.Open(cleanPath); err == nil {
 			info, statErr := file.Stat()
 			_ = file.Close()
 			if statErr == nil && !info.IsDir() {
-				if cleanPath == "" || strings.HasSuffix(strings.ToLower(cleanPath), ".html") {
-					if !allowWebPage(c, accessProvider) {
-						return
-					}
-					setFrontendHTMLCacheHeaders(c)
-				}
-				// Try local override first
-				if tryServeOverrideFile(c, overrideDir, cleanPath) {
-					return
-				}
 				if !c.GetBool(privateWebAccessCacheKey) {
 					applyStaticAssetCacheHeaders(c.Writer.Header(), cleanPath)
 				}
@@ -365,12 +378,21 @@ func ServeEmbeddedFrontend(accessProviders ...WebAccessProvider) gin.HandlerFunc
 				return
 			}
 		}
-
-		if allowWebPage(c, accessProvider) {
+		if isEmbeddedAssetPath(cleanPath) {
+			serveMissingAsset(c)
+			return
+		}
+		if html || allowWebPage(c, accessProvider) {
 			setFrontendHTMLCacheHeaders(c)
 			serveIndexHTML(c, distFS)
 		}
 	}
+}
+
+func serveMissingAsset(c *gin.Context) {
+	c.Header("Cache-Control", missingAssetCacheControl)
+	c.String(http.StatusNotFound, "asset not found")
+	c.Abort()
 }
 
 // tryServeOverrideFile is a standalone version of tryServeOverride for legacy usage.

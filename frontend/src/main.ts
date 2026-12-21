@@ -98,10 +98,29 @@ export function cleanupBootstrap() {
   app = null
 }
 
+function initVitePreloadErrorRecovery() {
+  // 热升级/滚动发版后，已打开的旧标签页按需加载已被新版本替换的静态资源时，
+  // 后端对缺失的 /assets/* 返回 404 + no-store，此处与 router.onError 共享
+  // 10 秒防死循环保护，自动刷新一次拉取最新 index.html。
+  const onPreloadError = (event: Event) => {
+    const reloadKey = 'chunk_reload_attempted'
+    const lastReload = sessionStorage.getItem(reloadKey)
+    const now = Date.now()
+    if (!lastReload || now - parseInt(lastReload, 10) > 10000) {
+      event.preventDefault()
+      sessionStorage.setItem(reloadKey, now.toString())
+      window.location.reload()
+    }
+  }
+  window.addEventListener('vite:preloadError', onPreloadError)
+  disposers.add(() => window.removeEventListener('vite:preloadError', onPreloadError))
+}
+
 async function bootstrap() {
   // Apply theme class globally before app mount to keep all routes consistent.
   initThemeClass()
   initIOSViewportZoomFix()
+  initVitePreloadErrorRecovery()
 
   app = createApp(WebAccessRoot)
   const pinia = createPinia()

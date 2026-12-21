@@ -1135,8 +1135,8 @@
         </fieldset>
       </div>
 
-      <!-- Codex 视频读取桥接（仅 OpenAI OAuth） -->
-      <div v-if="allOpenAIOAuthOnly" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+      <!-- Codex 视频读取桥接（OpenAI OAuth / API Key） -->
+      <div v-if="allOpenAIVideoReadCapable" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
           <label
             id="bulk-edit-codex-video-read-bridge-label"
@@ -1154,7 +1154,11 @@
         </div>
         <div :class="!enableCodexVideoReadBridge && 'pointer-events-none opacity-50'">
           <p class="mb-2 text-xs text-gray-500 dark:text-gray-400">
-            {{ t('admin.accounts.openai.codexVideoReadBridgeDesc') }}
+            {{
+              allOpenAIAPIKey
+                ? t('admin.accounts.openai.codexVideoReadBridgeApiKeyDesc')
+                : t('admin.accounts.openai.codexVideoReadBridgeDesc')
+            }}
           </p>
           <Select
             v-model="codexVideoReadBridgeMode"
@@ -1316,29 +1320,6 @@
             {{ t('admin.accounts.openai.responsesModeTextDisabledHint') }}
           </p>
         </div>
-      </div>
-
-      <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
-        <div class="mb-3 flex items-center justify-between gap-4">
-          <label class="input-label mb-0" for="bulk-edit-openai-video-read-forward-enabled">
-            {{ t('admin.accounts.openai.videoReadForward') }}
-          </label>
-          <input
-            id="bulk-edit-openai-video-read-forward-enabled"
-            v-model="enableOpenAIVideoReadForward"
-            type="checkbox"
-            aria-controls="bulk-edit-openai-video-read-forward-body"
-            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-          />
-        </div>
-        <OpenAIVideoReadForwardField
-          id="bulk-edit-openai-video-read-forward-body"
-          v-model="openAIVideoReadForwardEnabled"
-          hide-label
-          :disabled="!enableOpenAIVideoReadForward"
-          :base-url="enableBaseUrl ? baseUrl : undefined"
-          :responses-unavailable="!openAIResponsesModeApplicable || (enableOpenAIResponsesMode && openAIResponsesMode === 'force_chat_completions')"
-        />
       </div>
 
       <!-- OpenAI API Key WS mode -->
@@ -1725,7 +1706,6 @@ import {
 } from '@/components/account/credentialsBuilder'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
-import OpenAIVideoReadForwardField from '@/components/account/OpenAIVideoReadForwardField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
   OPENAI_IMAGE_SIZE_TIERS_EXTRA_KEY,
@@ -1817,6 +1797,15 @@ const allOpenAIAPIKey = computed(() => {
   )
 })
 
+const allOpenAIVideoReadCapable = computed(() => {
+  return (
+    targetSelectedPlatforms.value.length === 1 &&
+    targetSelectedPlatforms.value[0] === 'openai' &&
+    targetSelectedTypes.value.length > 0 &&
+    targetSelectedTypes.value.every(t => t === 'oauth' || t === 'apikey')
+  )
+})
+
 // 上游倍率自动探测已放宽到全部 API-key 平台：只要求所选类型全为 apikey，
 // 平台不限（sub2api 上游即可应答 /v1/sub2api/billing）。
 const allBillingProbeCapable = computed(() => {
@@ -1897,7 +1886,6 @@ const enableOpenAIIgnoreDefaultServiceTierDowngrade = ref(false)
 const enableOpenAIImageSizeTiers = ref(false)
 const enableOpenAIEndpointCapabilities = ref(false)
 const enableOpenAIResponsesMode = ref(false)
-const enableOpenAIVideoReadForward = ref(false)
 const enableOpenAIWSMode = ref(false)
 const enableOpenAIAPIKeyWSMode = ref(false)
 const enableUpstreamBillingAutoProbe = ref(false)
@@ -1940,7 +1928,6 @@ const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([
   'embeddings'
 ])
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
-const openAIVideoReadForwardEnabled = ref(false)
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const upstreamBillingAutoProbeMode = ref<'enabled' | 'disabled'>('enabled')
@@ -1953,11 +1940,28 @@ const tlsFingerprintProfiles = ref<{ id: number; name: string }[]>([])
 type CodexVideoReadBridgeMode = 'inherit' | 'enabled' | 'disabled'
 const enableCodexVideoReadBridge = ref(false)
 const codexVideoReadBridgeMode = ref<CodexVideoReadBridgeMode>('inherit')
-const codexVideoReadBridgeModeOptions = computed(() => [
-  { value: 'inherit' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeInherit') },
-  { value: 'enabled' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeEnabled') },
-  { value: 'disabled' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeDisabled') },
-])
+const codexVideoReadBridgeModeOptions = computed(() => {
+  if (allOpenAIAPIKey.value) {
+    return [
+      { value: 'disabled' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeDisabled') },
+      { value: 'enabled' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeEnabled') },
+    ]
+  }
+  return [
+    { value: 'inherit' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeInherit') },
+    { value: 'enabled' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeEnabled') },
+    { value: 'disabled' as CodexVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeDisabled') },
+  ]
+})
+watch(
+  allOpenAIAPIKey,
+  (isAPIKeyOnly) => {
+    if (isAPIKeyOnly && codexVideoReadBridgeMode.value === 'inherit') {
+      codexVideoReadBridgeMode.value = 'disabled'
+    }
+  },
+  { immediate: true }
+)
 type CodexFingerprintMode = 'off' | 'single_device_multi_window' | 'device' | 'session' | 'full'
 const enableCodexFingerprintMode = ref(false)
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
@@ -2253,10 +2257,6 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.openai_responses_flatten_namespaces = openaiFlattenNamespacesEnabled.value
   }
 
-  if (enableOpenAIVideoReadForward.value && allOpenAIAPIKey.value) {
-    ensureExtra().openai_video_read_forward_enabled = openAIVideoReadForwardEnabled.value
-  }
-
   if (applyOpenAILongContextBilling) {
     const extra = ensureExtra()
     extra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
@@ -2309,7 +2309,7 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
       credentials.model_mapping = modelMapping ?? {}
       credentialsChanged = true
     }
-    if (props.selectedPlatforms.includes('ollama_cloud')) {
+    if (props.selectedPlatforms.includes('ollama_cloud') || props.selectedPlatforms.includes('typesafe')) {
       ensureExtra().allowed_models = null
     }
   }
@@ -2376,11 +2376,13 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.tls_fingerprint_profile_id = tlsFingerprintEnabled.value ? tlsFingerprintProfileId.value : null
   }
 
-  if (enableCodexVideoReadBridge.value && allOpenAIOAuthOnly.value) {
+  if (enableCodexVideoReadBridge.value && allOpenAIVideoReadCapable.value) {
     const extra = ensureExtra()
-    // 批量更新走 JSONB 合并：inherit 时显式写 null 清除账号级覆盖并回退到渠道/全局策略。
+    // 批量更新走 JSONB 合并：inherit（或 API Key 关闭）时显式写 null 清除账号级覆盖。
     extra.codex_video_read_bridge_enabled = null
-    if (codexVideoReadBridgeMode.value === 'enabled') {
+    if (allOpenAIAPIKey.value) {
+      extra.codex_video_read_bridge = codexVideoReadBridgeMode.value === 'enabled' ? true : null
+    } else if (codexVideoReadBridgeMode.value === 'enabled') {
       extra.codex_video_read_bridge = true
     } else if (codexVideoReadBridgeMode.value === 'disabled') {
       extra.codex_video_read_bridge = false
@@ -2510,7 +2512,6 @@ const handleSubmit = async () => {
     (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
     (enableOpenAIResponsesMode.value && allOpenAIAPIKey.value) ||
-    (enableOpenAIVideoReadForward.value && allOpenAIAPIKey.value) ||
     enableModelRestriction.value ||
     enableCustomErrorCodes.value ||
     enableInterceptWarmup.value ||
@@ -2527,7 +2528,7 @@ const handleSubmit = async () => {
     enableUpstreamBillingAutoProbe.value ||
     enableCodexCLIOnly.value ||
     enableCodexCLIOnlyAppServer.value ||
-    (enableCodexVideoReadBridge.value && allOpenAIOAuthOnly.value) ||
+    (enableCodexVideoReadBridge.value && allOpenAIVideoReadCapable.value) ||
     enableCodexFingerprintMode.value ||
     (enableTLSFingerprint.value && allOpenAIOAuth.value) ||
     enableOpenAICompactMode.value ||
@@ -2694,14 +2695,13 @@ watch(
       enableOpenAIImageSizeTiers.value = false
       enableOpenAIEndpointCapabilities.value = false
       enableOpenAIResponsesMode.value = false
-      enableOpenAIVideoReadForward.value = false
       enableOpenAIWSMode.value = false
       enableOpenAIAPIKeyWSMode.value = false
       enableUpstreamBillingAutoProbe.value = false
       enableCodexCLIOnly.value = false
       enableCodexCLIOnlyAppServer.value = false
       enableCodexVideoReadBridge.value = false
-      codexVideoReadBridgeMode.value = 'inherit'
+      codexVideoReadBridgeMode.value = allOpenAIAPIKey.value ? 'disabled' : 'inherit'
       enableCodexFingerprintMode.value = false
       codexFingerprintMode.value = 'off'
       enableTLSFingerprint.value = false
@@ -2721,7 +2721,6 @@ watch(
       openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openAIResponsesMode.value = 'auto'
-      openAIVideoReadForwardEnabled.value = false
       modelRestrictionMode.value = 'whitelist'
       allowedModels.value = []
       modelMappings.value = []

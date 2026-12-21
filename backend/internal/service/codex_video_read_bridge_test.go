@@ -223,9 +223,77 @@ func TestSupportsOpenAIEndpointCapabilityCodexVideoRead(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "apikey account without explicit video forwarding is unsupported",
+			name: "apikey account without explicit opt-in is unsupported",
 			mutate: func(a *Account) *Account {
 				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test"}
+				return a
+			},
+			want: false,
+		},
+		{
+			name: "apikey account with explicit opt-in is supported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test", "base_url": "https://relay.example.com"}
+				a.Extra = map[string]any{"codex_video_read_bridge": true}
+				return a
+			},
+			want: true,
+		},
+		{
+			name: "apikey account with explicit opt-in and passthrough is supported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test", "base_url": "https://relay.example.com"}
+				a.Extra = map[string]any{"codex_video_read_bridge": true, "openai_passthrough": true}
+				return a
+			},
+			want: true,
+		},
+		{
+			name: "apikey account with explicit false is unsupported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test"}
+				a.Extra = map[string]any{"codex_video_read_bridge": false}
+				return a
+			},
+			want: false,
+		},
+		{
+			name: "apikey account with opt-in but responses disabled is unsupported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-test"}
+				a.Extra = map[string]any{
+					"codex_video_read_bridge": true,
+					"openai_responses_mode":   "force_chat_completions",
+				}
+				return a
+			},
+			want: false,
+		},
+		{
+			name: "apikey account with opt-in but embeddings-only capabilities is unsupported",
+			mutate: func(a *Account) *Account {
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{
+					"api_key":             "sk-test",
+					"openai_capabilities": []string{"embeddings"},
+				}
+				a.Extra = map[string]any{"codex_video_read_bridge": true}
+				return a
+			},
+			want: false,
+		},
+		{
+			name: "non-openai apikey account with opt-in is unsupported",
+			mutate: func(a *Account) *Account {
+				a.Platform = PlatformAnthropic
+				a.Type = AccountTypeAPIKey
+				a.Credentials = map[string]any{"api_key": "sk-ant"}
+				a.Extra = map[string]any{"codex_video_read_bridge": true}
 				return a
 			},
 			want: false,
@@ -302,43 +370,6 @@ func TestSupportsOpenAIEndpointCapabilityCodexVideoRead(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			acc := tt.mutate(validBase())
-			require.Equal(t, tt.want, acc.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityCodexVideoRead))
-		})
-	}
-}
-
-func TestOpenAIVideoReadForwardCapability(t *testing.T) {
-	for _, tt := range []struct {
-		name   string
-		mutate func(*Account)
-		want   bool
-	}{
-		{"explicit opt-in", func(*Account) {}, true},
-		{"missing opt-in", func(a *Account) { a.Extra = nil }, false},
-		{"opt-out", func(a *Account) { a.Extra[OpenAIVideoReadForwardExtraKey] = false }, false},
-		{"string opt-in", func(a *Account) { a.Extra[OpenAIVideoReadForwardExtraKey] = "true" }, false},
-		{"non-openai", func(a *Account) { a.Platform = PlatformAnthropic }, false},
-		{"shadow", func(a *Account) { a.ParentAccountID = new(int64) }, false},
-		{"unset base", func(a *Account) { a.Credentials["base_url"] = " " }, false},
-		{"official files", func(a *Account) { a.Credentials["base_url"] = "https://API.OPENAI.COM./v1" }, false},
-		{"probe chat only", func(a *Account) { a.Extra["openai_responses_supported"] = false }, false},
-		{"force chat only", func(a *Account) { a.Extra["openai_responses_mode"] = "force_chat_completions" }, false},
-		{"operator forces Responses", func(a *Account) {
-			a.Extra["openai_responses_supported"] = false
-			a.Extra["openai_responses_mode"] = "force_responses"
-		}, true},
-		{"no chat capability", func(a *Account) { a.Credentials["openai_capabilities"] = []string{"embeddings"} }, false},
-		{"independent of OAuth override", func(a *Account) { a.Extra[CodexVideoReadBridgeExtraKey] = false }, true},
-		{"with passthrough", func(a *Account) { a.Extra["openai_passthrough"] = true }, true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			acc := &Account{
-				Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
-				Credentials: map[string]any{"base_url": "https://video.test", "api_key": "test"},
-				Extra:       map[string]any{OpenAIVideoReadForwardExtraKey: true},
-			}
-			tt.mutate(acc)
-			require.Equal(t, tt.want, acc.IsOpenAIVideoReadForwardEnabled())
 			require.Equal(t, tt.want, acc.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityCodexVideoRead))
 		})
 	}
@@ -437,61 +468,44 @@ func TestCodexVideoReadBridgeFeatureGatePrecedence(t *testing.T) {
 		require.False(t, svcGlobalOn.IsCodexVideoReadBridgeEnabled(ctx, &optOutAcc, openAIKey))
 	})
 
-	t.Run("OAuth opt-in on an API key account does not enable staging", func(t *testing.T) {
-		apiKeyAcc := Account{
+	t.Run("apikey account requires explicit opt-in and never inherits channel or global", func(t *testing.T) {
+		apiKeyDefault := Account{
+			ID:          201,
+			Platform:    PlatformOpenAI,
+			Type:        AccountTypeAPIKey,
+			Status:      StatusActive,
+			Schedulable: true,
+			GroupIDs:    []int64{groupID},
+			Credentials: map[string]any{"api_key": "sk-default"},
+		}
+		svcGlobalOn := makeService(true, boolPtr(true), []Account{apiKeyDefault})
+		require.False(t, svcGlobalOn.IsCodexVideoReadBridgeEnabled(ctx, &apiKeyDefault, openAIKey))
+		require.Equal(t, "video_read_bridge_disabled", openAIVideoReadAccountBridgeVetoReason(ctx, svcGlobalOn, &groupID, &apiKeyDefault))
+
+		apiKeyOptIn := Account{
 			ID:          202,
 			Platform:    PlatformOpenAI,
 			Type:        AccountTypeAPIKey,
 			Status:      StatusActive,
 			Schedulable: true,
 			GroupIDs:    []int64{groupID},
-			Credentials: map[string]any{"api_key": "sk-test", "base_url": "https://video.test"},
+			Credentials: map[string]any{"api_key": "sk-optin"},
 			Extra:       map[string]any{"codex_video_read_bridge": true},
 		}
-		svc := makeService(false, nil, []Account{apiKeyAcc})
-		require.False(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
-		globalOn := makeService(true, boolPtr(true), []Account{apiKeyAcc})
-		require.False(t, globalOn.IsOpenAIVideoReadEnabled(ctx, &apiKeyAcc, openAIKey))
-		require.True(t, globalOn.OpenAIVideoReadLacksCompatibleCredential(ctx, openAIKey))
-	})
+		svcGlobalOff := makeService(false, boolPtr(false), []Account{apiKeyOptIn})
+		require.True(t, svcGlobalOff.IsCodexVideoReadBridgeEnabled(ctx, &apiKeyOptIn, openAIKey))
+		require.Empty(t, openAIVideoReadAccountBridgeVetoReason(ctx, svcGlobalOff, &groupID, &apiKeyOptIn))
+		require.True(t, svcGlobalOff.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
+		require.False(t, svcGlobalOff.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, anthropicKey))
 
-	t.Run("API key forwarding independently enables staging and both schedulers", func(t *testing.T) {
-		acc := Account{
-			ID: 203, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
-			Status: StatusActive, Schedulable: true, GroupIDs: []int64{groupID},
-			Credentials: map[string]any{
-				"api_key": "test", "base_url": "https://video.test/v1",
-				"model_mapping": map[string]any{"video": "gpt-5.4", "spark": "gpt-5.3-codex-spark"},
-			},
-			Extra: map[string]any{OpenAIVideoReadForwardExtraKey: true, CodexVideoReadBridgeExtraKey: false},
+		// An API key account whose Responses API is disabled must not enable group staging.
+		apiKeyChatOnly := apiKeyOptIn
+		apiKeyChatOnly.Extra = map[string]any{
+			"codex_video_read_bridge": true,
+			"openai_responses_mode":   "force_chat_completions",
 		}
-		svc := makeService(false, boolPtr(false), []Account{acc})
-		require.True(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
-		require.False(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, anthropicKey))
-		require.True(t, svc.IsOpenAIVideoReadEnabled(ctx, &acc, openAIKey))
-		require.False(t, svc.IsCodexVideoReadBridgeEnabled(ctx, &acc, openAIKey))
-		require.False(t, svc.OpenAIVideoReadLacksCompatibleCredential(ctx, openAIKey))
-		scheduleCtx := svc.withOpenAIVideoSchedulingChannelContext(ctx, &groupID)
-		scheduler := &defaultOpenAIAccountScheduler{service: svc}
-		for _, tc := range []struct{ model, reason string }{
-			{"video", ""},
-			{"spark", "video_read_spark_unsupported"},
-			{"not-listed", "model_not_supported"},
-		} {
-			req := OpenAIAccountScheduleRequest{RequestedModel: tc.model, RequiredCapability: OpenAIEndpointCapabilityCodexVideoRead}
-			ok, reason := scheduler.isAccountRequestCompatibleReason(scheduleCtx, &acc, req)
-			require.Equal(t, tc.reason, reason, tc.model)
-			require.Equal(t, tc.reason == "", ok)
-			require.Equal(t, tc.reason, openAICompatibleAccountEligibilityFailureReasonBeforeProfit(
-				scheduleCtx, &acc, PlatformOpenAI, tc.model, false, req.RequiredCapability,
-			), tc.model)
-		}
-		model, unsupported := svc.OpenAIVideoReadSparkModelUnsupported(ctx, openAIKey, "spark")
-		require.True(t, unsupported)
-		require.Equal(t, "gpt-5.3-codex-spark", model)
-		acc.Extra[OpenAIVideoReadForwardExtraKey] = false
-		svc.InvalidateVideoOptInCache()
-		require.False(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
+		svcChatOnly := makeService(false, nil, []Account{apiKeyChatOnly})
+		require.False(t, svcChatOnly.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
 	})
 }
 

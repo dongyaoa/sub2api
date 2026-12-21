@@ -261,7 +261,6 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       },
     })
     expect(createAccountMock.mock.calls[0]?.[0]?.credentials).not.toHaveProperty('openai_capabilities')
-    expect(createAccountMock.mock.calls[0]?.[0]?.extra).not.toHaveProperty('openai_video_read_forward_enabled')
   })
 
   beforeEach(() => {
@@ -439,28 +438,6 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(createAccountMock.mock.calls[0]?.[0]?.extra?.upstream_request_id_header).toBe('X-Oneapi-Request-Id')
   })
 
-  it('opts in to upstream video_read only for OpenAI API keys', async () => {
-    const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'OpenAI')
-    expect(wrapper.find('[data-testid="openai-video-read-forward-toggle"]').exists()).toBe(false)
-    await selectButtonByText(wrapper, 'API Key')
-    const toggle = wrapper.get('[data-testid="openai-video-read-forward-toggle"]')
-    expect(toggle.attributes('aria-checked')).toBe('false')
-    await toggle.trigger('click')
-    expect(wrapper.text()).toContain('admin.accounts.openai.videoReadForwardBaseUrlHint')
-    await wrapper.get('form#create-account-form input[type="text"]').setValue('video account')
-    await wrapper.get('input[placeholder="https://api.openai.com"]').setValue('https://relay.example/v1')
-    expect(wrapper.text()).not.toContain('admin.accounts.openai.videoReadForwardBaseUrlHint')
-    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
-    await wrapper.get('form#create-account-form').trigger('submit.prevent')
-    await flushPromises()
-
-    const extra = createAccountMock.mock.calls[0]?.[0]?.extra
-    expect(extra?.openai_video_read_forward_enabled).toBe(true)
-    expect(extra).not.toHaveProperty('codex_video_read_bridge')
-    expect(extra).not.toHaveProperty('openai_responses_mode')
-  })
-
   it('omits images_url_to_b64_json from extra by default', async () => {
     await submitApiKeyAccount('openai')
 
@@ -615,7 +592,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(importCodexSessionMock.mock.calls[0]?.[0]?.extra?.codex_request_compression).toBe(true)
   })
 
-  it('shows and submits Codex video_read bridge override only for OpenAI OAuth accounts', async () => {
+  it('shows and submits Codex video_read bridge override for OpenAI OAuth and explicit opt-in for OpenAI API Key accounts', async () => {
     const untouched = await openCodexImportStep()
     await untouched.get('[data-testid="import-codex-session"]').trigger('click')
     await flushPromises()
@@ -635,11 +612,32 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(importCodexSessionMock.mock.calls[0]?.[0]?.extra?.codex_video_read_bridge).toBe(true)
     wrapper.unmount()
 
+    // OpenAI API Key defaults to disabled (omits codex_video_read_bridge) and supports explicit opt-in.
+    createAccountMock.mockClear()
+    const apiKeyDefaultWrapper = await submitApiKeyAccount('openai')
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra).not.toHaveProperty('codex_video_read_bridge')
+    apiKeyDefaultWrapper.unmount()
+
+    createAccountMock.mockClear()
     const apiKeyWrapper = mountModal()
     await selectButtonByText(apiKeyWrapper, 'OpenAI')
     await selectButtonByText(apiKeyWrapper, 'API Key')
-    expect(apiKeyWrapper.find('[data-testid="create-codex-video-read-bridge-select"]').exists()).toBe(false)
+    const apiKeySelect = apiKeyWrapper.findComponent('[data-testid="create-codex-video-read-bridge-select"]')
+    expect(apiKeySelect.exists()).toBe(true)
+    expect((apiKeySelect.props('options') as Array<{ value: string }>).map(o => o.value)).toEqual(['disabled', 'enabled'])
+    await apiKeySelect.vm.$emit('update:modelValue', 'enabled')
+    await apiKeyWrapper.get('form#create-account-form input[type="text"]').setValue('Codex Video Relay APIKey')
+    await apiKeyWrapper.get('form#create-account-form input[type="password"]').setValue('sk-relay-video')
+    await apiKeyWrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.codex_video_read_bridge).toBe(true)
     apiKeyWrapper.unmount()
+
+    // Non-OpenAI API Key does not show the control.
+    const anthropicWrapper = mountModal()
+    await selectButtonByText(anthropicWrapper, 'admin.accounts.claudeConsole')
+    expect(anthropicWrapper.find('[data-testid="create-codex-video-read-bridge-select"]').exists()).toBe(false)
+    anthropicWrapper.unmount()
   })
 
   it('enables upstream billing probes by default for new OpenAI API key accounts', async () => {

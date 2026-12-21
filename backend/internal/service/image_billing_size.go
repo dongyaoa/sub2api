@@ -39,13 +39,13 @@ func ClassifyImageBillingTier(size string) (string, bool) {
 	case "4k":
 		return ImageBillingSize4K, true
 	case "8k":
-		// Only an explicit tier selects 8K. Wide images from other models
-		// must retain their existing dimension-based price and routing.
 		return ImageBillingSize8K, true
 	case "2048x2048", "2048x1152":
 		return ImageBillingSize2K, true
 	case "3840x2160", "2160x3840":
 		return ImageBillingSize4K, true
+	case "7680x4320", "4320x7680", "8192x8192":
+		return ImageBillingSize8K, true
 	}
 
 	width, height, ok := parseImageBillingDimensions(trimmed)
@@ -61,8 +61,10 @@ func ClassifyImageBillingTier(size string) (string, bool) {
 		return ImageBillingSize1K, true
 	case maxEdge <= 2048:
 		return ImageBillingSize2K, true
-	default:
+	case maxEdge <= 4096:
 		return ImageBillingSize4K, true
+	default:
+		return ImageBillingSize8K, true
 	}
 }
 
