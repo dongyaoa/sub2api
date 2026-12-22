@@ -277,6 +277,9 @@ export interface PublicSettings {
   channel_monitor_hide_throughput?: boolean
   /** When true, user monitor shows account quota/balance snapshots (default off). */
   channel_monitor_show_quota?: boolean
+  /** V1 status page presentation. Missing settings keep the compact layout and cache rate. */
+  channel_monitor_use_legacy_ui?: boolean
+  channel_monitor_show_cache_rate?: boolean
   /** When true, user monitor hides the user ranking tab and /users payload. */
   channel_monitor_hide_user_ranking?: boolean
   available_channels_enabled: boolean

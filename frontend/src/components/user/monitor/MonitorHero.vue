@@ -1,8 +1,28 @@
 <template>
-  <section class="monitor-toolbar mb-5" :aria-label="t('channelStatus.title')">
+  <section
+    class="monitor-toolbar"
+    :class="legacy ? 'legacy-hero' : 'mb-5'"
+    :aria-label="t('channelStatus.title')"
+  >
+    <div v-if="legacy" class="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <h1 class="text-lg font-semibold tracking-tight text-gray-900 dark:text-gray-100">{{ t('channelStatus.title') }}</h1>
+        <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium" :class="overallChipClass">
+          <span class="h-1.5 w-1.5 rounded-full bg-current" />
+          {{ t(`channelStatus.health.${overallStatus}`) }}
+        </span>
+      </div>
+      <span class="text-[11px] tabular-nums text-gray-500 dark:text-gray-400" aria-live="polite">
+        <template v-if="lastUpdated">
+          {{ t('channelStatus.toolbar.updatedAt') }}
+          <time :datetime="lastUpdated" class="ml-1 text-gray-700 dark:text-gray-300">{{ formattedUpdatedAt }}</time>
+        </template>
+        <template v-else>{{ t('channelStatus.toolbar.notUpdated') }}</template>
+      </span>
+    </div>
     <div class="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 text-xs text-slate-500 dark:text-slate-400">
-      <h1 class="sr-only">{{ t('channelStatus.title') }}</h1>
-      <div class="flex flex-wrap items-center gap-x-3.5 gap-y-2 tabular-nums">
+      <h1 v-if="!legacy" class="sr-only">{{ t('channelStatus.title') }}</h1>
+      <div v-if="!legacy" class="flex flex-wrap items-center gap-x-3.5 gap-y-2 tabular-nums">
         <strong class="border-r border-gray-200 pr-3.5 text-sm font-semibold text-gray-900 dark:border-dark-700 dark:text-gray-100">
           {{ t('channelStatus.toolbar.total', { count: summary.total }) }}
         </strong>
@@ -23,8 +43,9 @@
         </span>
       </div>
 
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <label class="column-picker relative items-center" :title="t('channelStatus.toolbar.columns')">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2" :class="{ 'w-full': legacy }">
+        <span v-if="legacy">{{ t('channelStatus.toolbar.statisticsPeriod') }}</span>
+        <label v-else class="column-picker relative items-center" :title="t('channelStatus.toolbar.columns')">
           <Icon name="grid" size="sm" class="pointer-events-none absolute left-2.5" aria-hidden="true" />
           <select
             v-model="columns"
@@ -43,7 +64,7 @@
           :aria-label="t('channelStatus.toolbar.statisticsPeriod')"
           class="flex items-center gap-0.5 rounded-[11px] bg-slate-200/60 p-[3px] dark:bg-dark-800"
         >
-          <span class="hidden px-2 sm:inline">{{ t('channelStatus.cards.uptime') }}</span>
+          <span v-if="!legacy" class="hidden px-2 sm:inline">{{ t('channelStatus.cards.uptime') }}</span>
           <button
             v-for="opt in windowOptions"
             :key="opt.value"
@@ -58,11 +79,11 @@
             {{ opt.label }}
           </button>
         </div>
-        <span aria-live="polite" class="text-[11.5px] tabular-nums">
+        <span v-if="!legacy" aria-live="polite" class="text-[11.5px] tabular-nums">
           <time v-if="lastUpdated" :datetime="lastUpdated">{{ t('monitorCommon.updatedAt', { time: formattedUpdatedAt }) }}</time>
           <template v-else>{{ t('channelStatus.toolbar.notUpdated') }}</template>
         </span>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2" :class="{ 'ml-auto': legacy }">
           <button
             type="button"
             class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-600 shadow-sm transition-colors hover:text-primary-600 disabled:opacity-50 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300"
@@ -100,6 +121,7 @@ export type MonitorWindow = '7d' | '15d' | '30d'
 const columns = defineModel<MonitorColumns>('columns', { default: 'auto' })
 const props = defineProps<{
   summary: ReturnType<typeof summarizeMonitors>
+  legacy?: boolean
   window: MonitorWindow
   loading: boolean
   refreshing?: boolean
@@ -122,15 +144,31 @@ const { t, locale } = useI18n()
 const windowOptions = computed(() => (['7d', '15d', '30d'] as const).map(value => ({ value, label: t(`channelStatus.windowTab.${value}`) })))
 const formattedUpdatedAt = computed(() => {
   if (!props.lastUpdated) return ''
-  return new Date(props.lastUpdated).toLocaleTimeString(locale.value === 'zh' ? 'zh-CN' : 'en-US', {
+  return new Date(props.lastUpdated).toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US', {
+    ...(props.legacy ? { month: '2-digit', day: '2-digit' } as const : {}),
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   })
+})
+const overallStatus = computed(() => {
+  const { total, healthy, unknown } = props.summary
+  if (unknown === total) return 'unknown'
+  return healthy === total ? 'operational' : 'degraded'
+})
+
+const overallChipClass = computed(() => {
+  if (overallStatus.value === 'operational') return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300'
+  if (overallStatus.value === 'degraded') return 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'
+  return 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
 })
 </script>
 
 <style scoped>
 .monitor-toolbar {
   container: monitor-toolbar / inline-size;
+}
+
+.legacy-hero {
+  @apply mb-6 rounded-2xl border border-white/80 bg-white/65 p-4 shadow-sm backdrop-blur-xl dark:border-dark-700/70 dark:bg-dark-800/60;
 }
 
 .column-picker {

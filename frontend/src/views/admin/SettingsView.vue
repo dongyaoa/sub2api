@@ -7249,6 +7249,74 @@
                 </div>
               </div>
 
+              <div v-if="form.channel_monitor_mode === 'v1'" class="space-y-4">
+                <fieldset class="min-w-0">
+                  <legend class="input-label">
+                    {{ t('admin.settings.features.channelMonitor.cardLayout') }}
+                  </legend>
+                  <div class="mt-1.5 grid w-full max-w-md grid-cols-2 gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1 dark:border-dark-600 dark:bg-dark-900/40">
+                    <label
+                      v-for="legacy in [false, true]"
+                      :key="String(legacy)"
+                      class="relative cursor-pointer"
+                    >
+                      <input
+                        v-model="form.channel_monitor_use_legacy_ui"
+                        type="radio"
+                        name="channel-monitor-card-layout"
+                        :value="legacy"
+                        class="peer sr-only"
+                      />
+                      <span class="flex h-full items-center justify-center gap-2 rounded-md px-2 py-2 text-center text-sm font-medium text-gray-600 transition hover:text-gray-900 peer-checked:bg-white peer-checked:text-primary-700 peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-primary-500 dark:text-dark-300 dark:hover:text-white dark:peer-checked:bg-dark-800 dark:peer-checked:text-primary-300">
+                        <svg class="h-4 w-4 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                          <template v-if="legacy">
+                            <rect x="2" y="3" width="16" height="14" rx="3" />
+                            <path d="M5 7h6M5 12h10" stroke-linecap="round" />
+                          </template>
+                          <template v-else>
+                            <rect x="2" y="3" width="6.5" height="6" rx="1.5" />
+                            <rect x="11.5" y="3" width="6.5" height="6" rx="1.5" />
+                            <rect x="2" y="12" width="6.5" height="5" rx="1.5" />
+                            <rect x="11.5" y="12" width="6.5" height="5" rx="1.5" />
+                          </template>
+                        </svg>
+                        {{ legacy
+                          ? t('admin.settings.features.channelMonitor.legacyCards')
+                          : t('admin.settings.features.channelMonitor.compactCards')
+                        }}
+                      </span>
+                    </label>
+                  </div>
+                  <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                    {{ form.channel_monitor_use_legacy_ui
+                      ? t('admin.settings.features.channelMonitor.legacyCardsHint')
+                      : t('admin.settings.features.channelMonitor.compactCardsHint')
+                    }}
+                  </p>
+                </fieldset>
+                <div class="flex items-start justify-between gap-4">
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium text-gray-900 dark:text-white">
+                      {{ t('admin.settings.features.channelMonitor.showCacheRate') }}
+                    </p>
+                    <p id="monitor-cache-rate-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {{ form.channel_monitor_use_legacy_ui
+                        ? t('admin.settings.features.channelMonitor.cacheRateInactiveHint')
+                        : t('admin.settings.features.channelMonitor.showCacheRateHint')
+                      }}
+                    </p>
+                  </div>
+                  <Toggle
+                    v-model="form.channel_monitor_show_cache_rate"
+                    data-testid="monitor-cache-rate-toggle"
+                    :aria-label="t('admin.settings.features.channelMonitor.showCacheRate')"
+                    aria-describedby="monitor-cache-rate-hint"
+                    :disabled="form.channel_monitor_use_legacy_ui"
+                    class="disabled:cursor-not-allowed disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
               <div v-if="form.channel_monitor_mode === 'v1'" class="flex items-start justify-between gap-4">
                 <div class="min-w-0">
                   <p class="text-sm font-medium text-gray-900 dark:text-white">
@@ -9714,6 +9782,8 @@ type SettingsForm = Omit<
   | "openai_oauth_scheduling_rate_multiplier"
 > & {
   /** Form always binds a concrete boolean (SystemSettings marks this optional). */
+  channel_monitor_use_legacy_ui: boolean;
+  channel_monitor_show_cache_rate: boolean;
   channel_monitor_hide_throughput: boolean;
   channel_monitor_show_quota: boolean;
   channel_monitor_hide_user_ranking: boolean;
@@ -10054,6 +10124,8 @@ const form = reactive<SettingsForm>({
   // Channel Monitor feature switch
   channel_monitor_enabled: true,
   channel_monitor_mode: 'v1' as 'v1' | 'v2',
+  channel_monitor_use_legacy_ui: false,
+  channel_monitor_show_cache_rate: true,
   channel_monitor_default_interval_seconds: 60,
   channel_monitor_hide_throughput: false,
   channel_monitor_show_quota: false,
@@ -11101,6 +11173,8 @@ async function loadSettings() {
       settings.login_agreement_mode === "checkbox" ? "checkbox" : "modal";
     form.channel_monitor_mode =
       settings.channel_monitor_mode === "v2" ? "v2" : "v1";
+    form.channel_monitor_use_legacy_ui = settings.channel_monitor_use_legacy_ui === true;
+    form.channel_monitor_show_cache_rate = settings.channel_monitor_show_cache_rate !== false;
     form.channel_monitor_hide_throughput = Boolean(
       settings.channel_monitor_hide_throughput
     );
@@ -11811,6 +11885,8 @@ async function saveSettings() {
       // Channel Monitor feature switch
       channel_monitor_enabled: form.channel_monitor_enabled,
       channel_monitor_mode: form.channel_monitor_mode === 'v1' ? 'v1' : 'v2',
+      channel_monitor_use_legacy_ui: form.channel_monitor_use_legacy_ui,
+      channel_monitor_show_cache_rate: form.channel_monitor_show_cache_rate,
       channel_monitor_default_interval_seconds:
         Number(form.channel_monitor_default_interval_seconds) || 60,
       channel_monitor_hide_throughput: Boolean(form.channel_monitor_hide_throughput),

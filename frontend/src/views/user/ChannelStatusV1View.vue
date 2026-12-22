@@ -1,8 +1,9 @@
 <template>
-  <AppLayout flush-content>
-    <div class="monitor-page">
+  <AppLayout :flush-content="!legacy">
+    <div :class="{ 'monitor-page': !legacy }">
       <MonitorHero
         v-model:columns="columns"
+        :legacy="legacy"
         :summary="summary"
         :window="currentWindow"
         :loading="loading"
@@ -16,6 +17,8 @@
 
       <MonitorCardGrid
         :items="items"
+        :legacy="legacy"
+        :show-cache-rate="showCacheRate"
         :columns="columns"
         :window="currentWindow"
         :countdown-seconds="countdown"
@@ -94,7 +97,9 @@ const autoRefresh = useAutoRefresh({
 const countdown = autoRefresh.countdown
 
 // ── Computed ──
-const cards = computed(() => items.value.flatMap(monitorCards))
+const legacy = computed(() => appStore.cachedPublicSettings?.channel_monitor_use_legacy_ui === true)
+const showCacheRate = computed(() => !legacy.value && appStore.cachedPublicSettings?.channel_monitor_show_cache_rate !== false)
+const cards = computed(() => legacy.value ? items.value : items.value.flatMap(monitorCards))
 const summary = computed(() => summarizeMonitors(cards.value, now.value))
 
 const detailTitle = computed(() => {

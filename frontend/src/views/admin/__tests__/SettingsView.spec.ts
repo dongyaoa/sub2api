@@ -798,6 +798,83 @@ describe("admin SettingsView payment visible method controls", () => {
     wrapper.unmount();
   });
 
+  it("defaults to compact V1 cards with cache rates and saves the classic layout independently", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      channel_monitor_enabled: true,
+      channel_monitor_mode: "v1",
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.findAll("button").find(node => node.text().includes("admin.settings.tabs.features"))!.trigger("click");
+    const [compact, legacy] = wrapper.findAll<HTMLInputElement>('input[name="channel-monitor-card-layout"]');
+    const cache = wrapper.get<HTMLInputElement>('[data-testid="monitor-cache-rate-toggle"]');
+    expect(compact.element.checked).toBe(true);
+    expect(cache.element.checked).toBe(true);
+    expect(cache.element.disabled).toBe(false);
+
+    await legacy.setValue();
+    expect(legacy.element.checked).toBe(true);
+    expect(cache.element.disabled).toBe(true);
+    expect(cache.element.checked).toBe(true);
+    expect(updateSettings).not.toHaveBeenCalled();
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      channel_monitor_mode: "v1",
+      channel_monitor_use_legacy_ui: true,
+      channel_monitor_show_cache_rate: true,
+    }));
+    expect(fetchPublicSettings).toHaveBeenCalledWith(true);
+    wrapper.unmount();
+  });
+
+  it("restores the cache rate preference across V1 layout changes and preserves it while V2 is active", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      channel_monitor_enabled: true,
+      channel_monitor_mode: "v1",
+      channel_monitor_use_legacy_ui: true,
+      channel_monitor_show_cache_rate: false,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    const featureButton = (key: string) => wrapper.findAll("button").find(node => node.text().includes(key))!;
+    await featureButton("admin.settings.tabs.features").trigger("click");
+    const radios = 'input[name="channel-monitor-card-layout"]';
+    const toggle = '[data-testid="monitor-cache-rate-toggle"]';
+    const [compact, legacy] = wrapper.findAll<HTMLInputElement>(radios);
+    const cache = wrapper.get<HTMLInputElement>(toggle);
+    expect(legacy.element.checked).toBe(true);
+    expect(cache.element.checked).toBe(false);
+    await compact.setValue();
+    expect(cache.element.disabled).toBe(false);
+    await cache.setValue(true);
+    await legacy.setValue();
+    await compact.setValue();
+    expect(cache.element.checked).toBe(true);
+    await cache.setValue(false);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      channel_monitor_mode: "v1",
+      channel_monitor_use_legacy_ui: false,
+      channel_monitor_show_cache_rate: false,
+    }));
+
+    await featureButton("admin.settings.features.channelMonitor.modeV2").trigger("click");
+    expect(wrapper.find(radios).exists()).toBe(false);
+    expect(wrapper.find(toggle).exists()).toBe(false);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      channel_monitor_mode: "v2",
+      channel_monitor_use_legacy_ui: false,
+      channel_monitor_show_cache_rate: false,
+    }));
+    wrapper.unmount();
+  });
+
   it("submits the compact home page toggle", async () => {
     const wrapper = mountView();
     await flushPromises();

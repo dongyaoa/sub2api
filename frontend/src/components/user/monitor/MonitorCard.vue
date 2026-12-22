@@ -2,12 +2,12 @@
   <button
     type="button"
     class="monitor-card w-full min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-    :class="{ 'model-card': modelCard }"
+    :class="{ 'model-card': modelCard, 'legacy-card': legacy }"
     :data-provider="item.provider"
     :data-status="item.primary_status || 'unknown'"
     @click="emit('click')"
   >
-    <div class="monitor-card-header flex items-center gap-2.5">
+    <div class="monitor-card-header flex" :class="legacy ? 'items-start gap-3' : 'items-center gap-2.5'">
       <span
         class="monitor-provider-icon grid shrink-0 place-items-center ring-1 ring-black/5 dark:ring-white/10"
         :class="[providerGradient(item.provider), providerTintClass(item.provider)]"
@@ -17,11 +17,12 @@
       </span>
       <div class="min-w-0 flex-1">
         <div
-          class="monitor-card-name break-words font-semibold text-gray-900 dark:text-gray-100"
+          class="monitor-card-name font-semibold text-gray-900 dark:text-gray-100"
+          :class="legacy ? 'truncate' : 'break-words'"
           :title="modelCard ? item.primary_model : item.name"
         >{{ modelCard ? cardModelLabel : item.name }}</div>
         <div v-if="!modelCard" class="mt-1 flex min-w-0 items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-          <span class="monitor-model-badge truncate" :title="cardModelLabel">{{ cardModelLabel }}</span>
+          <span class="monitor-model-badge truncate" :class="{ 'legacy-badge': legacy }" :title="cardModelLabel">{{ cardModelLabel }}</span>
           <template v-if="item.group_rate_multiplier != null">
             <span
               data-testid="monitor-group-rate"
@@ -36,8 +37,11 @@
         class="flex shrink-0 flex-col items-end gap-1 text-xs"
         :class="{ 'self-start pt-0.5': !modelCard }"
       >
-        <span class="monitor-status inline-flex items-center gap-1.5 whitespace-nowrap font-medium">
-          <i class="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+        <span
+          class="inline-flex items-center gap-1.5 whitespace-nowrap font-medium"
+          :class="legacy ? ['rounded-md px-2 py-[3px] leading-[18px]', statusBadgeClass(item.primary_status)] : 'monitor-status'"
+        >
+          <i v-if="!legacy" class="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
           {{ item.primary_status ? statusLabel(item.primary_status) : t('channelStatus.cards.awaiting') }}
         </span>
         <span v-if="extraModelsCount && !modelCard" class="text-[11px] text-slate-500 dark:text-slate-400">
@@ -46,7 +50,8 @@
       </div>
     </div>
 
-    <div class="monitor-metrics">
+    <LegacyMonitorMetrics v-if="legacy" :item="item" :window="window" :availability="availability" />
+    <div v-else class="monitor-metrics">
       <div class="response">
         <div class="metric-label">{{ t('channelStatus.cards.responseLatency') }}</div>
         <div class="response-value">
@@ -58,7 +63,7 @@
       </div>
       <div class="monitor-rates">
         <MonitorRateGauge
-          v-if="!modelCard"
+          v-if="!modelCard && showCacheRate"
           cache
           :percent="groupCachePercent(item.group_cache_rate)"
           :label="t('channelStatus.cards.cacheRate')"
@@ -76,6 +81,7 @@
     <MonitorQuotaView v-if="quotaVisible" :snapshot="item.latest_quota" />
     <MonitorTimeline
       class="mt-auto"
+      :legacy="legacy"
       :buckets="item.timeline"
       :length="modelCard ? MODEL_TIMELINE_LENGTH : undefined"
       :compact="modelCard"
@@ -96,6 +102,7 @@ import { isChannelMonitorQuotaVisible } from '@/utils/featureFlags'
 import {
   getMonitorFreshness, getMonitorLastCheckedAt, groupCachePercent, MODEL_TIMELINE_LENGTH, providerTintClass,
 } from '@/utils/channelMonitorDisplay'
+import LegacyMonitorMetrics from './LegacyMonitorMetrics.vue'
 import MonitorTimeline from './MonitorTimeline.vue'
 import MonitorRateGauge from './MonitorRateGauge.vue'
 import ProviderIcon from './ProviderIcon.vue'
@@ -104,6 +111,8 @@ import MonitorQuotaView from '@/components/common/MonitorQuotaView.vue'
 const props = withDefaults(defineProps<{
   item: UserMonitorView
   modelCard?: boolean
+  legacy?: boolean
+  showCacheRate?: boolean
   window: '7d' | '15d' | '30d'
   availabilityValue: number | null
   /** Kept for callers upgrading from the previous card; refresh is now page-wide. */
@@ -111,6 +120,7 @@ const props = withDefaults(defineProps<{
   now?: number
 }>(), {
   now: () => Date.now(),
+  showCacheRate: true,
 })
 
 const emit = defineEmits<{
@@ -118,7 +128,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const { statusLabel, providerLabel, formatLatency, formatMonitorModel } = useChannelMonitorFormat()
+const { statusLabel, statusBadgeClass, providerLabel, formatLatency, formatMonitorModel } = useChannelMonitorFormat()
 
 // These aliases belong only to the card; keep the model ID intact for probes and details.
 const cardModelLabel = computed(() => {
@@ -160,9 +170,12 @@ const groupRateTitle = computed(() => {
 
 <style scoped>
 .monitor-card {
+  container-type: inline-size;
+}
+
+.monitor-card:not(.legacy-card) {
   --glow: rgb(113 151 211 / 10%);
   @apply flex flex-col gap-2 rounded-[20px] border border-gray-200/90 bg-white px-4 py-3.5 text-gray-900 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-100;
-  container-type: inline-size;
   background-image: radial-gradient(ellipse 88% 85% at 100% 100%, var(--glow), transparent);
   box-shadow: 0 2px 3px rgb(20 33 46 / 2%), 0 8px 18px -12px rgb(20 33 46 / 11%);
   transition: transform 160ms, box-shadow 160ms;
@@ -180,21 +193,48 @@ const groupRateTitle = computed(() => {
   --glow: rgb(136 121 239 / 10%);
 }
 
-.monitor-card[data-status='degraded'] {
+.monitor-card:not(.legacy-card)[data-status='degraded'] {
   --glow: rgb(245 170 50 / 11%);
   @apply border-amber-300/80 dark:border-amber-500/40;
 }
 
-.monitor-card:is([data-status='failed'], [data-status='error']) {
+.monitor-card:not(.legacy-card):is([data-status='failed'], [data-status='error']) {
   --glow: rgb(244 78 106 / 9%);
   @apply border-rose-200 dark:border-rose-500/40;
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .monitor-card:hover {
+  .monitor-card:not(.legacy-card):hover {
     transform: translateY(-2px);
     box-shadow: 0 6px 18px -6px rgb(20 33 46 / 12%);
   }
+}
+
+.legacy-card {
+  @apply flex flex-col rounded-[28px] border border-white/90 bg-white/75 shadow-card backdrop-blur-xl transition-shadow hover:border-emerald-200/80 hover:shadow-card-hover dark:border-dark-700/70 dark:bg-dark-800/65 dark:hover:border-emerald-500/30;
+  aspect-ratio: 1.46;
+  min-height: 248px;
+  padding: clamp(14px, 1.25cqw, 24px);
+  gap: 14px;
+}
+
+.legacy-card .monitor-card-name {
+  @apply text-sm sm:text-base;
+  line-height: 1.2;
+}
+
+.legacy-badge {
+  @apply rounded-md bg-teal-50/50 px-1.5 py-0.5 text-[10.5px] leading-4 dark:bg-teal-950/25;
+}
+
+[data-provider='anthropic'] .legacy-badge {
+  @apply bg-orange-50 dark:bg-orange-950/25;
+}
+[data-provider='gemini'] .legacy-badge {
+  @apply bg-sky-50 dark:bg-sky-950/25;
+}
+[data-provider='grok'] .legacy-badge {
+  @apply bg-gray-50 dark:bg-slate-700/25;
 }
 
 .monitor-provider-icon {

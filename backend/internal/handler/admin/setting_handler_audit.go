@@ -588,6 +588,12 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.ChannelMonitorEnabled != after.ChannelMonitorEnabled {
 		changed = append(changed, "channel_monitor_enabled")
 	}
+	if before.ChannelMonitorUseLegacyUI != after.ChannelMonitorUseLegacyUI {
+		changed = append(changed, "channel_monitor_use_legacy_ui")
+	}
+	if before.ChannelMonitorShowCacheRate != after.ChannelMonitorShowCacheRate {
+		changed = append(changed, "channel_monitor_show_cache_rate")
+	}
 	if before.ChannelMonitorDefaultIntervalSeconds != after.ChannelMonitorDefaultIntervalSeconds {
 		changed = append(changed, "channel_monitor_default_interval_seconds")
 	}

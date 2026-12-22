@@ -430,6 +430,8 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	}
 	updates[SettingKeyChannelMonitorHideThroughput] = strconv.FormatBool(settings.ChannelMonitorHideThroughput)
 	updates[SettingKeyChannelMonitorShowQuota] = strconv.FormatBool(settings.ChannelMonitorShowQuota)
+	updates[SettingKeyChannelMonitorUseLegacyUI] = strconv.FormatBool(settings.ChannelMonitorUseLegacyUI)
+	updates[SettingKeyChannelMonitorShowCacheRate] = strconv.FormatBool(settings.ChannelMonitorShowCacheRate)
 	updates[SettingKeyChannelMonitorHideUserRanking] = strconv.FormatBool(settings.ChannelMonitorHideUserRanking)
 
 	// Grok model mapping policy

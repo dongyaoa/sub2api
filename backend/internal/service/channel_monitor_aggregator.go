@@ -63,13 +63,13 @@ func (s *ChannelMonitorService) batchSummaries(
 //	1 次批量 latest（含 ping_latency_ms）；
 //	1 次批量 7d availability；
 //	1 次批量 timeline（主模型及 Gemini 附加模型各最近 N 条）；
-//	1 次批量分组缓存率（短期共享）。
+//	仅在新版展示缓存率时批量查询（短期共享）。
 func (s *ChannelMonitorService) ListUserView(ctx context.Context) ([]*UserMonitorView, error) {
 	views, _, err := s.ListUserViewWithDisplayOrder(ctx)
 	return views, err
 }
 
-func (s *ChannelMonitorService) listUserView(ctx context.Context) ([]*UserMonitorView, error) {
+func (s *ChannelMonitorService) listUserView(ctx context.Context, includeCacheRate bool) ([]*UserMonitorView, error) {
 	monitors, err := s.repo.ListEnabled(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list enabled monitors: %w", err)
@@ -83,7 +83,10 @@ func (s *ChannelMonitorService) listUserView(ctx context.Context) ([]*UserMonito
 	latestMap := s.batchLatest(ctx, ids)
 	summaries := s.batchSummaries(ctx, ids, primaryByID, extrasByID, latestMap)
 	timelineMap := s.batchTimeline(ctx, monitors)
-	rates := s.monitorGroupCacheRates(ctx, monitors)
+	var rates map[int64]float64
+	if includeCacheRate {
+		rates = s.monitorGroupCacheRates(ctx, monitors)
+	}
 
 	views := make([]*UserMonitorView, 0, len(monitors))
 	for _, m := range monitors {

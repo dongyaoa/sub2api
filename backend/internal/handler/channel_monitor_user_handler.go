@@ -30,23 +30,12 @@ func NewChannelMonitorUserHandler(
 	}
 }
 
-// featureEnabled 返回当前渠道监控功能是否开启。
-// settingService 为 nil（测试场景）视为启用。
-func (h *ChannelMonitorUserHandler) featureEnabled(c *gin.Context) bool {
+// Read the feature, layout and metric flags together for consistent redaction.
+func (h *ChannelMonitorUserHandler) runtime(c *gin.Context) service.ChannelMonitorRuntime {
 	if h.settingService == nil {
-		return true
+		return service.ChannelMonitorRuntime{Enabled: true, Mode: service.ChannelMonitorModeV1, ShowCacheRate: true}
 	}
-	runtime := h.settingService.GetChannelMonitorRuntime(c.Request.Context())
-	return runtime.Enabled && runtime.Mode == service.ChannelMonitorModeV1
-}
-
-// quotaVisible 返回用户端是否展示配额/余额快照（channel_monitor_show_quota，
-// fail-closed：未配置/非 "true" 一律视为关闭）。settingService 为 nil 时 fail-closed。
-func (h *ChannelMonitorUserHandler) quotaVisible(c *gin.Context) bool {
-	if h.settingService == nil {
-		return false
-	}
-	return h.settingService.GetChannelMonitorRuntime(c.Request.Context()).ShowQuota
+	return h.settingService.GetChannelMonitorRuntime(c.Request.Context())
 }
 
 // --- Response ---
@@ -198,26 +187,26 @@ func userMonitorDetailToResponse(d *service.UserMonitorDetail) *channelMonitorUs
 
 // List GET /api/v1/channel-monitors
 func (h *ChannelMonitorUserHandler) List(c *gin.Context) {
-	if !h.featureEnabled(c) {
+	runtime := h.runtime(c)
+	if !runtime.ActiveProbesAllowed() {
 		response.Success(c, gin.H{"items": []channelMonitorUserListItem{}, "display_order": service.DefaultChannelMonitorDisplayOrder()})
 		return
 	}
-	views, displayOrder, err := h.monitorService.ListUserViewWithDisplayOrder(c.Request.Context())
+	views, displayOrder, err := h.monitorService.ListUserViewForRuntime(c.Request.Context(), runtime)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	includeQuota := h.quotaVisible(c)
 	items := make([]channelMonitorUserListItem, 0, len(views))
 	for _, v := range views {
-		items = append(items, userMonitorViewToItem(v, includeQuota))
+		items = append(items, userMonitorViewToItem(v, runtime.ShowQuota))
 	}
 	response.Success(c, gin.H{"items": items, "display_order": displayOrder})
 }
 
 // GetStatus GET /api/v1/channel-monitors/:id/status
 func (h *ChannelMonitorUserHandler) GetStatus(c *gin.Context) {
-	if !h.featureEnabled(c) {
+	if !h.runtime(c).ActiveProbesAllowed() {
 		response.ErrorFrom(c, service.ErrChannelMonitorNotFound)
 		return
 	}

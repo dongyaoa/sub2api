@@ -63,7 +63,7 @@ func TestChannelMonitorListUserViewGroupCacheAndModelHistory(t *testing.T) {
 		"local-key": {ID: 7, Name: "Standard", RateMultiplier: 1, ModelPricing: []ChannelModelPricing{{Models: []string{"gemini-*"}, BillingMode: BillingModePerRequest}}},
 	}})
 	ctx := context.Background()
-	views, err := svc.listUserView(ctx)
+	views, err := svc.listUserView(ctx, true)
 	require.NoError(t, err)
 	require.Equal(t, map[int64][]string{1: {"gemini-pro", "gemini-flash", "gemini-new"}, 2: {"gpt"}, 3: {"gemini-pro"}, 4: {"external"}}, repo.models)
 	require.Equal(t, 45, repo.timelineLimit)
@@ -84,12 +84,47 @@ func TestChannelMonitorListUserViewGroupCacheAndModelHistory(t *testing.T) {
 	require.Equal(t, [][]int64{{7, 9}}, repo.cacheBatches)
 	repo.monitors[1].ResolvedGroupID = 16
 	repo.cacheErr = errors.New("usage statistics unavailable")
-	views, err = svc.listUserView(ctx)
+	views, err = svc.listUserView(ctx, true)
 	require.NoError(t, err)
 	require.Nil(t, views[0].GroupCacheRate)
 	require.Equal(t, "operational", views[0].Timeline[0].Status)
 	require.Nil(t, svc.monitorGroupCacheRates(ctx, repo.monitors))
 	require.Equal(t, [][]int64{{7, 9}, {7, 16}}, repo.cacheBatches)
+}
+
+func TestChannelMonitorCacheRateVisibility(t *testing.T) {
+	ctx := context.Background()
+	repo := &monitorCardRepo{}
+	repo.monitors = []*ChannelMonitor{
+		{ID: 1, Provider: MonitorProviderOpenAI, PrimaryModel: "gpt", ResolvedGroupID: 7},
+	}
+	svc := NewChannelMonitorService(repo, nil)
+	runtime := ChannelMonitorRuntime{Enabled: true, Mode: ChannelMonitorModeV1, UseLegacyUI: true, ShowCacheRate: true}
+
+	// A hidden metric must not start a query, even on a cold cache.
+	views, _, err := svc.ListUserViewForRuntime(ctx, runtime)
+	require.NoError(t, err)
+	require.Nil(t, views[0].GroupCacheRate)
+	require.Empty(t, repo.cacheBatches)
+	runtime.UseLegacyUI = false
+	runtime.ShowCacheRate = false
+	views, _, err = svc.ListUserViewForRuntime(ctx, runtime)
+	require.NoError(t, err)
+	require.Nil(t, views[0].GroupCacheRate)
+	require.Empty(t, repo.cacheBatches)
+
+	// Switching back on uses normal aggregation. Cached values must not leak
+	// through the default service entry point when a toggle changes.
+	runtime.ShowCacheRate = true
+	views, _, err = svc.ListUserViewForRuntime(ctx, runtime)
+	require.NoError(t, err)
+	require.Equal(t, 0.54, *views[0].GroupCacheRate)
+	require.Equal(t, [][]int64{{7}}, repo.cacheBatches)
+	runtime.UseLegacyUI = true
+	svc.SetRuntimeReader(channelMonitorRuntimeStub{rt: runtime})
+	views, err = svc.ListUserView(ctx)
+	require.NoError(t, err)
+	require.Nil(t, views[0].GroupCacheRate)
 }
 
 func TestChannelMonitorGroupBillingModeRequiresConsistentMatchingPrices(t *testing.T) {

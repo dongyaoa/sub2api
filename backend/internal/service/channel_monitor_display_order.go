@@ -155,11 +155,20 @@ func applyChannelMonitorDisplayOrder(views []*UserMonitorView, order ChannelMoni
 }
 
 func (s *ChannelMonitorService) ListUserViewWithDisplayOrder(ctx context.Context) ([]*UserMonitorView, ChannelMonitorDisplayOrder, error) {
+	runtime := ChannelMonitorRuntime{ShowCacheRate: true}
+	if s.settings != nil {
+		runtime = s.settings.GetChannelMonitorRuntime(ctx)
+	}
+	return s.ListUserViewForRuntime(ctx, runtime)
+}
+
+// ListUserViewForRuntime reuses the handler's settings snapshot for the whole request.
+func (s *ChannelMonitorService) ListUserViewForRuntime(ctx context.Context, runtime ChannelMonitorRuntime) ([]*UserMonitorView, ChannelMonitorDisplayOrder, error) {
 	order, err := s.GetDisplayOrder(ctx)
 	if err != nil {
 		return nil, ChannelMonitorDisplayOrder{}, err
 	}
-	views, err := s.listUserView(ctx)
+	views, err := s.listUserView(ctx, runtime.CacheRateVisible())
 	if err != nil {
 		return nil, ChannelMonitorDisplayOrder{}, err
 	}

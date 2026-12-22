@@ -1,5 +1,5 @@
 <template>
-  <div class="timeline w-full min-w-0" :class="{ compact }">
+  <div class="timeline w-full min-w-0" :class="{ compact, legacy }">
     <div class="timeline-info">
       <span v-if="!compact">{{ t('channelStatus.cards.timelineLabel', { n: length }) }}</span>
       <span class="flex flex-wrap items-center justify-center gap-x-1.5 tabular-nums" :title="lastCheckedTitle">
@@ -48,6 +48,7 @@ import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 const props = withDefaults(defineProps<{
   buckets?: MonitorTimelinePoint[]
   compact?: boolean
+  legacy?: boolean
   countdownSeconds?: number
   length?: number
   maintenance?: boolean
@@ -174,5 +175,15 @@ const displayBars = computed<Bar[]>(() => {
 
 .compact .timeline-bars {
   --bar-gap: 2.5px;
+}
+
+.legacy .timeline-bars {
+  height: 21px;
+  column-gap: 2px;
+}
+
+.legacy .timeline-info {
+  @apply text-[10px] leading-[15px] text-gray-400;
+  margin-bottom: 3px;
 }
 </style>

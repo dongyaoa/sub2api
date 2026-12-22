@@ -1,4 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MonitorDisplayOrder, MonitorTimelinePoint, UserMonitorView } from '@/api/channelMonitor'
 import { hslForPct } from '@/composables/useChannelMonitorFormat'
@@ -9,8 +10,13 @@ import ChannelStatusV1View from '../ChannelStatusV1View.vue'
 
 const api = vi.hoisted(() => ({ list: vi.fn(), status: vi.fn() }))
 vi.mock('@/api/channelMonitor', () => api)
+const publicSettings = reactive<{
+  channel_monitor_enabled: boolean
+  channel_monitor_use_legacy_ui?: boolean
+  channel_monitor_show_cache_rate?: boolean
+}>({ channel_monitor_enabled: true })
 vi.mock('@/stores/app', () => ({
-  useAppStore: () => ({ cachedPublicSettings: { channel_monitor_enabled: true }, showError: vi.fn() }),
+  useAppStore: () => ({ cachedPublicSettings: publicSettings, showError: vi.fn() }),
 }))
 vi.mock('vue-i18n', async () => ({
   ...await vi.importActual<typeof import('vue-i18n')>('vue-i18n'),
@@ -25,6 +31,8 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-09-19T01:00:00Z'))
   vi.resetAllMocks()
+  delete publicSettings.channel_monitor_use_legacy_ui
+  delete publicSettings.channel_monitor_show_cache_rate
   localStorage.clear()
 })
 afterEach(() => {
@@ -72,6 +80,64 @@ function availabilityColor(percent: number) {
 }
 
 describe('channel monitor cards', () => {
+  it('hides the cache gauge and its notice without hiding availability or the timeline', async () => {
+    publicSettings.channel_monitor_show_cache_rate = false
+    const wrapper = await mountView([{ ...monitor, group_cache_rate: 0.78 }])
+    expect(wrapper.find(cacheSelector).exists()).toBe(false)
+    expect(wrapper.find(cacheMeterSelector).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('channelStatus.cards.cacheAdjustment')
+    expect(wrapper.text()).not.toContain('channelStatus.cards.endpointLatency')
+    expect(wrapper.get(ringSelector).text()).toContain('99.37%')
+    expect(wrapper.findAll(barSelector)).toHaveLength(45)
+    publicSettings.channel_monitor_show_cache_rate = true
+    await flushPromises()
+    expect(wrapper.get(cacheSelector).text()).toBe('79.8%')
+    expect(wrapper.text()).toContain('channelStatus.cards.cacheAdjustment')
+  })
+
+  it('uses one legacy card per monitor and keeps the period, order and detail ID on a layout switch', async () => {
+    publicSettings.channel_monitor_use_legacy_ui = true
+    publicSettings.channel_monitor_show_cache_rate = true
+    const gemini: UserMonitorView = {
+      ...monitor, id: 17, provider: 'gemini', name: 'Gemini multi', primary_model: 'gemini-2.5-pro',
+      group_cache_rate: 0.7,
+      extra_models: [{ model: 'gemini-2.5-flash', status: 'operational', latency_ms: 42, timeline: [primaryCheck] }],
+    }
+    const wrapper = await mountView([monitor, gemini], {
+      group_order: ['other', 'openai', 'anthropic'], monitor_order: [gemini.id, monitor.id],
+    })
+    expect(wrapper.find('.legacy-hero').exists()).toBe(true)
+    expect(wrapper.find('.column-picker').exists()).toBe(false)
+    expect(wrapper.findAll('.legacy-card')).toHaveLength(2)
+    const first = wrapper.get('.legacy-card')
+    expect(first.text()).toContain(gemini.name)
+    expect(first.get('[data-testid="monitor-endpoint-latency"]').text()).toContain('789ms')
+    expect(first.get('.monitor-availability-value').text()).toContain('99.37%')
+    expect(first.findAll(barSelector)).toHaveLength(45)
+    expect(wrapper.text()).toContain('channelStatus.groups.healthSummary')
+    expect(wrapper.text()).not.toContain('channelStatus.cards.cacheAdjustment')
+    expect(wrapper.find(cacheSelector).exists()).toBe(false)
+    expect(wrapper.find(ringSelector).exists()).toBe(false)
+    await first.trigger('click')
+    expect(wrapper.getComponent(MonitorDetailDialog).props('monitorId')).toBe(17)
+    wrapper.getComponent(MonitorDetailDialog).vm.$emit('close')
+    api.status.mockImplementation(async (id: number) => ({
+      id, models: [{ model: id === 17 ? gemini.primary_model : monitor.primary_model, availability_15d: 93.25 }],
+    }))
+    await wrapper.getComponent(MonitorHero).findAll('button[aria-pressed]')[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.monitor-availability-value').text()).toContain('93.25%')
+    expect(api.status).toHaveBeenCalledTimes(2)
+    publicSettings.channel_monitor_use_legacy_ui = false
+    await flushPromises()
+    expect(wrapper.find('.legacy-card').exists()).toBe(false)
+    expect(wrapper.find('.column-picker').exists()).toBe(true)
+    expect(wrapper.findAllComponents(MonitorCard)).toHaveLength(3)
+    expect(wrapper.get(ringSelector).text()).toContain('93.25%')
+    expect(wrapper.getComponent(MonitorHero).props('window')).toBe('15d')
+    expect(api.status).toHaveBeenCalledTimes(2)
+  })
+
   it('remembers the local column limit without reloading monitor data', async () => {
     const items = Array.from({ length: 5 }, (_, index) => ({ ...monitor, id: index + 1 }))
     const wrapper = await mountView(items)

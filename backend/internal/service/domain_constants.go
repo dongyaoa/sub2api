@@ -529,6 +529,10 @@ const (
 	// fail-closed (only the literal "true" enables it). Admin endpoints always
 	// keep the full snapshots regardless of this flag.
 	SettingKeyChannelMonitorShowQuota = "channel_monitor_show_quota"
+
+	// These V1 display preferences are independent of the active/passive monitor mode.
+	SettingKeyChannelMonitorUseLegacyUI   = "channel_monitor_use_legacy_ui"
+	SettingKeyChannelMonitorShowCacheRate = "channel_monitor_show_cache_rate"
 	// SettingKeyChannelMonitorHideUserRanking hides the user ranking tab and
 	// /users payload from non-admin channel-monitor v2 viewers.
 	// Default false (keep the current ranking tab). Admin endpoints always keep it.

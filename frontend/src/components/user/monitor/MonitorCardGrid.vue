@@ -1,9 +1,14 @@
 <template>
-  <div class="monitor-layout space-y-5" :data-columns="columns">
-    <div v-if="loading && !items.length" class="monitor-grid" aria-busy="true">
+  <div
+    class="monitor-layout"
+    :class="legacy ? 'space-y-6' : 'space-y-5'"
+    :data-columns="legacy ? undefined : columns"
+  >
+    <div v-if="loading && !items.length" :class="legacy ? 'legacy-grid' : 'monitor-grid'" aria-busy="true">
       <div
-        v-for="i in 5"
+        v-for="i in (legacy ? 4 : 5)"
         :key="i"
+        :class="{ 'legacy-skeleton': legacy }"
         class="animate-pulse rounded-[20px] border border-gray-200/80 bg-white p-4 dark:border-dark-700 dark:bg-dark-800"
       >
         <div class="flex items-center gap-2.5">
@@ -38,14 +43,18 @@
             :aria-controls="`monitor-grid-${group.id}`"
             @click="toggleGroup(group.id)"
           >
-            <Icon v-if="group.provider === 'other'" name="grid" size="md" class="text-slate-500" />
+            <span v-if="legacy" class="legacy-icon" :class="[providerGradient(group.provider), providerTintClass(group.provider)]">
+              <Icon v-if="group.provider === 'other'" name="grid" size="sm" />
+              <ProviderIcon v-else :provider="group.provider" :size="19" />
+            </span>
+            <Icon v-else-if="group.provider === 'other'" name="grid" size="md" class="text-slate-500" />
             <ProviderIcon
               v-else
               :provider="group.provider"
               :size="24"
               :class="group.perRequest ? 'text-violet-500' : providerTintClass(group.provider)"
             />
-            <span class="text-base font-semibold tracking-tight text-gray-900 dark:text-gray-100">
+            <span class="font-semibold tracking-tight text-gray-900 dark:text-gray-100" :class="legacy ? 'text-sm' : 'text-base'">
               {{ group.perRequest ? providerLabel('gemini') : t(`channelStatus.groups.${group.provider}`) }}
             </span>
             <template v-if="group.perRequest">
@@ -56,7 +65,7 @@
                 {{ geminiLabel(group.perRequest) }}
               </span>
             </template>
-            <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+            <span class="text-xs tabular-nums text-slate-500 dark:text-slate-400" :class="{ 'legacy-count': legacy }">
               {{ group.perRequest ? t('channelStatus.groups.models', { count: group.items.length }) : group.items.length }}
             </span>
             <span v-if="group.perRequest" class="text-xs text-slate-500 dark:text-slate-400">
@@ -65,7 +74,7 @@
             <Icon :name="collapsed.has(group.id) ? 'chevronRight' : 'chevronDown'" size="xs" class="text-gray-400" />
           </button>
           <div class="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-            <span v-if="collapsed.has(group.id)">
+            <span v-if="legacy || collapsed.has(group.id)">
               {{ t('channelStatus.groups.healthSummary', { normal: group.stats.healthy, abnormal: group.stats.degraded + group.stats.failed }) }}
             </span>
             <span v-if="group.stats.stale" class="text-amber-700 dark:text-amber-400">
@@ -77,8 +86,8 @@
         <div
           v-show="!collapsed.has(group.id)"
           :id="`monitor-grid-${group.id}`"
-          class="monitor-grid"
-          :class="{
+          :class="legacy ? 'legacy-grid' : {
+            'monitor-grid': true,
             'model-grid': group.perRequest,
             'four-cards': group.items.length === 4,
             'small-group': !group.perRequest && group.items.length < 4,
@@ -89,6 +98,8 @@
             v-for="item in group.items"
             :key="`${item.id}:${item.primary_model}`"
             :item="item"
+            :legacy="legacy"
+            :show-cache-rate="showCacheRate"
             :model-card="!!group.perRequest"
             :window="window"
             :availability-value="resolveAvailability(item)"
@@ -111,7 +122,7 @@ import { useI18n } from 'vue-i18n'
 import type { MonitorDisplayGroup, MonitorDisplayOrder, UserMonitorView, UserMonitorDetail } from '@/api/channelMonitor'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
+import { providerGradient, useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import {
   groupMonitorItems, hasCacheRateAdjustment, modelAvailability, monitorCards, providerTintClass, summarizeMonitors,
   MODEL_TIMELINE_LENGTH, type MonitorColumns,
@@ -122,13 +133,15 @@ import ProviderIcon from './ProviderIcon.vue'
 const props = withDefaults(defineProps<{
   items: UserMonitorView[]
   columns?: MonitorColumns
+  legacy?: boolean
+  showCacheRate?: boolean
   window: '7d' | '15d' | '30d'
   countdownSeconds: number
   loading: boolean
   detailCache: Record<number, UserMonitorDetail>
   displayOrder?: MonitorDisplayOrder
   now?: number
-}>(), { now: () => Date.now() })
+}>(), { now: () => Date.now(), showCacheRate: true })
 const emit = defineEmits<{ (e: 'cardClick', item: UserMonitorView): void }>()
 const { t } = useI18n()
 const { providerLabel } = useChannelMonitorFormat()
@@ -143,10 +156,13 @@ interface Section {
 
 // Partition after sorting so the configured order survives in both sections.
 // The multi-model layout is a display convention, independent of billing rules.
-const sections = computed(() => {
+const sections = computed<Section[]>(() => {
+  const ordered = groupMonitorItems(props.items, props.displayOrder)
+  // The original page has one card per monitor. Extra models stay in the detail dialog.
+  if (props.legacy) return ordered.map(group => ({ ...group, provider: group.id }))
   const regular: Section[] = []
   const perRequest: Section[] = []
-  for (const group of groupMonitorItems(props.items, props.displayOrder)) {
+  for (const group of ordered) {
     const items: UserMonitorView[] = []
     for (const item of group.items) {
       const cards = monitorCards(item)
@@ -160,7 +176,7 @@ const sections = computed(() => {
   }
   return [...regular, ...perRequest]
 })
-const hasAdjustedRates = computed(() => sections.value.some(
+const hasAdjustedRates = computed(() => !props.legacy && props.showCacheRate && sections.value.some(
   section => !section.perRequest && section.items.some(item => hasCacheRateAdjustment(item.group_cache_rate)),
 ))
 const groups = computed(() => sections.value.map(section => ({
@@ -188,6 +204,45 @@ function resolveAvailability(item: UserMonitorView): number | null {
 <style scoped>
 .monitor-layout {
   container: monitor-layout / inline-size;
+}
+
+.legacy-icon {
+  @apply grid h-8 w-8 shrink-0 place-items-center rounded-xl ring-1 ring-black/5 dark:ring-white/10;
+}
+
+.legacy-count {
+  @apply rounded-md bg-white/60 px-1.5 py-0.5 text-[11px] dark:bg-dark-800;
+}
+
+.legacy-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(14px, 1.2cqw, 24px);
+  align-items: start;
+}
+
+.legacy-skeleton {
+  aspect-ratio: 1.46;
+  min-height: 248px;
+  padding: clamp(14px, 1.25cqw, 24px);
+}
+
+@container monitor-layout (min-width: 560px) {
+  .legacy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container monitor-layout (min-width: 840px) {
+  .legacy-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container monitor-layout (min-width: 1080px) {
+  .legacy-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .monitor-grid {

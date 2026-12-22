@@ -118,6 +118,49 @@ func TestSettingService_ChannelMonitorHideThroughputDefaultsToPrivate(t *testing
 	}
 }
 
+func TestSettingService_ChannelMonitorPresentation(t *testing.T) {
+	ctx := context.Background()
+	repo := &forwardedIPMigrationRepoStub{values: map[string]string{}}
+	require.NoError(t, NewSettingService(repo, &config.Config{}).InitializeDefaultSettings(ctx))
+	require.Equal(t, "false", repo.values[SettingKeyChannelMonitorUseLegacyUI])
+	require.Equal(t, "true", repo.values[SettingKeyChannelMonitorShowCacheRate])
+
+	for _, tc := range []struct {
+		name                       string
+		settings                   map[string]string
+		legacy, showCache, visible bool
+	}{
+		{"existing installation", nil, false, true, true},
+		{"legacy, retained preference", map[string]string{SettingKeyChannelMonitorUseLegacyUI: "true"}, true, true, false},
+		{"modern, disabled", map[string]string{SettingKeyChannelMonitorShowCacheRate: "false"}, false, false, false},
+		{"legacy, disabled", map[string]string{SettingKeyChannelMonitorUseLegacyUI: "true", SettingKeyChannelMonitorShowCacheRate: "false"}, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewSettingService(&settingPublicRepoStub{values: tc.settings}, &config.Config{})
+			settings := svc.parseSettings(tc.settings)
+			require.Equal(t, tc.legacy, settings.ChannelMonitorUseLegacyUI)
+			require.Equal(t, tc.showCache, settings.ChannelMonitorShowCacheRate)
+
+			public, err := svc.GetPublicSettings(ctx)
+			require.NoError(t, err)
+			require.Equal(t, tc.legacy, public.ChannelMonitorUseLegacyUI)
+			require.Equal(t, tc.showCache, public.ChannelMonitorShowCacheRate)
+			injected, err := svc.GetPublicSettingsForInjection(ctx)
+			require.NoError(t, err)
+			payload := injected.(*PublicSettingsInjectionPayload)
+			require.Equal(t, tc.legacy, payload.ChannelMonitorUseLegacyUI)
+			require.Equal(t, tc.showCache, payload.ChannelMonitorShowCacheRate)
+
+			runtime := svc.GetChannelMonitorRuntime(ctx)
+			require.Equal(t, tc.legacy, runtime.UseLegacyUI)
+			require.Equal(t, tc.showCache, runtime.ShowCacheRate)
+			require.Equal(t, tc.visible, runtime.CacheRateVisible())
+			require.True(t, runtime.ActiveProbesAllowed())
+			require.False(t, runtime.PassiveAggregationAllowed())
+		})
+	}
+}
+
 func TestSettingService_ChannelMonitorShowQuotaFailsClosed(t *testing.T) {
 	// 缺省（迁移插入 'false' / 老库无行）一律不展示。
 	missingRuntime := NewSettingService(&settingPublicRepoStub{values: map[string]string{}}, &config.Config{}).GetChannelMonitorRuntime(context.Background())
