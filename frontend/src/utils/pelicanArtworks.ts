@@ -10,7 +10,7 @@ export function retainedPelicanArtworks<T extends ArtworkRun>(plan: { latest_run
   const completed: T[] = []
   const seen = new Set<number>()
   function retain(run: T) {
-    if (run.test_kind === 'candy' || (run.status !== 'succeeded' && run.status !== 'failed') || seen.has(run.id)) return
+    if ((run.test_kind && run.test_kind !== 'pelican') || (run.status !== 'succeeded' && run.status !== 'failed') || seen.has(run.id)) return
     seen.add(run.id)
     completed.push(run)
   }

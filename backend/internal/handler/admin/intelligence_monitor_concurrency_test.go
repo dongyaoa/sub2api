@@ -37,11 +37,11 @@ func TestIntelligenceConcurrencyHandlerValidatesCompleteIntegerLimits(t *testing
 	router.GET("/concurrency", h.GetConcurrency)
 	router.PUT("/concurrency", h.UpdateConcurrency)
 	for _, body := range []string{
-		`{}`, `null`, `{"max_concurrency":8}`, `{"candy_max_concurrency":4}`,
-		`{"max_concurrency":null,"candy_max_concurrency":4}`, `{"max_concurrency":8,"candy_max_concurrency":null}`,
-		`{"max_concurrency":0,"candy_max_concurrency":4}`, `{"max_concurrency":-1,"candy_max_concurrency":4}`,
-		`{"max_concurrency":257,"candy_max_concurrency":4}`, `{"max_concurrency":8,"candy_max_concurrency":129}`,
-		`{"max_concurrency":8.5,"candy_max_concurrency":4}`, `{"max_concurrency":"8","candy_max_concurrency":4}`,
+		`{}`, `null`, `{"max_concurrency":8}`, `{"fingerprint_max_concurrency":4}`,
+		`{"max_concurrency":null,"fingerprint_max_concurrency":4}`, `{"max_concurrency":8,"fingerprint_max_concurrency":null}`,
+		`{"max_concurrency":0,"fingerprint_max_concurrency":4}`, `{"max_concurrency":-1,"fingerprint_max_concurrency":4}`,
+		`{"max_concurrency":257,"fingerprint_max_concurrency":4}`, `{"max_concurrency":8,"fingerprint_max_concurrency":129}`,
+		`{"max_concurrency":8.5,"fingerprint_max_concurrency":4}`, `{"max_concurrency":"8","fingerprint_max_concurrency":4}`,
 	} {
 		out := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPut, "/concurrency", strings.NewReader(body))
@@ -55,8 +55,8 @@ func TestIntelligenceConcurrencyHandlerValidatesCompleteIntegerLimits(t *testing
 	require.Equal(t, http.StatusOK, get.Code)
 	require.Equal(t, "no-store", get.Header().Get("Cache-Control"))
 	require.Contains(t, get.Body.String(), `"max_concurrency":8`)
-	require.Contains(t, get.Body.String(), `"candy_max_concurrency":4`)
-	for _, body := range []string{`{"max_concurrency":256,"candy_max_concurrency":128}`, `{"max_concurrency":1,"candy_max_concurrency":1}`} {
+	require.Contains(t, get.Body.String(), `"fingerprint_max_concurrency":4`)
+	for _, body := range []string{`{"max_concurrency":256,"fingerprint_max_concurrency":128}`, `{"max_concurrency":1,"fingerprint_max_concurrency":1}`} {
 		out := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPut, "/concurrency", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

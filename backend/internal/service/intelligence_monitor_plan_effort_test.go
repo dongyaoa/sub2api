@@ -17,7 +17,7 @@ func TestIntelligencePlanReasoningEffortSnapshots(t *testing.T) {
 	plan, err := svc.SavePlan(ctx, 0, 1, IntelligenceMonitorInput{Name: &name, Endpoint: &endpoint, APIKey: &key})
 	require.NoError(t, err)
 	require.Equal(t, "high", plan.ReasoningEffort)
-	plan.ID, plan.Enabled, plan.CandyEnabled = 1, true, true
+	plan.ID, plan.Enabled, plan.FingerprintEnabled = 1, true, true
 	repo.plan = plan
 	for _, level := range []string{"low", "medium", "high", "xhigh", "max"} {
 		p, err := svc.SavePlan(ctx, plan.ID, 1, IntelligenceMonitorInput{ReasoningEffort: &level})
@@ -25,7 +25,7 @@ func TestIntelligencePlanReasoningEffortSnapshots(t *testing.T) {
 		require.Equal(t, level, p.ReasoningEffort)
 		repo.plan = p
 		for _, scheduled := range []bool{false, true} {
-			for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+			for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 				run, err := svc.enqueueTest(ctx, p.ID, scheduled, kind)
 				require.NoError(t, err)
 				require.Equal(t, level, run.ReasoningEffort)

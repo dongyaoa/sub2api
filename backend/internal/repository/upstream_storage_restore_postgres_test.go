@@ -11,14 +11,16 @@ import (
 
 func TestUpstreamStorageRestorePostgresPreservesArchiveBoundariesAndWorks(t *testing.T) {
 	db, ctx, _ := upstreamStorageTestDB(t)
-	for _, file := range []string{"245_intelligence_monitor.sql", "246_intelligence_monitor_oauth.sql", "251_upstream_manual_order.sql", "257_intelligence_candy_monitor.sql", "258_intelligence_candy_schedule.sql", "259_intelligence_local_key_ownership.sql", "262_intelligence_monitor_models.sql"} {
+	_, err := db.ExecContext(ctx, `CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMPTZ)`)
+	require.NoError(t, err)
+	for _, file := range []string{"245_intelligence_monitor.sql", "246_intelligence_monitor_oauth.sql", "251_upstream_manual_order.sql", "257_intelligence_candy_monitor.sql", "258_intelligence_candy_schedule.sql", "259_intelligence_local_key_ownership.sql", "260_intelligence_candy_grading_version.sql", "261_intelligence_candy_fingerprint.sql", "262_intelligence_monitor_models.sql", "294_intelligence_monitor_fingerprint.sql"} {
 		body, err := migrations.FS.ReadFile(file)
 		require.NoError(t, err)
 		_, err = db.ExecContext(ctx, string(body))
 		require.NoError(t, err, file)
 	}
 	fingerprint := upstreamRestoreAccountFingerprint("openai", "https://example.com/v1", "bound-key")
-	_, err := db.ExecContext(ctx, `UPDATE upstream_targets SET api_key_fingerprint=$1 WHERE id=1`, fingerprint)
+	_, err = db.ExecContext(ctx, `UPDATE upstream_targets SET api_key_fingerprint=$1 WHERE id=1`, fingerprint)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO upstream_targets(id,supplier_id,name,provider,endpoint,api_key_encrypted,api_key_fingerprint,enabled,deleted_at) VALUES
 (4,1,'Earlier standalone archive','openai','https://older.example.com','older-cipher','older-fingerprint',FALSE,NOW()-INTERVAL '1 day');
@@ -60,7 +62,7 @@ INSERT INTO intelligence_monitor_runs(plan_id,plan_name,status,trigger,model,rea
 	require.Equal(t, int64(1), count(`SELECT COUNT(*) FROM upstream_targets WHERE id=4 AND deleted_at IS NOT NULL`), "an earlier independently archived group must remain archived")
 	require.Equal(t, int64(1), count(`SELECT COUNT(*) FROM upstream_account_bindings WHERE target_id=1 AND account_id=10 AND valid_until=$1`, archiveAt), "the old financial interval remains closed")
 	require.Equal(t, int64(1), count(`SELECT COUNT(*) FROM upstream_account_bindings WHERE target_id=1 AND account_id=10 AND valid_until IS NULL AND valid_from>$1`, archiveAt), "restored binding starts a new financial interval")
-	require.Equal(t, int64(1), count(`SELECT COUNT(*) FROM intelligence_monitor_plans WHERE id=21 AND deleted_at IS NULL AND NOT enabled AND next_run_at IS NULL AND candy_next_run_at IS NULL`))
+	require.Equal(t, int64(1), count(`SELECT COUNT(*) FROM intelligence_monitor_plans WHERE id=21 AND deleted_at IS NULL AND NOT enabled AND next_run_at IS NULL AND fingerprint_next_run_at IS NULL`))
 	result, err = repo.RestoreStorage(ctx, service.UpstreamStorageRestoreInput{Kind: "intelligence", ID: 23})
 	require.NoError(t, err)
 	require.Equal(t, &service.UpstreamStorageRestoreResult{PlansRestored: 1, RequiresConfiguration: true}, result)

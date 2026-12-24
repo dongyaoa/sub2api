@@ -24,14 +24,16 @@ func (r *intelligenceExecutionBindingStub) IntelligenceExecutionBinding(_ contex
 	return r.result, r.err
 }
 func TestIntelligenceExecutionBindingUsesExactAttemptAndPersistsWithBothKinds(t *testing.T) {
-	for _, kind := range []string{IntelligenceMonitorTestCandy, IntelligenceMonitorTestPelican} {
+	for _, kind := range []string{IntelligenceMonitorTestFingerprint, IntelligenceMonitorTestPelican} {
 		t.Run(kind, func(t *testing.T) {
 			at := time.Date(2026, 9, 27, 9, 0, 0, 123000000, time.UTC)
 			repo := &intelligenceExecutionBindingStub{result: map[string]any{"execution_binding_status": "matched", "execution_supplier_name": "Historical supplier"}}
 			svc := NewIntelligenceMonitorService(repo, nil, nil, nil, nil, nil, nil)
-			run := &IntelligenceMonitorRun{TestKind: kind, SourceType: "local_group", RawText: "21", SourceSnapshot: map[string]any{"execution_account_id": int64(42), "execution_started_at": at.Format(time.RFC3339Nano), "execution_account_name": "Account used", "execution_source_status": "completed"}}
+			run := &IntelligenceMonitorRun{TestKind: kind, SourceType: "local_group", RawText: "OK", SourceSnapshot: map[string]any{"execution_account_id": int64(42), "execution_started_at": at.Format(time.RFC3339Nano), "execution_account_name": "Account used", "execution_source_status": "completed"}}
 			if kind == IntelligenceMonitorTestPelican {
 				run.RawText = "<html><svg></svg></html>"
+			} else {
+				run.Fingerprint = &IntelligenceFingerprint{Verdict: "unknown", Reason: "insufficient_samples"}
 			}
 			svc.finishIntelligenceRun(run)
 			require.Equal(t, int64(42), repo.accountID)

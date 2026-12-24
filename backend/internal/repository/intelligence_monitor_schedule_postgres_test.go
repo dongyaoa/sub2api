@@ -5,176 +5,116 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
-	"github.com/Wei-Shaw/sub2api/migrations"
 	"github.com/stretchr/testify/require"
 )
 
-func TestIntelligenceCandyScheduleMigrationPostgresPreservesIndependentState(t *testing.T) {
-	db, ctx := intelligenceMonitorTestDB(t)
-	_, err := db.ExecContext(ctx, `ALTER TABLE intelligence_monitor_plans DROP COLUMN candy_interval_seconds,DROP COLUMN candy_last_run_at,DROP COLUMN candy_next_run_at;
-INSERT INTO intelligence_monitor_plans(id,name,source_type,created_by,enabled,candy_enabled,next_run_at,deleted_at) VALUES
-(1,'Enabled','external',1,TRUE,TRUE,'2026-10-01T00:00:00Z',NULL),
-(2,'Paused','external',1,FALSE,TRUE,NULL,NULL),
-(3,'Candy off','external',1,TRUE,FALSE,'2026-10-01T00:00:00Z',NULL),
-(4,'Running candy','external',1,TRUE,TRUE,NULL,NULL),
-(5,'Archived','external',1,FALSE,TRUE,NULL,NOW());
-INSERT INTO intelligence_monitor_runs(plan_id,plan_name,status,trigger,model,reasoning_effort,prompt,source_type,source_name,source_endpoint,api_mode,timeout_seconds,test_kind,finished_at,html,raw_text)
-VALUES(1,'Enabled','succeeded','manual','m','high','original question','external','source','','responses',600,'candy','2026-09-27T00:00:00Z','','original explanation'),
-(4,'Running candy','running','scheduled','m','high','question','external','source','','responses',600,'candy',NULL,'','')`)
-	require.NoError(t, err)
-	body, err := migrations.FS.ReadFile("258_intelligence_candy_schedule.sql")
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, string(body))
-	require.NoError(t, err)
-	repo := &intelligenceMonitorRepository{db: db}
-	first, err := repo.GetPlan(ctx, 1)
-	require.NoError(t, err)
-	require.Equal(t, 180, first.CandyIntervalSeconds)
-	require.NotNil(t, first.CandyNextRunAt)
-	require.Equal(t, time.Date(2026, 9, 27, 0, 0, 0, 0, time.UTC), first.CandyLastRunAt.UTC())
-	require.Equal(t, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), first.NextRunAt.UTC())
-	for _, id := range []int64{2, 3} {
-		plan, err := repo.GetPlan(ctx, id)
-		require.NoError(t, err)
-		require.Nil(t, plan.CandyNextRunAt)
-	}
-	running, err := repo.GetPlan(ctx, 4)
-	require.NoError(t, err)
-	require.Nil(t, running.CandyNextRunAt, "running candy keeps its consumed schedule")
-	require.NotNil(t, running.NextRunAt, "decoupling unblocks an artwork countdown held by the old shared scheduler")
-	var archivedNext *time.Time
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT candy_next_run_at FROM intelligence_monitor_plans WHERE id=5`).Scan(&archivedNext))
-	require.Nil(t, archivedNext)
-	// Reapplication must preserve a configured cadence and both countdowns.
-	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET candy_interval_seconds=900,candy_next_run_at='2026-10-02T00:00:00Z' WHERE id=1`)
-	require.NoError(t, err)
-	var before, after string
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(p) ORDER BY id)::text FROM intelligence_monitor_plans p`).Scan(&before))
-	_, err = db.ExecContext(ctx, string(body))
-	require.NoError(t, err)
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(p) ORDER BY id)::text FROM intelligence_monitor_plans p`).Scan(&after))
-	require.JSONEq(t, before, after)
-	detail, err := repo.GetRun(ctx, 1)
-	require.NoError(t, err)
-	require.Equal(t, "original question", detail.Prompt)
-	require.Equal(t, "original explanation", detail.RawText)
-	for _, interval := range []int{180, 300, 600, 900} {
-		_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET candy_interval_seconds=$1 WHERE id=1`, interval)
-		require.NoError(t, err)
-	}
-	for _, interval := range []int{0, 179, 181, 301, 901} {
-		_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET candy_interval_seconds=$1 WHERE id=1`, interval)
-		require.Error(t, err, "database rejects unsupported candy interval %d", interval)
-	}
-}
-
-func TestIntelligenceCandySchedulePostgresEditsPreserveOtherCountdown(t *testing.T) {
+func TestIntelligenceFingerprintSchedulePostgresEditsPreserveOtherCountdown(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
-	plan := candyRepositoryPlan(t, ctx, repo, "Independent edits", true, true)
-	_, err := db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET next_run_at=NOW()+INTERVAL '2 hours',candy_next_run_at=NOW()+INTERVAL '3 hours' WHERE id=$1`, plan.ID)
+	plan := fingerprintRepositoryPlan(t, ctx, repo, "Independent edits", true, true)
+	_, err := db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET next_run_at=NOW()+INTERVAL '2 hours',fingerprint_next_run_at=NOW()+INTERVAL '3 hours' WHERE id=$1`, plan.ID)
 	require.NoError(t, err)
 	plan, err = repo.GetPlan(ctx, plan.ID)
 	require.NoError(t, err)
-	originalPelican, originalCandy := *plan.NextRunAt, *plan.CandyNextRunAt
+	originalPelican, originalFingerprint := *plan.NextRunAt, *plan.FingerprintNextRunAt
 	plan.Name = "Renamed"
 	require.NoError(t, repo.SavePlan(ctx, plan))
 	require.Equal(t, originalPelican, *plan.NextRunAt)
-	require.Equal(t, originalCandy, *plan.CandyNextRunAt, "metadata edits preserve both timers")
-	plan.CandyIntervalSeconds = 600
+	require.Equal(t, originalFingerprint, *plan.FingerprintNextRunAt, "metadata edits preserve both timers")
+	plan.FingerprintIntervalSeconds = 600
 	beforeEdit := time.Now()
 	require.NoError(t, repo.SavePlan(ctx, plan))
 	require.Equal(t, originalPelican, *plan.NextRunAt)
-	require.WithinDuration(t, beforeEdit.Add(600*time.Second), *plan.CandyNextRunAt, 3*time.Second)
-	candyNext := *plan.CandyNextRunAt
+	require.WithinDuration(t, beforeEdit.Add(600*time.Second), *plan.FingerprintNextRunAt, 3*time.Second)
+	fingerprintNext := *plan.FingerprintNextRunAt
 	plan.IntervalSeconds = 123
 	beforeEdit = time.Now()
 	require.NoError(t, repo.SavePlan(ctx, plan))
 	require.WithinDuration(t, beforeEdit.Add(123*time.Second), *plan.NextRunAt, 3*time.Second)
-	require.Equal(t, candyNext, *plan.CandyNextRunAt)
+	require.Equal(t, fingerprintNext, *plan.FingerprintNextRunAt)
 	pelicanNext := *plan.NextRunAt
-	plan.CandyEnabled = false
+	plan.FingerprintEnabled = false
 	require.NoError(t, repo.SavePlan(ctx, plan))
-	require.Nil(t, plan.CandyNextRunAt)
-	require.Equal(t, pelicanNext, *plan.NextRunAt, "disabling candy does not move the artwork schedule")
-	plan.CandyEnabled = true
+	require.Nil(t, plan.FingerprintNextRunAt)
+	require.Equal(t, pelicanNext, *plan.NextRunAt, "disabling fingerprint does not move the artwork schedule")
+	plan.FingerprintEnabled = true
 	require.NoError(t, repo.SavePlan(ctx, plan))
-	require.NotNil(t, plan.CandyNextRunAt)
+	require.NotNil(t, plan.FingerprintNextRunAt)
 	require.Equal(t, pelicanNext, *plan.NextRunAt)
 	plan.Enabled = false
 	require.NoError(t, repo.SavePlan(ctx, plan))
 	require.Nil(t, plan.NextRunAt)
-	require.Nil(t, plan.CandyNextRunAt)
+	require.Nil(t, plan.FingerprintNextRunAt)
 	plan.Enabled = true
 	require.NoError(t, repo.SavePlan(ctx, plan))
 	require.NotNil(t, plan.NextRunAt)
-	require.NotNil(t, plan.CandyNextRunAt)
+	require.NotNil(t, plan.FingerprintNextRunAt)
 }
 
-func TestIntelligenceCandySchedulePostgresSerialDueWorkNeverAccumulates(t *testing.T) {
+func TestIntelligenceFingerprintSchedulePostgresSerialDueWorkNeverAccumulates(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
-	plan := candyRepositoryPlan(t, ctx, repo, "Serial independent schedules", true, true)
+	plan := fingerprintRepositoryPlan(t, ctx, repo, "Serial independent schedules", true, true)
 	due, err := repo.DuePlanIDs(ctx, 10)
 	require.NoError(t, err)
 	require.Equal(t, []int64{plan.ID}, due)
-	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET candy_next_run_at=NOW()+INTERVAL '1 hour' WHERE id=$1`, plan.ID)
+	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET fingerprint_next_run_at=NOW()+INTERVAL '1 hour' WHERE id=$1`, plan.ID)
 	require.NoError(t, err)
-	candyDue, err := repo.DueCandyPlanIDs(ctx, 10)
+	fingerprintDue, err := repo.DueFingerprintPlanIDs(ctx, 10)
 	require.NoError(t, err)
-	require.Empty(t, candyDue)
-	require.NoError(t, repo.Enqueue(ctx, candyRepositoryRun(plan, "pelican"), true))
+	require.Empty(t, fingerprintDue)
+	require.NoError(t, repo.Enqueue(ctx, fingerprintRepositoryRun(plan, "pelican"), true))
 	artwork, err := repo.ClaimNext(ctx, "artwork-worker")
 	require.NoError(t, err)
 	require.NotNil(t, artwork)
-	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET candy_next_run_at=NOW() WHERE id=$1`, plan.ID)
+	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET fingerprint_next_run_at=NOW() WHERE id=$1`, plan.ID)
 	require.NoError(t, err)
-	candyDue, err = repo.DueCandyPlanIDs(ctx, 10)
+	fingerprintDue, err = repo.DueFingerprintPlanIDs(ctx, 10)
 	require.NoError(t, err)
-	require.Equal(t, []int64{plan.ID}, candyDue, "a running artwork does not block scheduling candy")
-	require.NoError(t, repo.Enqueue(ctx, candyRepositoryRun(plan, "candy"), true))
+	require.Equal(t, []int64{plan.ID}, fingerprintDue, "a running artwork does not block scheduling fingerprint")
+	require.NoError(t, repo.Enqueue(ctx, fingerprintRepositoryRun(plan, "fingerprint"), true))
 	for range 3 {
-		candyDue, err = repo.DueCandyPlanIDs(ctx, 10)
+		fingerprintDue, err = repo.DueFingerprintPlanIDs(ctx, 10)
 		require.NoError(t, err)
-		require.Empty(t, candyDue)
-		require.Error(t, repo.Enqueue(ctx, candyRepositoryRun(plan, "candy"), true))
+		require.Empty(t, fingerprintDue)
+		require.Error(t, repo.Enqueue(ctx, fingerprintRepositoryRun(plan, "fingerprint"), true))
 	}
 	var count int
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM intelligence_monitor_runs WHERE plan_id=$1 AND test_kind='candy'`, plan.ID).Scan(&count))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM intelligence_monitor_runs WHERE plan_id=$1 AND test_kind='fingerprint'`, plan.ID).Scan(&count))
 	require.Equal(t, 1, count)
-	next, err := repo.ClaimNext(ctx, "blocked-candy-worker")
+	next, err := repo.ClaimNext(ctx, "blocked-fingerprint-worker")
 	require.NoError(t, err)
 	require.Nil(t, next)
 	// The global switch pauses future schedules but preserves queued work.
 	plan.Enabled, plan.AllowWhileBusy = false, true
 	require.NoError(t, repo.SavePlan(ctx, plan))
 	require.Nil(t, plan.NextRunAt)
-	require.Nil(t, plan.CandyNextRunAt)
+	require.Nil(t, plan.FingerprintNextRunAt)
 	artwork.Status = "failed"
 	require.NoError(t, repo.CompleteRun(ctx, artwork))
-	next, err = repo.ClaimNext(ctx, "paused-candy-worker")
+	next, err = repo.ClaimNext(ctx, "paused-fingerprint-worker")
 	require.NoError(t, err)
 	require.NotNil(t, next)
-	require.Equal(t, "candy", next.TestKind)
+	require.Equal(t, "fingerprint", next.TestKind)
 	next.Status = "failed"
 	require.NoError(t, repo.CompleteRun(ctx, next))
 	plan, err = repo.GetPlan(ctx, plan.ID)
 	require.NoError(t, err)
 	require.Nil(t, plan.NextRunAt)
-	require.Nil(t, plan.CandyNextRunAt, "completion cannot resume a paused plan")
+	require.Nil(t, plan.FingerprintNextRunAt, "completion cannot resume a paused plan")
 	require.NotNil(t, plan.LastRunAt)
-	require.NotNil(t, plan.CandyLastRunAt)
+	require.NotNil(t, plan.FingerprintLastRunAt)
 	plan.Enabled, plan.AllowWhileBusy = true, false
 	require.NoError(t, repo.SavePlan(ctx, plan))
 	require.NotNil(t, plan.NextRunAt)
-	require.NotNil(t, plan.CandyNextRunAt)
+	require.NotNil(t, plan.FingerprintNextRunAt)
 	require.NoError(t, repo.ArchivePlan(ctx, plan.ID))
 	var active bool
-	var artworkNext, candyNext *time.Time
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT enabled,next_run_at,candy_next_run_at FROM intelligence_monitor_plans WHERE id=$1`, plan.ID).Scan(&active, &artworkNext, &candyNext))
+	var artworkNext, fingerprintNext *time.Time
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT enabled,next_run_at,fingerprint_next_run_at FROM intelligence_monitor_plans WHERE id=$1`, plan.ID).Scan(&active, &artworkNext, &fingerprintNext))
 	require.False(t, active)
 	require.Nil(t, artworkNext)
-	require.Nil(t, candyNext)
+	require.Nil(t, fingerprintNext)
 }
 
 func TestIntelligenceBorrowedKeyPostgresSurvivesRebindArchiveAndPurge(t *testing.T) {

@@ -13,10 +13,10 @@
 | 余额和倍率 | Sub2API / New API 上游余额、配额、订阅额度与有效倍率同步；共享钱包按标识及币种去重；失效凭据快照隔离；后台同步与手动刷新。 |
 | 经营数据 | 仅统计当天业务请求与 Token、站内用户消费、上游实际消费及利润；分组与账目只展示今日汇总；导入账号时补齐当天保留的使用记录，后续按绑定区间固化归属；清理普通使用日志后继续保留独立账本。 |
 | 智商监控 | 通过 OpenAI Responses / Chat Completions 生成鹈鹕 HTML 动画，可选 GPT-6 Astra、GPT-6.1 Sol、GPT-6.2 Astra、GPT-6.2 Sol 和 GPT-6.3 Astra。上游 Key 与外部地址还可通过 Anthropic Messages 使用 Claude。支持超时、定时间隔、排序、启停、历史作品和单作品删除。 |
-| 糖果测试 | 独立开关、间隔和并发池；结果记录条、评分及原始回复；旧结果本地重评；最近 60 条保留。 |
+| 模型指纹监测 | 在智商监控计划中按需启用。独立设置周期和并发，展示最近 60 轮、请求模型、候选排名、库内置信度及采样情况。 |
 | OAuth 监控 | 指定真实 OpenAI OAuth 账号执行；复用 Token 刷新、代理和并发限制；账号状态与当前分组；同账号同模型去重；周限额冷却及恢复；永久删除及删除账号时清理关联计划。 |
 | 站内监控 | 选择管理员已有有效密钥，或自动创建专用回环监控密钥；经过正常鉴权、路由和计费；记录实际执行账号与上游来源；用户展示配置。 |
-| 账号管理 → 监控 | OAuth 账号复用 OAuth 计划与作品。API Key 账号复用现有上游绑定或匹配目标，支持幂等接入、状态、倍率、站内消费、上游实扣与可核对的今日利润。OpenAI 账号展示鹈鹕和糖果，Anthropic API Key 账号也可接入鹈鹕监测。 |
+| 账号管理 → 监控 | OAuth 账号复用 OAuth 计划与作品。API Key 账号复用现有上游绑定或匹配目标，支持幂等接入、状态、倍率、站内消费、上游实扣与可核对的今日利润。OpenAI 和 Anthropic API Key 账号可通过关联计划查看鹈鹕作品和模型指纹。 |
 | 用户端鹈鹕监测 | 管理员开启后展示选中的站内计划，支持标题、说明、公告和隐藏失败作品。用户按分组权限只读查看作品和动画，接口只返回公开展示数据。搜索框旁展示默认绘图题目，支持按分组名、模型名或模型 ID 搜索。每张卡片显示任务自身的模型，例如 GPT-6.2 Astra。 |
 | 存储与调度 | 检测历史、余额快照和作品保留策略；成本汇总保留；归档与永久清理；数据库租约、多实例并发上限、后台工作队列；服务启动和关停接入。 |
 
@@ -24,11 +24,27 @@
 
 添加或编辑上游 Key 分组时，已有账号候选由服务端按该上游网址及显式配置的 API 地址筛选，再搜索和分页，不依赖上游是否已有分组。按协议、域名和端口确定站点，忽略 `/v1` 等路径及默认端口差异；不同子域、非默认端口不会混入。候选接口只返回账号标识、名称、协议和 API 地址，不返回 Key 或用量数据；未配置有效网址时返回空列表。
 
-Key 分组绑定现有 API Key 账号后，可用性检测、模型获取、消费余额与倍率同步（包括强制同步）动态继承账号管理中的当前出口代理；使用该分组的智商监控（鹈鹕与糖果）同样继承。已建立的绑定无需重新添加分组。HTTP / HTTPS / SOCKS5H 代理负责上游域名解析，代理地址可以是管理员配置的本地出口服务。请求仍检查上游 URL、拒绝私网字面地址及已知元数据主机，并禁止重定向转发密钥。没有代理配置的账号使用原直连方式；配置代理但不可用时明确报错，不自动改走直连。
+Key 分组绑定现有 API Key 账号后，可用性检测、模型获取、消费余额与倍率同步（包括强制同步）动态继承账号管理中的当前出口代理；该分组的鹈鹕绘制和指纹监测同样继承这些设置。已建立的绑定无需重新添加分组。HTTP / HTTPS / SOCKS5H 代理负责上游域名解析，代理地址可以是管理员配置的本地出口服务。请求仍检查上游 URL、拒绝私网字面地址及已知元数据主机，并禁止重定向转发密钥。没有代理配置的账号使用原直连方式；配置代理但不可用时明确报错，不自动改走直连。
 
 每次执行核对绑定账号的协议、地址和 API Key，代理信息仅在服务端本次请求中使用，不复制到分组或作品记录。账号更换代理后下一次执行自动使用新配置；代理池按账号现有可用节点选择规则运行。一个 Key 分组绑定多个账号时，代理配置须一致，否则提示冲突。引用已有分组的独立监控继承来源绑定，来源归档、失效或凭据变化时不再借用旧代理。智商任务还会核对入队时的地址与 Key，避免把旧任务凭据发送到变化后的来源；本站分组与 OAuth 继续使用它们原有的账号调度路线。
 
 监控中心添加监控时，可选择已有上游 Key 分组，自动填入地址与协议，由服务端读取分组 Key；检测模型、间隔和启停独立设置。New API 监控持续复用来源分组的站点授权，站点授权更新或清除时同步生效，不需要重复填写令牌。独立监控不绑定业务账号、不重复导入收入；手工修改地址、协议、Key 或取消复用后解除来源，可自行配置。卡片显示对应平台图标和最近 45 次记录，按可用宽度排列；完整检测历史仍按存储保留策略保存。
+
+## 模型指纹监测
+
+在「上游中心 → 智商监控」新建或编辑计划，打开「启用模型指纹监测」，选择间隔并保存。新计划和升级后的已有计划默认关闭指纹监测。启用后可在计划卡片点击「立即检测」。只想手动检测时，保留指纹开关并关闭计划的定时检测。开启定时后，鹈鹕绘制和指纹监测按各自周期执行，同一计划的两种任务可同时运行，同种任务不会重叠。
+
+**每轮最多发出 3 次可能计费的模型请求。** 服务端用计划中的模型、来源和思考强度依次请求不同的整数序列，每次要求生成 292–332 个整数，3 次请求共用计划的单轮超时时间。指纹采样不使用自定义鹈鹕提示词或渠道提示词。计划卡片的记录条每格代表一轮，点击可核对请求模型、候选排名、每个样本的目标数和解析数。普通用户的鹈鹕页面不展示指纹数据。
+
+比较在本地完成，使用 [Dubias 指纹库](https://lm.ikale.io/#/library) 和官方 Go SDK v0.4.0。当前内嵌的检测器基于 2026-12-22 的 89 个模型、4,285 条样本构建。运行时无需把密钥或模型回复发给指纹库网站。库内置信度反映样本在已收录候选中的统计匹配程度，不能证明上游实际使用的模型。
+
+| 结果 | 如何解读 |
+| --- | --- |
+| 指纹一致 | 3 份样本有效，首位候选的库内置信度至少为 80%，且可以唯一对应请求模型。 |
+| 指纹不一致 | 通过相同的有效性和置信度检查后，首位候选指向其他模型。建议复测，再核对模型映射和实际执行渠道。 |
+| 同组命中，版本未区分 | `gpt-6-astra` 与 `gpt-6.1-sol` 共用一组指纹。命中该组只能确认组别，无法分辨这两个版本。 |
+| 证据不足 | 任一样本的解析数不足目标的 55%、样本重复、执行账号混用、请求模型未入库、置信度低于 80% 或缺少校准数据时，均不判断一致性。 |
+| 请求失败 | 本轮请求未能完成。先查看错误详情，检查来源、额度和超时设置。 |
 
 ## 财务口径
 
@@ -69,8 +85,13 @@ New API Key 分组在「智商监控」旁提供「强制同步」，调用管�
 | 管理员上游中心 | `/admin/upstreams` |
 | 用户端鹈鹕监测 | `/pelican-monitor` |
 | 上游管理、财务、存储、账号投影 | `/api/v1/admin/upstream-center` |
-| 智商 / OAuth / 站内计划、作品、糖果、并发 | `/api/v1/admin/intelligence-monitors` |
+| 智商 / OAuth / 站内计划、作品、指纹、并发 | `/api/v1/admin/intelligence-monitors` |
+| 手动发起指纹监测 | `POST /api/v1/admin/intelligence-monitors/plans/:id/fingerprint/run` |
+| 指纹历史 | `GET /api/v1/admin/intelligence-monitors/runs?plan_id=<ID>&test_kind=fingerprint` |
+| 单轮指纹详情 | `GET /api/v1/admin/intelligence-monitors/runs/:id` |
 | 登录用户鹈鹕配置、列表、作品 | `/api/v1/pelican-monitor` |
+
+计划字段 `fingerprint_enabled` 控制指纹监测，`fingerprint_interval_seconds` 接受 180、300、600 或 900 秒。手动检测入队成功时返回 HTTP 202。历史列表省略 `test_kind` 时默认查询鹈鹕作品。指纹记录的 `status` 表示执行状态，`fingerprint.verdict` 表示比对结果（`match`、`mismatch` 或 `unknown`）。读取 `fingerprint.reason` 可区分同组命中与其他无法判定的情况。候选和样本明细在单轮详情的 `fingerprint_detail` 中返回。
 
 `GET /api/v1/admin/upstream-center/finance/summary` 只聚合本站时区当天，直接返回今日 `UpstreamFinanceSummary`，不再返回 `today` / `last_30_days` 包装对象；前后端需要同时更新。旧迁移和历史数据库列保留用于升级兼容，运行时代码不再读取或写入近 30 天快照，不清空已有历史账本。
 
@@ -80,13 +101,13 @@ New API Key 分组在「智商监控」旁提供「强制同步」，调用管�
 
 上游目录桌面宽度为 172px。监控开启时，「上次更新」显示具体秒数；暂停时显示刚刚、分钟、小时或天，悬停仍可查看完整时间。开启与暂停的记录条分别共用秒级、分钟级时钟，暂停卡片不随秒级时钟刷新；页面隐藏时暂停计时、最后一个组件卸载时清理，启停切换及新检测时间会立即更新显示。
 
-新增 Key 分组及可用性监控默认每 60 秒检测一次；OpenAI 默认模型为 `gpt-6.1-sol`，Anthropic 为 `claude-sonnet-5`，Gemini 沿用 `gemini-2.5-flash`。手动新增、已有账号导入、账号管理接入与后端默认值保持一致；已有分组及手动选择的模型、间隔保持原配置，智商与糖果测试的默认间隔独立设置。
+新增 Key 分组及可用性监控默认每 60 秒检测一次；OpenAI 默认模型为 `gpt-6.1-sol`，Anthropic 为 `claude-sonnet-5`，Gemini 沿用 `gemini-2.5-flash`。手动新增、已有账号导入、账号管理接入与后端默认值保持一致；已有分组及手动选择的模型、间隔保持原配置，鹈鹕绘制与指纹监测的间隔分别设置。
 
 用户端每组前 8 个终态作品在可见时自动加载播放，后续作品仅鼠标悬停或键盘聚焦时加载播放；尚未访问的作品不预先请求 HTML 或建立 iframe，也不提前测量作品布局。移出视野、鼠标离开按需预览或页面隐藏时暂停动画，并取消未完成加载；已加载作品复用缓存和预览。打开详情时优先加载所选作品，复用其正在进行的请求，并暂停背景动画；倒计时不再导致整组作品每秒重新渲染。原有 iframe 沙箱、内容安全策略及作品访问权限继续生效。
 
-站内监控支持可选的鹈鹕提示词：每个监控可填写自己的提示词，选择本站分组后还可获取该分组的上游渠道（账号）并逐个覆盖。执行优先级为「实际调用渠道的提示词 → 该监控的提示词 → 默认鹈鹕提示词」，留空即可继承；提示词应要求输出 HTML 或 SVG 动画，以便继续使用作品预览。渠道调度与重试沿用原逻辑，每次转发按照实际选中的渠道应用提示词。配置在任务入队时保存快照，作品历史记录实际使用的提示词，之后修改配置不改变旧作品；糖果测试继续使用固定题目。
+站内监控支持可选的鹈鹕提示词：每个监控可填写自己的提示词，选择本站分组后还可获取该分组的上游渠道（账号）并逐个覆盖。执行优先级为「实际调用渠道的提示词 → 该监控的提示词 → 默认鹈鹕提示词」，留空即可继承；提示词应要求输出 HTML 或 SVG 动画，以便继续使用作品预览。渠道调度与重试沿用原逻辑，每次转发按照实际选中的渠道应用提示词。配置在任务入队时保存快照，作品历史记录实际使用的提示词，之后修改配置不改变旧作品。
 
-智商监控的上游 Key 和外部地址来源同样支持可选鹈鹕提示词，留空恢复默认，作品记录保留实际提示词；按渠道覆盖仅用于本站分组，OAuth 来源沿用默认提示词。糖果结果条只显示成功取得有效答案的记录，答对 21 显示绿色，判为错答才显示红色；请求失败和空答案不占结果条，错误详情仍可查看。Key 分组名前以淡绿色 OpenAI、淡橙色 Anthropic、淡蓝色 Gemini 标识协议。
+智商监控的上游 Key 和外部地址来源同样支持可选鹈鹕提示词，留空恢复默认，作品记录保留实际提示词；按渠道覆盖仅用于本站分组，OAuth 来源沿用默认提示词。Key 分组名前以淡绿色 OpenAI、淡橙色 Anthropic、淡蓝色 Gemini 标识协议。
 
 `GET /api/v1/admin/intelligence-monitors/local-channels?group_id=<ID>` 仅向管理员返回分组内渠道的基本名称与状态，不返回凭据。保存时校验渠道属于选中的分组；更换分组后需重新配置渠道提示词。单个提示词最多 8000 个字符，最多设置 200 个渠道，全部提示词合计最多 64000 个字符。新增迁移 `268_intelligence_monitor_prompts.sql` 为原计划补充空配置，原监控继续使用默认提示词。
 
@@ -94,11 +115,11 @@ New API Key 分组在「智商监控」旁提供「强制同步」，调用管�
 
 恢复后的监控保持暂停，保留原有作品记录和历史账本，不自动发出付费检测。智商监控归档时已经清除的外部密钥、删除的专用站内密钥或失效来源，需要恢复后重新配置；页面会提示。永久清理或已按保留策略清除的记录不在可恢复范围内。
 
-归档上游或 Key 分组时，关联智商监控一起归档；恢复时同时恢复同批归档的计划和作品，并保持暂停。永久删除则清除关联计划、全部作品和糖果记录、检测历史、余额与倍率快照、上游独立账本与成本汇总、绑定及历史补齐任务、公开展示中的计划引用。源账号、借用的站内密钥与真实站内用户消费记录不随之删除。
+归档上游或 Key 分组时，关联智商监控一起归档；恢复时同时恢复同批归档的计划和作品，并保持暂停。永久删除则清除关联计划、全部作品、指纹记录和旧版归档记录、检测历史、余额与倍率快照、上游独立账本与成本汇总、绑定及历史补齐任务、公开展示中的计划引用。源账号、借用的站内密钥与真实站内用户消费记录不随之删除。
 
 「数据管理 → 已归档项目 → 一键删除全部归档」需输入确认词，调用 `POST /api/v1/admin/upstream-center/storage/purge-archives`。首次请求 `{}`，后续传 `{cursor}`；每批处理最多 25 个归档根项目（包含关联数据），前端自动续批，覆盖超过 200 条的归档。运行中项目跳过并显示数量；执行期间新增或恢复的归档不纳入原清理范围。清理只删除数据库中的对应数据，PostgreSQL 可复用释放空间，但不保证文件立即缩小，不自动运行会长时间锁表的 `VACUUM FULL`。
 
-「数据管理 → 自动保留策略」中的监测记录默认保留 3 天，可配置范围为 3–365 天。启用后，后台按所选天数分批删除到期的可用性检测明细，并将相应监测费用按小时汇总。若要查看完整的近 7 天样本，请至少保留 7 天。余额与倍率快照单独设置，范围为 1–90 天，默认 7 天。鹈鹕作品和糖果结果按各自的条数保留。
+「数据管理 → 自动保留策略」中的监测记录默认保留 3 天，可配置范围为 3–365 天。启用后，后台按所选天数分批删除到期的可用性检测明细，并将相应监测费用按小时汇总。若要查看完整的近 7 天样本，请至少保留 7 天。余额与倍率快照单独设置，范围为 1–90 天，默认 7 天。每个计划分别保留最近 10 条已结束的鹈鹕记录和 60 条已结束的指纹记录。
 
 ## 数据库迁移
 
@@ -121,11 +142,11 @@ New API Key 分组在「智商监控」旁提供「强制同步」，调用管�
 | `254_upstream_storage_retention.sql` | 存储保留及监控成本汇总。 |
 | `255_upstream_storage_policy.sql` | 存储策略与清理状态。 |
 | `256_intelligence_upstream_plan_lookup.sql` | 上游计划查询索引。 |
-| `257_intelligence_candy_monitor.sql` | 糖果测试及按测试类型的活动任务约束。 |
-| `258_intelligence_candy_schedule.sql` | 糖果独立调度。 |
+| `257_intelligence_candy_monitor.sql` | 旧版附加测试及按测试类型的活动任务约束。 |
+| `258_intelligence_candy_schedule.sql` | 旧版附加测试的独立调度。 |
 | `259_intelligence_local_key_ownership.sql` | 区分引用密钥与监控专属密钥。 |
-| `260_intelligence_candy_grading_version.sql` | 糖果评分版本。 |
-| `261_intelligence_candy_fingerprint.sql` | 兼容已有糖果记录结构。 |
+| `260_intelligence_candy_grading_version.sql` | 旧版评分版本，相关字段由 `294` 移除。 |
+| `261_intelligence_candy_fingerprint.sql` | 为检测摘要和证据详情增加 `fingerprint`、`fingerprint_detail` 两个 JSONB 字段。 |
 | `262_intelligence_monitor_models.sql` | 计划模型与按账号 / 模型去重。 |
 | `263_intelligence_deleted_oauth_cleanup.sql` | 清理已删除账号遗留的 OAuth 计划。 |
 | `264_upstream_account_monitor_lookup.sql` | 账号监控凭据匹配索引。 |
@@ -144,24 +165,29 @@ New API Key 分组在「智商监控」旁提供「强制同步」，调用管�
 | `279_intelligence_monitor_reasoning_effort.sql` | 保存计划的思考强度，已有计划使用 `high`。 |
 | `280_intelligence_pelican_retention.sql` | 每个计划保留最近 10 条已结束的鹈鹕记录，升级时同步清理暂停和归档计划的超额作品。 |
 | `290_intelligence_monitor_astra_63.sql` | 允许智商监控计划通过 OpenAI Responses 或 Chat Completions 请求 `gpt-6.3-astra`。 |
+| `294_intelligence_monitor_fingerprint.sql` | 启用指纹记录结构，归档旧版附加测试记录，迁移间隔与已保存的并发上限。 |
+
+升级时，`294` 将旧版附加测试的历史和未完成任务移到 `intelligence_monitor_legacy_runs`，不保留任务密钥和租约字段。归档记录不会继续执行或计入指纹历史，永久删除计划时一并清除。升级保留原计划的定时开关、鹈鹕作品与调度，清空指纹执行时间，管理员需单独启用指纹监测。
 
 升级前按现有部署流程备份数据库。新增 `263` 会删除已删除账号关联的历史 OAuth 监控，这是来源版本的既定生命周期行为。原有在用账号、普通渠道监控及 custom 其他功能无需转移到上游中心。
 
 ## 部署配置
 
-默认鹈鹕并发为 8、糖果并发为 4，可在配置文件中设置：
+鹈鹕绘制默认最多同时执行 8 个任务，指纹监测默认最多同时执行 4 轮。部署配置示例如下。
 
 ```yaml
 intelligence_monitor:
   max_concurrency: 8
-  candy_max_concurrency: 4
+  fingerprint_max_concurrency: 4
 ```
 
-也可使用环境变量 `INTELLIGENCE_MONITOR_MAX_CONCURRENCY`（1–256）和 `INTELLIGENCE_MONITOR_CANDY_MAX_CONCURRENCY`（1–128）。同数据库的多个实例共享并发上限，部署默认值应一致；部署配置变更需要重启。在上游中心「并发设置」保存后的数据库值优先，在线调整立即生效，调小不会终止已发出的请求。
+也可使用环境变量 `INTELLIGENCE_MONITOR_MAX_CONCURRENCY`（1–256）和 `INTELLIGENCE_MONITOR_FINGERPRINT_MAX_CONCURRENCY`（1–128）。同数据库的多个实例共享并发上限，部署默认值应一致；部署配置变更需要重启。在上游中心「并发设置」保存后的数据库值优先，在线调整立即生效，调小不会终止已发出的请求。
+
+若以前通过 YAML 或环境变量单独配置附加测试并发，升级时请改用上面的指纹监测配置名。在管理后台保存的并发配置由数据库迁移自动转换。检测器首次加载时需要服务进程对系统临时目录有写权限，使用只读容器时请为临时目录挂载可写卷。
 
 OpenAI 鹈鹕计划默认使用 `gpt-6-astra` 和 `high` 思考强度，还可选择 `gpt-6.1-sol`、`gpt-6.2-astra`、`gpt-6.2-sol` 或 `gpt-6.3-astra`。Anthropic 上游 Key 和外部 Messages 地址默认使用 `claude-opus-5-5`，可选择 `claude-sonnet-5-5`、`claude-fable-5-2` 或填写上游支持的其他 `claude-` 模型 ID。智商监控和供用户端展示的站内鹈鹕计划都可选 `low`、`medium`、`high`、`xhigh` 或 `max`，默认 `high`。Messages 请求使用自适应思考和所选强度。修改计划后，已入队任务和历史作品保留当时的强度。作品预览只提取最终文本块中的 HTML 或 SVG 动画。
 
-新建智商监测计划默认每 20 分钟执行，可以选择 5、10 或 20 分钟。已有计划沿用保存的间隔。单次生成超时默认 10 分钟，可选 5 / 10 / 15 分钟。可用性检测、鹈鹕和糖果各自独立调度。
+新建智商监测计划默认每 20 分钟执行，可以选择 5、10 或 20 分钟。已有计划沿用保存的间隔。单次生成超时默认 10 分钟，可选 5 / 10 / 15 分钟。指纹监测默认间隔 3 分钟，也可选 5、10 或 15 分钟。可用性检测、鹈鹕绘制和指纹监测独立调度。
 
 后端使用现有加密器保存凭据，沿用现有数据库和密钥配置。后台定时执行不依赖浏览器打开。本站分组和 OAuth 的长生成请求保留工作任务的总时限，单独使用响应头等待预算，避免污染普通请求的连接池配置；正常业务计费继续使用独立计费上下文。
 
@@ -171,7 +197,7 @@ OpenAI 鹈鹕计划默认使用 `gpt-6-astra` 和 `high` 思考强度，还可�
 
 ```powershell
 # backend 目录：功能服务、持久化、handler、鉴权和配置回归
-go test ./internal/service ./internal/repository ./internal/handler/admin ./internal/server/routes ./internal/server/middleware ./internal/config -run 'Test.*(Upstream|Intelligence|ManualOrder|Pelican)' -count=1
+go test -tags=unit ./internal/service ./internal/repository ./internal/handler/admin ./internal/server/routes ./internal/server/middleware ./internal/config -run 'Test.*(Upstream|Intelligence|ManualOrder|Pelican)' -count=1
 go test ./cmd/server -count=1
 go build ./cmd/server
 ```
@@ -179,7 +205,7 @@ go build ./cmd/server
 ```powershell
 # frontend 目录
 pnpm run typecheck
-pnpm exec vitest run src/components/admin/upstream src/components/pelican src/components/admin/account/__tests__/AccountMonitorDialog.spec.ts src/views/admin/__tests__/UpstreamCenterView.order.spec.ts src/views/admin/__tests__/AccountsView.lite.spec.ts src/views/user/__tests__/PelicanMonitorView.spec.ts src/api/__tests__/pelicanMonitor.spec.ts src/api/__tests__/admin.upstreamCenter.accountMonitor.spec.ts src/api/__tests__/admin.upstreamCenter.storage.spec.ts src/api/__tests__/admin.intelligenceMonitor.account.spec.ts src/api/__tests__/admin.intelligenceMonitor.candy.spec.ts src/api/__tests__/admin.intelligenceMonitor.controls.spec.ts src/stores/__tests__/pelicanMonitor.spec.ts src/composables/__tests__/useMonitorRefresh.spec.ts src/i18n/__tests__/localeKeyCompleteness.spec.ts
+pnpm exec vitest run src/components/admin/upstream src/components/pelican src/components/admin/account/__tests__/AccountMonitorDialog.spec.ts src/views/admin/__tests__/UpstreamCenterView.order.spec.ts src/views/admin/__tests__/AccountsView.lite.spec.ts src/views/user/__tests__/PelicanMonitorView.spec.ts src/api/__tests__/pelicanMonitor.spec.ts src/api/__tests__/admin.upstreamCenter.accountMonitor.spec.ts src/api/__tests__/admin.upstreamCenter.storage.spec.ts src/api/__tests__/admin.intelligenceMonitor.account.spec.ts src/api/__tests__/admin.intelligenceMonitor.fingerprint.spec.ts src/api/__tests__/admin.intelligenceMonitor.controls.spec.ts src/stores/__tests__/pelicanMonitor.spec.ts src/composables/__tests__/useMonitorRefresh.spec.ts src/i18n/__tests__/localeKeyCompleteness.spec.ts
 pnpm run build
 ```
 
@@ -201,8 +227,10 @@ Remove-Item Env:UPSTREAM_TEST_DATABASE_URL
 1. 管理员进入上游中心，确认五个 Tab、并发设置和存储管理可用；创建厂家并导入已有 API Key 账号，核对分组、绑定、排序、编辑与归档。
 2. 配置一条可用性监控，检查手动检测、定时启停、模型切换、状态历史、余额和倍率同步；上游今日实际消费 1 元、同账期站内用户消费 2 元时，核对今日利润为 1 元；再核对负利润、同步失败和未知值状态。
 3. 在账号管理打开 API Key 和 OAuth 账号的「监控」，核对与上游中心共用目标 / 计划，打开弹窗不会自行产生检测；验证暂停、编辑和历史作品同步。
-4. 创建站内分组计划，通过有访问权限的正常密钥执行；核对实际执行来源、生成超时、鹈鹕和糖果独立调度及作品保留。
+4. 创建站内分组计划，通过有访问权限的正常密钥执行；核对实际执行来源、生成超时和作品保留。启用指纹监测，检查手动入队、独立周期、暂停和并发控制。
 5. 开启用户展示并选择站内计划，分别用有 / 无该分组权限的普通用户检查列表及作品详情；撤销展示后直接详情访问也应失效。
 6. 在测试数据上删除单幅终态作品、OAuth 计划和 OAuth 账号，确认关联记录及时消失且正在执行的旧任务不能重新写回。
+7. 在模拟上游中分别检查指纹一致、不一致、同组命中、证据不足和请求失败。核对每轮采样数量和请求模型，确认失败不会显示为指纹不一致，用户端只展示鹈鹕作品。
+8. 验证升级后已有计划的指纹开关关闭、间隔和后台并发设置保留，历史记录没有混入新检测。
 
 真实模型生成、OAuth 额度状态、第三方余额与最终费用需要使用部署环境内已授权的线路验收；自动化测试覆盖本地逻辑、模拟上游和数据库行为。核对仅当天汇总、同日失败保留金额、跨日旧快照不复用，以及页面不再展示近 30 天统计或逐笔明细；检查站外调用与监控用量已包含在 Key 级上游消费中，共享 Key 不重复计费。直接上游 / 外部 / OAuth 智商生成未单独计入厂家账本，不能把今日汇总利润当作扣除了全部生成费用的现金利润。

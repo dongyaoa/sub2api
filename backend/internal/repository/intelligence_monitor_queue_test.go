@@ -18,7 +18,7 @@ func TestIntelligenceQueueRejectsInvalidPoolBeforeClaim(t *testing.T) {
 	for _, tc := range []struct {
 		kind  string
 		limit int
-	}{{"", 8}, {"unknown", 8}, {"pelican", 0}, {"pelican", -1}, {"pelican", 257}, {"candy", 0}, {"candy", -1}, {"candy", 129}} {
+	}{{"", 8}, {"unknown", 8}, {"pelican", 0}, {"pelican", -1}, {"pelican", 257}, {"fingerprint", 0}, {"fingerprint", -1}, {"fingerprint", 129}} {
 		t.Run(fmt.Sprintf("%s-%d", tc.kind, tc.limit), func(t *testing.T) {
 			run, err := repo.ClaimNextForKind(context.Background(), "worker", tc.kind, tc.limit)
 			require.ErrorIs(t, err, service.ErrIntelligenceInvalid)

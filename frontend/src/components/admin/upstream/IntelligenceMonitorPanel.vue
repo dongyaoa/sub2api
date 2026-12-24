@@ -19,15 +19,15 @@
           <IntelligenceLocalCard
             v-for="group in localCards" v-show="group.visible" :key="group.key" :hidden="!group.visible"
             :plan="group.plan" :models="group.matches" :can-add-model="group.canAdd"
-            :visible="group.visible && !selectedCandy && !history" :overview="overview" :busy="busy.has(group.plan.id)"
+            :visible="group.visible && !selectedFingerprint && !history" :overview="overview" :busy="busy.has(group.plan.id)"
             @choose-model="localSelections[group.key] = $event" @add-model="openEditor(null, group.groupId)"
-            @run="run(group.plan)" @candy-run="runCandy(group.plan)" @candy-select="selectedCandy = $event"
+            @run="run(group.plan)" @fingerprint-run="runFingerprint(group.plan)" @fingerprint-select="selectedFingerprint = $event"
             @toggle="toggle(group.plan)" @edit="openEditor(group.plan)" @archive="archiving = group.plan"
             @history="runID => openHistory(group.plan, runID)"
           />
         </template>
         <template v-else>
-          <IntelligencePlanCard v-for="plan in scopePlans" v-show="visiblePlanIDs.has(plan.id)" :key="plan.id" :hidden="!visiblePlanIDs.has(plan.id)" :visible="visiblePlanIDs.has(plan.id) && !selectedCandy && !history" :plan="plan" :overview="overview" :busy="busy.has(plan.id)" @run="run(plan)" @candy-run="runCandy(plan)" @candy-select="selectedCandy = $event" @toggle="toggle(plan)" @edit="openEditor(plan)" @archive="archiving=plan" @history="runID => openHistory(plan, runID)" />
+          <IntelligencePlanCard v-for="plan in scopePlans" v-show="visiblePlanIDs.has(plan.id)" :key="plan.id" :hidden="!visiblePlanIDs.has(plan.id)" :visible="visiblePlanIDs.has(plan.id) && !selectedFingerprint && !history" :plan="plan" :overview="overview" :busy="busy.has(plan.id)" @run="run(plan)" @fingerprint-run="runFingerprint(plan)" @fingerprint-select="selectedFingerprint = $event" @toggle="toggle(plan)" @edit="openEditor(plan)" @archive="archiving=plan" @history="runID => openHistory(plan, runID)" />
         </template>
       </div>
       <div v-if="(!loading || loaded) && !visiblePlans.length" class="flex min-h-[330px] flex-col items-center justify-center rounded-2xl border border-dashed border-gray-200 bg-white px-6 text-center dark:border-dark-700 dark:bg-dark-800/30"><div class="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-50 text-primary-500 dark:bg-primary-500/10"><Icon name="lightbulb" size="xl"/></div><h3 class="text-base font-semibold text-gray-800 dark:text-gray-200">{{ t(search||sourceFilter||selectedSite!=='all'?'intelligenceMonitor.noMatches':oauthOnly?'intelligenceMonitor.oauth.emptyTitle':localOnly?'intelligenceMonitor.local.emptyTitle':'intelligenceMonitor.emptyTitle') }}</h3><p v-if="!search&&!sourceFilter&&selectedSite==='all'" class="mt-2 max-w-lg text-xs leading-6 text-gray-500">{{ t(oauthOnly ? 'intelligenceMonitor.oauth.emptyHint' : localOnly ? 'intelligenceMonitor.local.emptyHint' : 'intelligenceMonitor.emptyHint') }}</p><button v-if="!search&&!sourceFilter&&selectedSite==='all'" class="btn btn-primary btn-sm mt-5" @click="openEditor()"><Icon name="plus" size="sm" class="mr-1.5"/>{{ t(addLabel) }}</button></div>
@@ -35,7 +35,7 @@
     <p class="text-[10px] text-gray-400 dark:text-dark-500">{{ t('intelligenceMonitor.retention') }}</p>
     <IntelligencePlanDialog :show="editor" :plan="editing" :overview="overview" :oauth-only="oauthOnly" :local-only="localOnly" :managed-key-ids="managedKeyIDs" :monitored-plans="plans" :initial-local-group-id="initialLocalGroupId" @close="editor=false" @saved="saved" @batch-progress="load"/>
     <IntelligenceHistoryDialog :show="history" :plan="selectedPlan" :initial-run-id="selectedRunID" @close="history=false" @deleted="load"/>
-    <IntelligenceCandyDetailDialog v-if="selectedCandyRun" :run="selectedCandyRun" @close="selectedCandy = null" />
+    <IntelligenceFingerprintDetailDialog v-if="selectedFingerprintRun" :run="selectedFingerprintRun" @close="selectedFingerprint = null" />
     <UpstreamOrderDialog :show="orderDialog" :scope="oauthOnly ? 'oauth' : 'intelligence'" :intelligence-filter="localOnly ? 'local' : 'external'" @close="orderDialog=false" @saved="savedOrder"/>
     <IntelligencePublicDisplayDialog v-if="localOnly && !oauthOnly" :show="publicDisplayDialog" @close="publicDisplayDialog = false" @saved="refreshPublicDisplay" />
     <IntelligencePermanentDeleteDialog v-if="archiving?.source_type === 'openai_oauth'" :name="archiving.name" :busy="deleting" :error="deleteError" @close="!deleting && (archiving = null)" @confirm="archive('purge')" />
@@ -59,9 +59,9 @@ import IntelligencePlanCard from './IntelligencePlanCard.vue'
 import IntelligenceLocalCard from './IntelligenceLocalCard.vue'
 import IntelligencePlanDialog from './IntelligencePlanDialog.vue'
 import IntelligenceHistoryDialog from './IntelligenceHistoryDialog.vue'
-import IntelligenceCandyDetailDialog from './IntelligenceCandyDetailDialog.vue'
+import IntelligenceFingerprintDetailDialog from './IntelligenceFingerprintDetailDialog.vue'
 import IntelligencePublicDisplayDialog from './IntelligencePublicDisplayDialog.vue'
-import { intelligenceRefreshInterval, isIntelligenceRunActive } from './intelligenceCandy'
+import { intelligenceRefreshInterval, isIntelligenceRunActive } from './intelligenceFingerprint'
 import UpstreamOrderDialog from './UpstreamOrderDialog.vue'
 import { intelligencePanelActiveKey, intelligencePreviewRefreshKey } from './intelligenceMonitorContext'
 import { useMonitorRefresh } from '@/composables/useMonitorRefresh'
@@ -86,12 +86,12 @@ function refreshPublicDisplay() { void usePelicanMonitorStore().load(true) }
 const deleteError=ref('')
 watch(archiving, () => { deleteError.value = '' })
 const selectedPlan=computed(()=>plans.value.find(plan=>plan.id===selectedID.value)||null)
-const selectedCandy = ref<IntelligenceRun | null>(null)
-const selectedCandyRun = computed(() => {
-  const selected = selectedCandy.value
+const selectedFingerprint = ref<IntelligenceRun | null>(null)
+const selectedFingerprintRun = computed(() => {
+  const selected = selectedFingerprint.value
   if (!selected) return null
   const plan = plans.value.find(item => item.id === selected.plan_id)
-  return [plan?.candy_latest_run, ...(plan?.candy_recent_runs || [])].find(run => run?.id === selected.id) || selected
+  return [plan?.fingerprint_latest_run, ...(plan?.fingerprint_recent_runs || [])].find(run => run?.id === selected.id) || selected
 })
 const scopePlans=computed(()=>plans.value.filter(plan=>props.oauthOnly ? plan.source_type==='openai_oauth' : props.localOnly ? plan.source_type==='local_group' : !['openai_oauth','local_group'].includes(plan.source_type)))
 const managedKeyIDs = computed(() => plans.value.filter(plan => plan.local_api_key_managed && plan.local_api_key_id).map(plan => plan.local_api_key_id!))
@@ -162,7 +162,7 @@ const {loading,refresh:refreshPlans}=useMonitorRefresh({
 async function load(){previewRefresh.value++;await refreshPlans()}
 function manualRefresh(){emit('refreshOverview');void load()}
 function bulkChanged(enabled: boolean) {
-  plans.value = plans.value.map(plan => ({ ...plan, enabled, ...(!enabled ? { next_run_at: null, candy_next_run_at: null } : {}) }))
+  plans.value = plans.value.map(plan => ({ ...plan, enabled, ...(!enabled ? { next_run_at: null, fingerprint_next_run_at: null } : {}) }))
   void load()
 }
 function openEditor(plan: IntelligencePlan | null = null, groupId: number | null = null) {
@@ -191,14 +191,14 @@ async function action(id: number, callback: () => Promise<unknown>) {
   }
 }
 function run(plan:IntelligencePlan){const current=plans.value.find(item=>item.id===plan.id)||plan;if(current.oauth_account_status?.monitoring_paused||isIntelligenceRunActive(current.latest_run))return;void action(plan.id,async()=>{const queued=await intelligenceMonitorAPI.run(plan.id);if(disposed||!props.active)return;plans.value=plans.value.map(item=>item.id===plan.id?{...item,latest_run:queued}:item);app.showSuccess(t('intelligenceMonitor.queued'))})}
-function runCandy(plan: IntelligencePlan) {
+function runFingerprint(plan: IntelligencePlan) {
   const current = plans.value.find(item => item.id === plan.id)
-  if (!current?.candy_enabled || current.oauth_account_status?.monitoring_paused || isIntelligenceRunActive(current.candy_latest_run)) return
+  if (!current?.fingerprint_enabled || current.oauth_account_status?.monitoring_paused || isIntelligenceRunActive(current.fingerprint_latest_run)) return
   void action(plan.id, async () => {
-    const queued = await intelligenceMonitorAPI.runCandy(plan.id)
+    const queued = await intelligenceMonitorAPI.runFingerprint(plan.id)
     if (disposed || !props.active) return
-    plans.value = plans.value.map(item => item.id === plan.id ? { ...item, candy_latest_run: queued } : item)
-    app.showSuccess(t('intelligenceMonitor.candy.queued'))
+    plans.value = plans.value.map(item => item.id === plan.id ? { ...item, fingerprint_latest_run: queued } : item)
+    app.showSuccess(t('intelligenceMonitor.fingerprint.queued'))
   })
 }
 function toggle(plan:IntelligencePlan){const current=plans.value.find(item=>item.id===plan.id)||plan;if(!current.enabled&&current.oauth_account_status?.monitoring_paused)return;void action(plan.id,()=>intelligenceMonitorAPI.update(plan.id,{enabled:!current.enabled}))}
@@ -208,7 +208,7 @@ watch(() => props.active, active => {
   if (active) return
   editor.value = false
   history.value = false
-  selectedCandy.value = null
+  selectedFingerprint.value = null
   orderDialog.value = false
   publicDisplayDialog.value = false
   if (!deleting.value) archiving.value = null

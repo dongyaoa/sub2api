@@ -29,22 +29,22 @@ func TestIntelligenceLifecycleBulkEnablePreservesWeeklyCooldown(t *testing.T) {
 			accountID := accounts.account.ID
 			repo := &intelligenceBulkOAuthTestRepo{intelligenceOAuthStatusRepository: &intelligenceOAuthStatusRepository{
 				intelligenceIndependentScheduleRepository: intelligenceIndependentScheduleRepository{
-					intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", Model: model, AccountID: &accountID, Enabled: false, CandyEnabled: true, IntervalSeconds: 300, CandyIntervalSeconds: 180}},
-					artworkDue:                 []int64{3}, candyDue: []int64{3},
+					intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", Model: model, AccountID: &accountID, Enabled: false, FingerprintEnabled: true, IntervalSeconds: 300, FingerprintIntervalSeconds: 180}},
+					artworkDue:                 []int64{3}, fingerprintDue: []int64{3},
 				},
 			}}
 			svc.repo = repo
 			_, err := svc.SetPlansEnabled(context.Background(), true)
 			require.NoError(t, err)
 			svc.schedule()
-			require.Empty(t, repo.queuedRuns, "bulk resume never bypasses weekly cooldown for pelican or candy")
+			require.Empty(t, repo.queuedRuns, "bulk resume never bypasses weekly cooldown for pelican or fingerprint")
 			require.Equal(t, 2, repo.deferred)
 			require.True(t, repo.plan.Enabled, "desired schedule resumes only after account recovery")
 			accounts.account.Extra["codex_7d_used_percent"] = 10
 			svc.schedule()
 			require.Len(t, repo.queuedRuns, 2)
 			require.Equal(t, 300, repo.plan.IntervalSeconds)
-			require.Equal(t, 180, repo.plan.CandyIntervalSeconds)
+			require.Equal(t, 180, repo.plan.FingerprintIntervalSeconds)
 		})
 	}
 }

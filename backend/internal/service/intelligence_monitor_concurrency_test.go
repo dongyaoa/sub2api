@@ -26,15 +26,15 @@ func (r *intelligenceConcurrencyTestRepository) GetConcurrency(context.Context) 
 		settings.IntelligenceMonitorConcurrency, settings.Source = *r.limits, "database"
 	}
 	for _, run := range r.active {
-		if run.TestKind == IntelligenceMonitorTestCandy {
-			settings.CandyRunning++
+		if run.TestKind == IntelligenceMonitorTestFingerprint {
+			settings.FingerprintRunning++
 		} else {
 			settings.PelicanRunning++
 		}
 	}
 	for _, run := range r.pending {
-		if run.TestKind == IntelligenceMonitorTestCandy {
-			settings.CandyPending++
+		if run.TestKind == IntelligenceMonitorTestFingerprint {
+			settings.FingerprintPending++
 		} else {
 			settings.PelicanPending++
 		}
@@ -56,8 +56,8 @@ func (r *intelligenceConcurrencyTestRepository) ClaimNextForKind(ctx context.Con
 	r.mu.Lock()
 	if r.limits != nil {
 		limit = r.limits.MaxConcurrency
-		if kind == IntelligenceMonitorTestCandy {
-			limit = r.limits.CandyMaxConcurrency
+		if kind == IntelligenceMonitorTestFingerprint {
+			limit = r.limits.FingerprintMaxConcurrency
 		}
 	}
 	r.mu.Unlock()
@@ -71,7 +71,7 @@ func TestIntelligenceConcurrencySettingsFallbackAndPersistence(t *testing.T) {
 		want IntelligenceMonitorConcurrency
 	}{
 		{"defaults", nil, IntelligenceMonitorConcurrency{8, 4}},
-		{"deployment", &config.Config{IntelligenceMonitor: config.IntelligenceMonitorConfig{MaxConcurrency: 5, CandyMaxConcurrency: 2}}, IntelligenceMonitorConcurrency{5, 2}},
+		{"deployment", &config.Config{IntelligenceMonitor: config.IntelligenceMonitorConfig{MaxConcurrency: 5, FingerprintMaxConcurrency: 2}}, IntelligenceMonitorConcurrency{5, 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, base, _ := newIntelligenceSchedulerFixture(t, tc.cfg)
@@ -111,7 +111,7 @@ func TestIntelligenceConcurrencyRejectsInvalidOrFailedSave(t *testing.T) {
 }
 
 func TestIntelligenceConcurrencyChangesApplyWithoutRestartOrCancellation(t *testing.T) {
-	cfg := &config.Config{IntelligenceMonitor: config.IntelligenceMonitorConfig{MaxConcurrency: 2, CandyMaxConcurrency: 1}}
+	cfg := &config.Config{IntelligenceMonitor: config.IntelligenceMonitorConfig{MaxConcurrency: 2, FingerprintMaxConcurrency: 1}}
 	svc, base, transport := newIntelligenceSchedulerFixture(t, cfg)
 	svc.repo = &intelligenceConcurrencyTestRepository{intelligenceSchedulerRepository: base}
 	for id := int64(1); id <= 5; id++ {

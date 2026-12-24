@@ -40,7 +40,7 @@ func TestIntelligencePublicDisplayPostgresValidatesSelectionAndPersists(t *testi
 	cfg.Title = "Site artwork"
 	cfg.PlanIDs = []int64{101, 102}
 	require.NoError(t, repo.SavePublicDisplay(ctx, *cfg))
-	other := &intelligenceMonitorRepository{db: candyRepositoryConnection(t, ctx, db)}
+	other := &intelligenceMonitorRepository{db: fingerprintRepositoryConnection(t, ctx, db)}
 	stored, err := other.GetPublicDisplay(ctx)
 	require.NoError(t, err)
 	require.Equal(t, cfg, stored)
@@ -74,7 +74,7 @@ func TestIntelligencePublicPelicanPostgresFilteredBoundedAndRedacted(t *testing.
 	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_runs SET created_at=NOW()-INTERVAL '1 day' WHERE id=$1`, activeID)
 	require.NoError(t, err)
 	blocked := []int64{
-		publicPelicanInsertRun(t, ctx, db, 101, "candy", "local_group", 1, "succeeded"),
+		publicPelicanInsertRun(t, ctx, db, 101, "fingerprint", "local_group", 1, "succeeded"),
 		publicPelicanInsertRun(t, ctx, db, 101, "pelican", "external", 1, "succeeded"),
 		publicPelicanInsertRun(t, ctx, db, 101, "pelican", "local_group", 2, "succeeded"),
 		publicPelicanInsertRun(t, ctx, db, 102, "pelican", "local_group", 2, "succeeded"),
@@ -101,7 +101,7 @@ func TestIntelligencePublicPelicanPostgresFilteredBoundedAndRedacted(t *testing.
 	}
 	encoded, err := json.Marshal(page)
 	require.NoError(t, err)
-	for _, secret := range []string{"private", "sk-secret", "source_snapshot", "source_name", "source_type", "raw_text", "html", "candy", "http_status", "api_key", "lease_token", "plan_ids", "account_name"} {
+	for _, secret := range []string{"private", "sk-secret", "source_snapshot", "source_name", "source_type", "raw_text", "html", "fingerprint", "http_status", "api_key", "lease_token", "plan_ids", "account_name"} {
 		require.NotContains(t, string(encoded), secret)
 	}
 	detail, err := repo.GetPublicPelicanRun(ctx, successID, []int64{1})

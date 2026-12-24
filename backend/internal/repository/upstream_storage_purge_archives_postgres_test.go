@@ -17,7 +17,7 @@ func TestUpstreamStoragePurgeArchivesPostgresBeyondListLimit(t *testing.T) {
  CREATE TABLE api_keys(id BIGINT PRIMARY KEY,user_id BIGINT NOT NULL,key TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'active',updated_at TIMESTAMPTZ,deleted_at TIMESTAMPTZ);
  CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMPTZ);`)
 	require.NoError(t, err)
-	for _, name := range []string{"245_intelligence_monitor.sql", "246_intelligence_monitor_oauth.sql", "251_upstream_manual_order.sql", "257_intelligence_candy_monitor.sql", "258_intelligence_candy_schedule.sql", "259_intelligence_local_key_ownership.sql", "262_intelligence_monitor_models.sql", "270_upstream_account_finance_history.sql", "271_upstream_account_history_queue.sql", "274_upstream_purge_finance_barrier.sql"} {
+	for _, name := range []string{"245_intelligence_monitor.sql", "246_intelligence_monitor_oauth.sql", "251_upstream_manual_order.sql", "257_intelligence_candy_monitor.sql", "258_intelligence_candy_schedule.sql", "259_intelligence_local_key_ownership.sql", "260_intelligence_candy_grading_version.sql", "261_intelligence_candy_fingerprint.sql", "262_intelligence_monitor_models.sql", "270_upstream_account_finance_history.sql", "271_upstream_account_history_queue.sql", "274_upstream_purge_finance_barrier.sql", "294_intelligence_monitor_fingerprint.sql"} {
 		body, e := migrations.FS.ReadFile(name)
 		require.NoError(t, e)
 		_, e = db.ExecContext(ctx, string(body))

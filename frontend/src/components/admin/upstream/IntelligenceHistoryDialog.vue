@@ -76,7 +76,7 @@ const modes=['preview','sourceCode','response'] as const
 const view=ref<typeof modes[number]>('preview')
 const artworkLoading=computed(()=>detailLoading.value||(loading.value&&!detail.value))
 const pendingDelete = ref<IntelligenceRun | null>(null), deleting = ref(false), deleteError = ref('')
-const canDelete = computed(() => !!detail.value && !artworkLoading.value && detail.value.test_kind !== 'candy' && ['succeeded', 'failed'].includes(detail.value.status))
+const canDelete = computed(() => !!detail.value && !artworkLoading.value && detail.value.test_kind !== 'fingerprint' && ['succeeded', 'failed'].includes(detail.value.status))
 let disposed = false, lifecycle = 0
 const runNotes=computed(()=>intelligenceNotes(detail.value?.notes_snapshot))
 const pageCount=computed(()=>Math.max(1,Math.ceil(total.value/12)))

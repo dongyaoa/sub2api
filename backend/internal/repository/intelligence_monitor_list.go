@@ -11,12 +11,12 @@ import (
 var _ service.IntelligenceMonitorListRepository = (*intelligenceMonitorRepository)(nil)
 
 // Gallery polling does not read artwork, raw model output, or execution secrets.
-// Candy bars also omit the repeated question and detailed snapshots, available
+// Fingerprint history omits the probe prompt, snapshots and detailed evidence, available
 // through GetRun. Preserve the scanner shape and existing artwork metadata.
-const intelligenceRunSummaryColumns = `id,plan_id,plan_name,status,trigger,model,reasoning_effort,CASE WHEN test_kind='candy' THEN ''::text ELSE prompt END AS prompt,source_type,source_name,source_endpoint,CASE WHEN test_kind='candy' THEN '{}'::jsonb ELSE source_snapshot - 'channel_prompts' END AS source_snapshot,rate_snapshot,CASE WHEN test_kind='candy' THEN '{}'::jsonb ELSE notes_snapshot END AS notes_snapshot,api_mode,timeout_seconds,''::text AS request_key_encrypted,''::text AS lease_token,started_at,finished_at,duration_ms,http_status,error,created_at,test_kind,correct,answer`
+const intelligenceRunSummaryColumns = `id,plan_id,plan_name,status,trigger,model,reasoning_effort,CASE WHEN test_kind='fingerprint' THEN ''::text ELSE prompt END AS prompt,source_type,source_name,source_endpoint,CASE WHEN test_kind='fingerprint' THEN '{}'::jsonb ELSE source_snapshot - 'channel_prompts' END AS source_snapshot,rate_snapshot,CASE WHEN test_kind='fingerprint' THEN '{}'::jsonb ELSE notes_snapshot END AS notes_snapshot,api_mode,timeout_seconds,''::text AS request_key_encrypted,''::text AS lease_token,started_at,finished_at,duration_ms,http_status,error,created_at,test_kind,fingerprint`
 
 const intelligencePlanSourceNamesSQL = `SELECT p.id,CASE p.source_type
-WHEN 'openai_oauth' THEN a.name WHEN 'upstream' THEN t.name WHEN 'local_group' THEN g.name END,p.candy_enabled
+WHEN 'openai_oauth' THEN a.name WHEN 'upstream' THEN t.name WHEN 'local_group' THEN g.name END,p.fingerprint_enabled
 FROM intelligence_monitor_plans p
 LEFT JOIN accounts a ON p.source_type='openai_oauth' AND a.id=p.account_id AND a.deleted_at IS NULL
 LEFT JOIN upstream_targets t ON p.source_type='upstream' AND t.id=p.upstream_target_id AND t.deleted_at IS NULL
@@ -41,7 +41,7 @@ CROSS JOIN LATERAL (
 ORDER BY recent.plan_id,(recent.status IN ('pending','running')) DESC,recent.created_at DESC,recent.id DESC`
 
 func (r *intelligenceMonitorRepository) LoadPlanListData(ctx context.Context, planIDs []int64) (*service.IntelligenceMonitorPlanListData, error) {
-	out := &service.IntelligenceMonitorPlanListData{Runs: map[int64][]*service.IntelligenceMonitorRun{}, CandyRuns: map[int64][]*service.IntelligenceMonitorRun{}, SourceNames: map[int64]string{}}
+	out := &service.IntelligenceMonitorPlanListData{Runs: map[int64][]*service.IntelligenceMonitorRun{}, FingerprintRuns: map[int64][]*service.IntelligenceMonitorRun{}, SourceNames: map[int64]string{}}
 	if len(planIDs) == 0 {
 		return out, nil
 	}
@@ -61,20 +61,20 @@ func (r *intelligenceMonitorRepository) LoadPlanListData(ctx context.Context, pl
 	if err != nil {
 		return nil, err
 	}
-	candyIDs := make([]int64, 0, len(ids))
+	fingerprintIDs := make([]int64, 0, len(ids))
 	for rows.Next() {
 		var id int64
 		var name sql.NullString
-		var candyEnabled bool
-		if err = rows.Scan(&id, &name, &candyEnabled); err != nil {
+		var fingerprintEnabled bool
+		if err = rows.Scan(&id, &name, &fingerprintEnabled); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
 		if name.Valid {
 			out.SourceNames[id] = name.String
 		}
-		if candyEnabled {
-			candyIDs = append(candyIDs, id)
+		if fingerprintEnabled {
+			fingerprintIDs = append(fingerprintIDs, id)
 		}
 	}
 	err = rows.Err()
@@ -85,8 +85,8 @@ func (r *intelligenceMonitorRepository) LoadPlanListData(ctx context.Context, pl
 	if err = r.loadPlanKindRuns(ctx, ids, service.IntelligenceMonitorTestPelican, service.IntelligenceMonitorRetainedRuns, out.Runs); err != nil {
 		return nil, err
 	}
-	if len(candyIDs) > 0 {
-		if err = r.loadPlanKindRuns(ctx, candyIDs, service.IntelligenceMonitorTestCandy, service.IntelligenceMonitorCandyRetainedRuns, out.CandyRuns); err != nil {
+	if len(fingerprintIDs) > 0 {
+		if err = r.loadPlanKindRuns(ctx, fingerprintIDs, service.IntelligenceMonitorTestFingerprint, service.IntelligenceMonitorFingerprintRetainedRuns, out.FingerprintRuns); err != nil {
 			return nil, err
 		}
 	}

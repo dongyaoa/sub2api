@@ -123,8 +123,8 @@ func TestIntelligenceOAuthCooldownSkipsBothSchedulesAndManualEnqueueThenRecovers
 	accounts.account.Extra = map[string]any{"codex_7d_used_percent": 100, "codex_7d_reset_at": reset.Format(time.RFC3339Nano)}
 	accountID := accounts.account.ID
 	repo := &intelligenceOAuthStatusRepository{intelligenceIndependentScheduleRepository: intelligenceIndependentScheduleRepository{
-		intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", AccountID: &accountID, Enabled: true, CandyEnabled: true, IntervalSeconds: 300, CandyIntervalSeconds: 180}},
-		artworkDue:                 []int64{3}, candyDue: []int64{3},
+		intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", AccountID: &accountID, Enabled: true, FingerprintEnabled: true, IntervalSeconds: 300, FingerprintIntervalSeconds: 180}},
+		artworkDue:                 []int64{3}, fingerprintDue: []int64{3},
 	}}
 	svc.repo = repo
 	before := time.Now()
@@ -133,14 +133,14 @@ func TestIntelligenceOAuthCooldownSkipsBothSchedulesAndManualEnqueueThenRecovers
 	require.Equal(t, 2, repo.deferred)
 	require.WithinDuration(t, before.Add(30*time.Second), repo.deferredUntil, 2*time.Second)
 	require.True(t, repo.plan.Enabled, "automatic suspension preserves the schedule switch")
-	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 		_, err := svc.enqueueTest(context.Background(), 3, false, kind)
 		require.ErrorIs(t, err, ErrIntelligenceOAuthCoolingDown)
 	}
 	require.Empty(t, repo.queuedRuns)
 	// A simultaneous model configuration error must not override quota suspension.
 	accounts.account.Credentials["model_mapping"] = map[string]any{IntelligenceMonitorModel: "different-model"}
-	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 		_, err := svc.enqueueTest(context.Background(), 3, false, kind)
 		require.ErrorIs(t, err, ErrIntelligenceOAuthCoolingDown)
 	}
@@ -151,9 +151,9 @@ func TestIntelligenceOAuthCooldownSkipsBothSchedulesAndManualEnqueueThenRecovers
 	svc.schedule()
 	require.Len(t, repo.queuedRuns, 2)
 	require.Equal(t, IntelligenceMonitorTestPelican, repo.queuedRuns[0].TestKind)
-	require.Equal(t, IntelligenceMonitorTestCandy, repo.queuedRuns[1].TestKind)
+	require.Equal(t, IntelligenceMonitorTestFingerprint, repo.queuedRuns[1].TestKind)
 	require.Equal(t, 300, repo.plan.IntervalSeconds)
-	require.Equal(t, 180, repo.plan.CandyIntervalSeconds)
+	require.Equal(t, 180, repo.plan.FingerprintIntervalSeconds)
 }
 
 func TestIntelligenceOAuthCooldownRechecksQueuedRunBeforeAccountSlot(t *testing.T) {
@@ -165,7 +165,7 @@ func TestIntelligenceOAuthCooldownRechecksQueuedRunBeforeAccountSlot(t *testing.
 		called = true
 		return nil, nil
 	})
-	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 		run := intelligenceOAuthRun()
 		run.TestKind = kind
 		_, _, message := svc.generateOpenAIOAuth(context.Background(), run)
@@ -198,14 +198,14 @@ func TestIntelligenceOAuthUnavailableAccountPausesWithoutRepeatedFailureRuns(t *
 				accounts.account.ParentAccountID = &parent
 			}
 			repo := &intelligenceOAuthStatusRepository{intelligenceIndependentScheduleRepository: intelligenceIndependentScheduleRepository{
-				intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", AccountID: &id, Enabled: true, CandyEnabled: true}},
-				artworkDue:                 []int64{3}, candyDue: []int64{3},
+				intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", AccountID: &id, Enabled: true, FingerprintEnabled: true}},
+				artworkDue:                 []int64{3}, fingerprintDue: []int64{3},
 			}}
 			svc.repo = repo
 			svc.schedule()
 			require.Empty(t, repo.queuedRuns)
 			require.Equal(t, 2, repo.deferred)
-			for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+			for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 				_, err := svc.enqueueTest(context.Background(), 3, false, kind)
 				require.ErrorIs(t, err, ErrIntelligenceOAuthUnavailable)
 			}

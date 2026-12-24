@@ -5,7 +5,7 @@ import type { UpstreamOverview } from '@/api/admin/upstreamCenter'
 import IntelligenceMonitorPanel from './IntelligenceMonitorPanel.vue'
 
 const mocks = vi.hoisted(() => ({
-  plans: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), run: vi.fn(), runCandy: vi.fn(),
+  plans: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), run: vi.fn(), runFingerprint: vi.fn(),
   showSuccess: vi.fn(), showError: vi.fn(),
   purge: vi.fn(), permanentDelete: vi.fn(), setAllEnabled: vi.fn(),
   publicConfig: vi.fn(),
@@ -25,7 +25,7 @@ vi.mock('./IntelligenceLocalCard.vue', () => ({ default: { name: 'IntelligenceLo
 vi.mock('./IntelligencePlanDialog.vue', () => ({ default: { name: 'IntelligencePlanDialog', props: ['monitoredPlans', 'initialLocalGroupId'], template: '<div />' } }))
 vi.mock('./IntelligenceHistoryDialog.vue', () => ({ default: { name: 'IntelligenceHistoryDialog', template: '<div />' } }))
 vi.mock('./IntelligencePublicDisplayDialog.vue', () => ({ default: { name: 'IntelligencePublicDisplayDialog', props: ['show'], emits: ['close', 'saved'], template: '<div v-if="show" data-testid="public-display-dialog" />' } }))
-vi.mock('./IntelligenceCandyDetailDialog.vue', () => ({ default: { name: 'IntelligenceCandyDetailDialog', props: ['run'], emits: ['close'], template: '<div data-testid="candy-detail" />' } }))
+vi.mock('./IntelligenceFingerprintDetailDialog.vue', () => ({ default: { name: 'IntelligenceFingerprintDetailDialog', props: ['run'], emits: ['close'], template: '<div data-testid="fingerprint-detail" />' } }))
 vi.mock('./UpstreamOrderDialog.vue', () => ({ default: {
   name: 'UpstreamOrderDialog', props: ['show', 'scope'], emits: ['close', 'saved'],
   template: '<div v-if="show" data-testid="order-dialog" :data-scope="scope"><button data-testid="save-order" @click="$emit(\'saved\')">Save order</button><button data-testid="cancel-order" @click="$emit(\'close\')">Cancel order</button></div>',
@@ -75,15 +75,15 @@ describe('intelligence monitoring site tabs', () => {
   })
   it('reserves paused OAuth accounts in the picker and prevents manual runs during weekly cooldown', async () => {
     const items = [
-      { ...plan(4, 'Weekly account', 'openai_oauth'), account_id: 41, enabled: true, candy_enabled: true, oauth_account_status: { status: 'weekly_limited' as const, monitoring_paused: true } },
+      { ...plan(4, 'Weekly account', 'openai_oauth'), account_id: 41, enabled: true, fingerprint_enabled: true, oauth_account_status: { status: 'weekly_limited' as const, monitoring_paused: true } },
       { ...plan(5, 'Paused account', 'openai_oauth'), account_id: 51, enabled: false },
     ]
     mocks.plans.mockResolvedValue({ items })
     const view = render(true); await flushPromises()
     expect(view.getComponent({ name: 'IntelligencePlanDialog' }).props('monitoredPlans')).toEqual(items)
     const card = view.getComponent({ name: 'IntelligencePlanCard' })
-    card.vm.$emit('run'); card.vm.$emit('candy-run'); await flushPromises()
-    expect(mocks.run).not.toHaveBeenCalled(); expect(mocks.runCandy).not.toHaveBeenCalled()
+    card.vm.$emit('run'); card.vm.$emit('fingerprint-run'); await flushPromises()
+    expect(mocks.run).not.toHaveBeenCalled(); expect(mocks.runFingerprint).not.toHaveBeenCalled()
     card.vm.$emit('toggle'); await flushPromises()
     expect(mocks.update).toHaveBeenCalledWith(4, { enabled: false })
     mocks.plans.mockResolvedValue({ items: [items[1]] })
@@ -122,7 +122,7 @@ describe('intelligence monitoring site tabs', () => {
     expect(card.element).toBe(element)
   })
   it('renders local groups only in their independent workbench while retaining the shared refresh and action pipeline', async () => {
-    const item = { ...plan(8, 'Primary local', 'local_group'), candy_enabled: true, candy_latest_run: { id: 101, plan_id: 8, status: 'running', test_kind: 'candy' } as IntelligenceRun }
+    const item = { ...plan(8, 'Primary local', 'local_group'), fingerprint_enabled: true, fingerprint_latest_run: { id: 101, plan_id: 8, status: 'running', test_kind: 'fingerprint' } as IntelligenceRun }
     mocks.plans.mockResolvedValue({ items: [...original(), item] })
     const view = render(false, true); await flushPromises()
     expect(cardIDs(view)).toEqual([3, 8])
@@ -249,41 +249,41 @@ describe('intelligence monitoring site tabs', () => {
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('intelligence monitoring manual order', () => {
-  it.each([false, true])('runs candy only on explicit action in the matching panel and blocks duplicate generation (OAuth: %s)', async oauthOnly => {
-    const item = { ...plan(1, 'Candy plan', oauthOnly ? 'openai_oauth' : 'upstream'), candy_enabled: true }
+  it.each([false, true])('runs fingerprint only on explicit action in the matching panel and blocks duplicate generation (OAuth: %s)', async oauthOnly => {
+    const item = { ...plan(1, 'Fingerprint plan', oauthOnly ? 'openai_oauth' : 'upstream'), fingerprint_enabled: true }
     mocks.plans.mockResolvedValue({ items: [item] })
     const view = render(oauthOnly); await flushPromises()
     const card = view.getComponent({ name: 'IntelligencePlanCard' })
-    expect(mocks.runCandy).not.toHaveBeenCalled()
+    expect(mocks.runFingerprint).not.toHaveBeenCalled()
     let resolve!: (run: IntelligenceRun) => void
-    mocks.runCandy.mockReturnValueOnce(new Promise(yes => { resolve = yes }))
-    card.vm.$emit('candyRun'); card.vm.$emit('candyRun'); card.vm.$emit('run')
+    mocks.runFingerprint.mockReturnValueOnce(new Promise(yes => { resolve = yes }))
+    card.vm.$emit('fingerprintRun'); card.vm.$emit('fingerprintRun'); card.vm.$emit('run')
     await flushPromises()
-    expect(mocks.runCandy).toHaveBeenCalledTimes(1)
-    expect(mocks.runCandy).toHaveBeenCalledWith(1)
+    expect(mocks.runFingerprint).toHaveBeenCalledTimes(1)
+    expect(mocks.runFingerprint).toHaveBeenCalledWith(1)
     expect(mocks.run).not.toHaveBeenCalled()
     expect(card.props('busy')).toBe(true)
-    const queued = { id: 101, plan_id: 1, status: 'pending', test_kind: 'candy' } as IntelligenceRun
+    const queued = { id: 101, plan_id: 1, status: 'pending', test_kind: 'fingerprint' } as IntelligenceRun
     mocks.plans.mockRejectedValue(new Error('offline')); resolve(queued); await flushPromises()
-    expect(card.props('plan')).toMatchObject({ candy_latest_run: queued, latest_run: null })
+    expect(card.props('plan')).toMatchObject({ fingerprint_latest_run: queued, latest_run: null })
     expect(card.props('busy')).toBe(false)
-    card.vm.$emit('candyRun'); card.vm.$emit('run'); await flushPromises()
-    expect(mocks.runCandy).toHaveBeenCalledTimes(1)
+    card.vm.$emit('fingerprintRun'); card.vm.$emit('run'); await flushPromises()
+    expect(mocks.runFingerprint).toHaveBeenCalledTimes(1)
     expect(mocks.run).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores candy action while disabled and polls candy-only active work every second', async () => {
-    const item = plan(1, 'Candy plan')
+  it('ignores fingerprint action while disabled and polls fingerprint-only active work every second', async () => {
+    const item = plan(1, 'Fingerprint plan')
     mocks.plans.mockResolvedValue({ items: [item] })
     const view = render(); await flushPromises()
-    view.getComponent({ name: 'IntelligencePlanCard' }).vm.$emit('candyRun'); await flushPromises()
-    expect(mocks.runCandy).not.toHaveBeenCalled()
-    const candy = { id: 101, plan_id: 1, status: 'running', test_kind: 'candy' } as IntelligenceRun
-    mocks.plans.mockResolvedValue({ items: [{ ...item, candy_enabled: true, candy_latest_run: candy }] })
+    view.getComponent({ name: 'IntelligencePlanCard' }).vm.$emit('fingerprintRun'); await flushPromises()
+    expect(mocks.runFingerprint).not.toHaveBeenCalled()
+    const fingerprint = { id: 101, plan_id: 1, status: 'running', test_kind: 'fingerprint' } as IntelligenceRun
+    mocks.plans.mockResolvedValue({ items: [{ ...item, fingerprint_enabled: true, fingerprint_latest_run: fingerprint }] })
     await refreshButton(view).trigger('click'); await flushPromises()
     await vi.advanceTimersByTimeAsync(1000)
     expect(mocks.plans).toHaveBeenCalledTimes(3)
-    mocks.plans.mockResolvedValue({ items: [{ ...item, candy_enabled: true, candy_latest_run: { ...candy, status: 'succeeded', correct: true } }] })
+    mocks.plans.mockResolvedValue({ items: [{ ...item, fingerprint_enabled: true, fingerprint_latest_run: { ...fingerprint, status: 'succeeded', fingerprint: { verdict: 'match', reason: 'matched', valid_samples: 3 } as const } }] })
     await vi.advanceTimersByTimeAsync(1000)
     await vi.advanceTimersByTimeAsync(4999)
     expect(mocks.plans).toHaveBeenCalledTimes(4)
@@ -291,31 +291,31 @@ describe('intelligence monitoring manual order', () => {
     expect(mocks.plans).toHaveBeenCalledTimes(5)
   })
 
-  it('updates the selected candy record from polling, pauses previews, and removes its detail when the panel hides', async () => {
-    const candy = { id: 101, plan_id: 1, status: 'running', test_kind: 'candy' } as IntelligenceRun
-    const item = { ...plan(1, 'Candy plan'), candy_enabled: true, candy_latest_run: candy }
+  it('updates the selected fingerprint record from polling, pauses previews, and removes its detail when the panel hides', async () => {
+    const fingerprint = { id: 101, plan_id: 1, status: 'running', test_kind: 'fingerprint' } as IntelligenceRun
+    const item = { ...plan(1, 'Fingerprint plan'), fingerprint_enabled: true, fingerprint_latest_run: fingerprint }
     mocks.plans.mockResolvedValue({ items: [item] })
     const view = render(); await flushPromises()
     const card = view.getComponent({ name: 'IntelligencePlanCard' })
-    card.vm.$emit('candySelect', candy); await flushPromises()
+    card.vm.$emit('fingerprintSelect', fingerprint); await flushPromises()
     expect(card.props('visible')).toBe(false)
-    expect(view.getComponent({ name: 'IntelligenceCandyDetailDialog' }).props('run')).toEqual(candy)
-    const completed = { ...candy, status: 'succeeded', correct: false, answer: '20' } as IntelligenceRun
-    mocks.plans.mockResolvedValue({ items: [{ ...item, candy_latest_run: completed }] })
+    expect(view.getComponent({ name: 'IntelligenceFingerprintDetailDialog' }).props('run')).toEqual(fingerprint)
+    const completed = { ...fingerprint, status: 'succeeded', fingerprint: { verdict: 'mismatch', reason: 'different_model', valid_samples: 3 } as const } as IntelligenceRun
+    mocks.plans.mockResolvedValue({ items: [{ ...item, fingerprint_latest_run: completed }] })
     await vi.advanceTimersByTimeAsync(1000)
-    expect(view.getComponent({ name: 'IntelligenceCandyDetailDialog' }).props('run')).toEqual(completed)
+    expect(view.getComponent({ name: 'IntelligenceFingerprintDetailDialog' }).props('run')).toEqual(completed)
     await view.setProps({ active: false })
-    expect(view.find('[data-testid="candy-detail"]').exists()).toBe(false)
+    expect(view.find('[data-testid="fingerprint-detail"]').exists()).toBe(false)
   })
 
-  it.each(['resolve', 'reject'] as const)('ignores late candy %s after hiding the panel', async result => {
-    mocks.plans.mockResolvedValue({ items: [{ ...plan(1, 'Candy'), candy_enabled: true }] })
+  it.each(['resolve', 'reject'] as const)('ignores late fingerprint %s after hiding the panel', async result => {
+    mocks.plans.mockResolvedValue({ items: [{ ...plan(1, 'Fingerprint'), fingerprint_enabled: true }] })
     const view = render(); await flushPromises()
     let resolve!: (run: IntelligenceRun) => void, reject!: (error: Error) => void
-    mocks.runCandy.mockReturnValueOnce(new Promise((yes, no) => { resolve = yes; reject = no }))
-    view.getComponent({ name: 'IntelligencePlanCard' }).vm.$emit('candyRun'); await flushPromises()
+    mocks.runFingerprint.mockReturnValueOnce(new Promise((yes, no) => { resolve = yes; reject = no }))
+    view.getComponent({ name: 'IntelligencePlanCard' }).vm.$emit('fingerprintRun'); await flushPromises()
     await view.setProps({ active: false })
-    if (result === 'resolve') resolve({ id: 101, status: 'pending', test_kind: 'candy' } as IntelligenceRun)
+    if (result === 'resolve') resolve({ id: 101, status: 'pending', test_kind: 'fingerprint' } as IntelligenceRun)
     else reject(new Error('offline'))
     await flushPromises()
     expect(mocks.showSuccess).not.toHaveBeenCalled()
@@ -383,7 +383,7 @@ describe('intelligence monitoring manual order', () => {
     expect(mocks.setAllEnabled).toHaveBeenLastCalledWith(true)
     expect(items.every(item => item.enabled)).toBe(true)
     expect(mocks.run).not.toHaveBeenCalled()
-    expect(mocks.runCandy).not.toHaveBeenCalled()
+    expect(mocks.runFingerprint).not.toHaveBeenCalled()
   })
   it('does not issue duplicate bulk requests or claim success after a failure', async () => {
     const view = render(); await flushPromises()

@@ -35,7 +35,7 @@ func (r *intelligenceSchedulerRepository) GetPlan(_ context.Context, id int64) (
 	return &IntelligenceMonitorPlan{
 		ID: id, Name: fmt.Sprintf("Plan %d", id), SourceType: "external",
 		Endpoint: "https://8.8.8.8", APIKeyEncrypted: "encrypted:fixture-secret",
-		APIMode: MonitorAPIModeResponses, TimeoutSeconds: 600, CandyEnabled: true,
+		APIMode: MonitorAPIModeResponses, TimeoutSeconds: 600, FingerprintEnabled: true,
 	}, nil
 }
 
@@ -116,7 +116,7 @@ func (r *intelligenceSchedulerRepository) DuePlanIDs(ctx context.Context, _ int)
 	return nil, nil
 }
 
-func (*intelligenceSchedulerRepository) DueCandyPlanIDs(context.Context, int) ([]int64, error) {
+func (*intelligenceSchedulerRepository) DueFingerprintPlanIDs(context.Context, int) ([]int64, error) {
 	return nil, nil
 }
 
@@ -142,9 +142,11 @@ func (tr *intelligenceSchedulerTransport) RoundTrip(request *http.Request) (*htt
 	}
 	kind := IntelligenceMonitorTestPelican
 	response := `{"output_text":"<!doctype html><html><body><svg></svg></body></html>","status":"completed"}`
-	if body.Input == IntelligenceMonitorCandyPrompt {
-		kind = IntelligenceMonitorTestCandy
-		response = `{"output_text":"21","status":"completed"}`
+	if body.Input != IntelligenceMonitorPrompt {
+		kind = IntelligenceMonitorTestFingerprint
+		// A non-ranking response ends the round at the first probe. The
+		// scheduler tests count one in-flight request per occupied slot.
+		response = `{"output_text":"OK","status":"completed"}`
 	}
 	flight := &intelligenceSchedulerRequest{kind: kind, release: make(chan struct{})}
 	tr.active.Add(1)
@@ -160,7 +162,7 @@ func (tr *intelligenceSchedulerTransport) RoundTrip(request *http.Request) (*htt
 
 func newIntelligenceSchedulerFixture(t *testing.T, cfg *config.Config) (*IntelligenceMonitorService, *intelligenceSchedulerRepository, *intelligenceSchedulerTransport) {
 	t.Helper()
-	capacity := IntelligenceMonitorMaxConcurrency + IntelligenceMonitorCandyMaxConcurrency
+	capacity := IntelligenceMonitorMaxConcurrency + IntelligenceMonitorFingerprintMaxConcurrency
 	repo := &intelligenceSchedulerRepository{active: make(map[int64]*IntelligenceMonitorRun), completed: make(chan *IntelligenceMonitorRun, capacity)}
 	transport := &intelligenceSchedulerTransport{started: make(chan *intelligenceSchedulerRequest, capacity)}
 	svc := NewIntelligenceMonitorService(repo, upstreamTestEncryptor{}, nil, nil, nil, nil, cfg)
@@ -238,7 +240,7 @@ func TestIntelligenceSchedulerRunsParallelWithinConfiguredLimit(t *testing.T) {
 	}
 }
 
-func TestIntelligenceSchedulerCandyStartsWhileArtworkPoolIsFull(t *testing.T) {
+func TestIntelligenceSchedulerFingerprintStartsWhileArtworkPoolIsFull(t *testing.T) {
 	svc, _, transport := newIntelligenceSchedulerFixture(t, nil)
 	for id := int64(1); id <= 9; id++ {
 		_, err := svc.Enqueue(context.Background(), id)
@@ -249,27 +251,27 @@ func TestIntelligenceSchedulerCandyStartsWhileArtworkPoolIsFull(t *testing.T) {
 		require.Equal(t, IntelligenceMonitorTestPelican, awaitIntelligenceSchedulerRequest(t, transport, 2*time.Second).kind)
 	}
 	for id := int64(20); id <= 24; id++ {
-		_, err := svc.EnqueueCandy(context.Background(), id)
+		_, err := svc.EnqueueFingerprint(context.Background(), id)
 		require.NoError(t, err)
 	}
-	var firstCandy *intelligenceSchedulerRequest
+	var firstFingerprint *intelligenceSchedulerRequest
 	for i := 0; i < 4; i++ {
 		flight := awaitIntelligenceSchedulerRequest(t, transport, 500*time.Millisecond)
-		require.Equal(t, IntelligenceMonitorTestCandy, flight.kind)
-		if firstCandy == nil {
-			firstCandy = flight
+		require.Equal(t, IntelligenceMonitorTestFingerprint, flight.kind)
+		if firstFingerprint == nil {
+			firstFingerprint = flight
 		}
 	}
 	require.EqualValues(t, 12, transport.active.Load())
 	requireNoIntelligenceSchedulerRequest(t, transport)
-	close(firstCandy.release)
-	require.Equal(t, IntelligenceMonitorTestCandy, awaitIntelligenceSchedulerRequest(t, transport, 500*time.Millisecond).kind)
+	close(firstFingerprint.release)
+	require.Equal(t, IntelligenceMonitorTestFingerprint, awaitIntelligenceSchedulerRequest(t, transport, 500*time.Millisecond).kind)
 	require.EqualValues(t, 12, transport.active.Load())
 	requireNoIntelligenceSchedulerRequest(t, transport)
 }
 
 func TestIntelligenceSchedulerStartsBothKindsForSamePlansAtSixtyFourConcurrency(t *testing.T) {
-	cfg := &config.Config{IntelligenceMonitor: config.IntelligenceMonitorConfig{MaxConcurrency: 64, CandyMaxConcurrency: 64}}
+	cfg := &config.Config{IntelligenceMonitor: config.IntelligenceMonitorConfig{MaxConcurrency: 64, FingerprintMaxConcurrency: 64}}
 	svc, repo, transport := newIntelligenceSchedulerFixture(t, cfg)
 	for id := int64(1); id <= 64; id++ {
 		_, err := svc.Enqueue(context.Background(), id)
@@ -284,30 +286,30 @@ func TestIntelligenceSchedulerStartsBothKindsForSamePlansAtSixtyFourConcurrency(
 	// Every matching artwork request remains in flight. These companion tests
 	// must start on enqueue, with no wait for a drawing or a scheduler tick.
 	for id := int64(1); id <= 64; id++ {
-		_, err := svc.EnqueueCandy(context.Background(), id)
+		_, err := svc.EnqueueFingerprint(context.Background(), id)
 		require.NoError(t, err)
 	}
 	deadline = time.Now().Add(time.Second)
 	for range 64 {
 		flight := awaitIntelligenceSchedulerRequest(t, transport, time.Until(deadline))
-		require.Equal(t, IntelligenceMonitorTestCandy, flight.kind)
+		require.Equal(t, IntelligenceMonitorTestFingerprint, flight.kind)
 	}
 	require.EqualValues(t, 128, transport.active.Load())
 	repo.mu.Lock()
 	active, pending := len(repo.active), len(repo.pending)
 	repo.mu.Unlock()
 	require.Equal(t, 128, active)
-	require.Zero(t, pending, "idle candy capacity must not be blocked by the same plans' drawings")
+	require.Zero(t, pending, "idle fingerprint capacity must not be blocked by the same plans' drawings")
 	_, err := svc.Enqueue(context.Background(), 1)
 	require.ErrorIs(t, err, ErrIntelligenceBusy, "the same plan and test kind is still deduplicated")
-	_, err = svc.EnqueueCandy(context.Background(), 1)
+	_, err = svc.EnqueueFingerprint(context.Background(), 1)
 	require.ErrorIs(t, err, ErrIntelligenceBusy)
 }
 
 func TestIntelligenceSchedulerSlowClaimCannotDelayOtherPoolOrRefill(t *testing.T) {
-	for _, blockedKind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+	for _, blockedKind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 		t.Run(blockedKind, func(t *testing.T) {
-			cfg := &config.Config{IntelligenceMonitor: config.IntelligenceMonitorConfig{MaxConcurrency: 1, CandyMaxConcurrency: 1}}
+			cfg := &config.Config{IntelligenceMonitor: config.IntelligenceMonitorConfig{MaxConcurrency: 1, FingerprintMaxConcurrency: 1}}
 			svc, repo, transport := newIntelligenceSchedulerFixture(t, cfg)
 			entered := make(chan struct{})
 			var once sync.Once
@@ -321,7 +323,7 @@ func TestIntelligenceSchedulerSlowClaimCannotDelayOtherPoolOrRefill(t *testing.T
 			}
 			availableKind := IntelligenceMonitorTestPelican
 			if blockedKind == availableKind {
-				availableKind = IntelligenceMonitorTestCandy
+				availableKind = IntelligenceMonitorTestFingerprint
 			}
 			for id := int64(1); id <= 2; id++ {
 				_, err := svc.enqueueTest(context.Background(), id, false, availableKind)
@@ -365,14 +367,14 @@ func TestIntelligenceSchedulerManualRunBypassesBlockedDueQuery(t *testing.T) {
 func TestIntelligenceSchedulerStopCancelsRequestsAndLeavesQueuePending(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.IntelligenceMonitor.MaxConcurrency = 2
-	cfg.IntelligenceMonitor.CandyMaxConcurrency = 1
+	cfg.IntelligenceMonitor.FingerprintMaxConcurrency = 1
 	svc, repo, transport := newIntelligenceSchedulerFixture(t, cfg)
 	for id := int64(1); id <= 3; id++ {
 		_, err := svc.Enqueue(context.Background(), id)
 		require.NoError(t, err)
 	}
 	for id := int64(10); id <= 11; id++ {
-		_, err := svc.EnqueueCandy(context.Background(), id)
+		_, err := svc.EnqueueFingerprint(context.Background(), id)
 		require.NoError(t, err)
 	}
 	svc.Start()

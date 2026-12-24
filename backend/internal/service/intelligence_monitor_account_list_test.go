@@ -24,15 +24,15 @@ func (r *intelligenceAccountListStub) ListPlansForAccount(_ context.Context, acc
 	if r.empty || r.err != nil {
 		return nil, r.err
 	}
-	return []*IntelligenceMonitorPlan{{ID: 9, Name: "Old account name", SourceType: "openai_oauth", AccountID: &accountID, Enabled: false, CandyEnabled: true}}, nil
+	return []*IntelligenceMonitorPlan{{ID: 9, Name: "Old account name", SourceType: "openai_oauth", AccountID: &accountID, Enabled: false, FingerprintEnabled: true}}, nil
 }
 
 func (r *intelligenceAccountListStub) LoadPlanListData(_ context.Context, ids []int64) (*IntelligenceMonitorPlanListData, error) {
 	r.planIDs = ids
 	return &IntelligenceMonitorPlanListData{
-		Runs:        map[int64][]*IntelligenceMonitorRun{9: {{ID: 90, PlanID: 9, Status: "running"}, {ID: 89, PlanID: 9, Status: "succeeded"}}},
-		CandyRuns:   map[int64][]*IntelligenceMonitorRun{9: {{ID: 88, PlanID: 9, Status: "succeeded"}}},
-		SourceNames: map[int64]string{9: "Current account name"},
+		Runs:            map[int64][]*IntelligenceMonitorRun{9: {{ID: 90, PlanID: 9, Status: "running"}, {ID: 89, PlanID: 9, Status: "succeeded"}}},
+		FingerprintRuns: map[int64][]*IntelligenceMonitorRun{9: {{ID: 88, PlanID: 9, Status: "succeeded"}}},
+		SourceNames:     map[int64]string{9: "Current account name"},
 	}, nil
 }
 
@@ -54,7 +54,7 @@ func TestIntelligenceAccountPlansReuseCurrentOAuthGalleryAndStatus(t *testing.T)
 	require.False(t, plans[0].Enabled, "manually paused plans remain visible")
 	require.Equal(t, "running", plans[0].LatestRun.Status)
 	require.Equal(t, int64(89), plans[0].RecentRuns[0].ID)
-	require.Equal(t, int64(88), plans[0].CandyLatestRun.ID)
+	require.Equal(t, int64(88), plans[0].FingerprintLatestRun.ID)
 	require.Equal(t, "weekly_limited", plans[0].OAuthAccountStatus.Status)
 	require.Equal(t, []IntelligenceOAuthAccountGroup{{ID: 3, Name: "Current group"}}, plans[0].OAuthAccountStatus.Groups)
 	repo.empty, repo.planIDs, repo.loads = true, nil, 0

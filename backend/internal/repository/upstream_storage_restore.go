@@ -220,6 +220,6 @@ func pauseRestoredUpstreamPlans(ctx context.Context, tx *sql.Tx, targetIDs []int
 	if err = rejectActiveIntelligenceRuns(ctx, tx, planIDs); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET deleted_at=NULL,enabled=FALSE,next_run_at=NULL,candy_next_run_at=NULL,updated_at=clock_timestamp() WHERE id=ANY($1)`, pq.Array(planIDs))
+	_, err = tx.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET deleted_at=NULL,enabled=FALSE,next_run_at=NULL,fingerprint_next_run_at=NULL,updated_at=clock_timestamp() WHERE id=ANY($1)`, pq.Array(planIDs))
 	return err
 }

@@ -11,20 +11,20 @@ import (
 func TestIntelligenceConcurrencyPostgresPersistsAndAppliesImmediately(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
-	other := &intelligenceMonitorRepository{db: candyRepositoryConnection(t, ctx, db)}
+	other := &intelligenceMonitorRepository{db: fingerprintRepositoryConnection(t, ctx, db)}
 	initial, err := repo.GetConcurrency(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "deployment", initial.Source)
 	require.Zero(t, initial.MaxConcurrency)
 	for i := range 5 {
-		plan := candyRepositoryPlan(t, ctx, repo, fmt.Sprintf("Live limit %d", i), false, true)
-		require.NoError(t, repo.Enqueue(ctx, candyRepositoryRun(plan, "pelican"), false))
+		plan := fingerprintRepositoryPlan(t, ctx, repo, fmt.Sprintf("Live limit %d", i), false, true)
+		require.NoError(t, repo.Enqueue(ctx, fingerprintRepositoryRun(plan, "pelican"), false))
 	}
 	for i := range 3 {
-		plan := candyRepositoryPlan(t, ctx, repo, fmt.Sprintf("Candy limit %d", i), false, true)
-		require.NoError(t, repo.Enqueue(ctx, candyRepositoryRun(plan, "candy"), false))
+		plan := fingerprintRepositoryPlan(t, ctx, repo, fmt.Sprintf("Fingerprint limit %d", i), false, true)
+		require.NoError(t, repo.Enqueue(ctx, fingerprintRepositoryRun(plan, "fingerprint"), false))
 	}
-	limits := service.IntelligenceMonitorConcurrency{MaxConcurrency: 1, CandyMaxConcurrency: 1}
+	limits := service.IntelligenceMonitorConcurrency{MaxConcurrency: 1, FingerprintMaxConcurrency: 1}
 	require.NoError(t, repo.SaveConcurrency(ctx, limits))
 	first, err := other.ClaimNextForKind(ctx, "first", "pelican", 8)
 	require.NoError(t, err)
@@ -32,10 +32,10 @@ func TestIntelligenceConcurrencyPostgresPersistsAndAppliesImmediately(t *testing
 	blocked, err := repo.ClaimNextForKind(ctx, "blocked", "pelican", 8)
 	require.NoError(t, err)
 	require.Nil(t, blocked, "stored limit overrides a higher deployment fallback on every instance")
-	candy, err := other.ClaimNextForKind(ctx, "candy-first", "candy", 4)
+	fingerprint, err := other.ClaimNextForKind(ctx, "fingerprint-first", "fingerprint", 4)
 	require.NoError(t, err)
-	require.NotNil(t, candy)
-	blocked, err = repo.ClaimNextForKind(ctx, "candy-blocked", "candy", 4)
+	require.NotNil(t, fingerprint)
+	blocked, err = repo.ClaimNextForKind(ctx, "fingerprint-blocked", "fingerprint", 4)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	limits.MaxConcurrency = 3
@@ -54,8 +54,8 @@ func TestIntelligenceConcurrencyPostgresPersistsAndAppliesImmediately(t *testing
 	require.Equal(t, limits, state.IntelligenceMonitorConcurrency)
 	require.Equal(t, 3, state.PelicanRunning, "lowering preserves existing executions")
 	require.Equal(t, 2, state.PelicanPending)
-	require.Equal(t, 1, state.CandyRunning)
-	require.Equal(t, 2, state.CandyPending)
+	require.Equal(t, 1, state.FingerprintRunning)
+	require.Equal(t, 2, state.FingerprintPending)
 	for _, run := range []*service.IntelligenceMonitorRun{first, second} {
 		run.Status = "failed"
 		require.NoError(t, repo.CompleteRun(ctx, run))
@@ -78,23 +78,23 @@ func TestIntelligenceConcurrencyPostgresPersistsAndAppliesImmediately(t *testing
 func TestIntelligenceConcurrencyPostgresRejectsInvalidStoredOrSubmittedLimits(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
-	valid := service.IntelligenceMonitorConcurrency{MaxConcurrency: 8, CandyMaxConcurrency: 4}
+	valid := service.IntelligenceMonitorConcurrency{MaxConcurrency: 8, FingerprintMaxConcurrency: 4}
 	require.NoError(t, repo.SaveConcurrency(ctx, valid))
 	for _, limits := range []service.IntelligenceMonitorConcurrency{
-		{MaxConcurrency: 0, CandyMaxConcurrency: 4}, {MaxConcurrency: 257, CandyMaxConcurrency: 4},
-		{MaxConcurrency: 8, CandyMaxConcurrency: -1}, {MaxConcurrency: 8, CandyMaxConcurrency: 129},
+		{MaxConcurrency: 0, FingerprintMaxConcurrency: 4}, {MaxConcurrency: 257, FingerprintMaxConcurrency: 4},
+		{MaxConcurrency: 8, FingerprintMaxConcurrency: -1}, {MaxConcurrency: 8, FingerprintMaxConcurrency: 129},
 	} {
 		require.ErrorIs(t, repo.SaveConcurrency(ctx, limits), service.ErrIntelligenceInvalid)
 	}
 	state, err := repo.GetConcurrency(ctx)
 	require.NoError(t, err)
 	require.Equal(t, valid, state.IntelligenceMonitorConcurrency)
-	for _, corrupt := range []string{`not-json`, `null`, `{}`, `{"max_concurrency":0,"candy_max_concurrency":4}`, `{"max_concurrency":8,"candy_max_concurrency":129}`} {
+	for _, corrupt := range []string{`not-json`, `null`, `{}`, `{"max_concurrency":0,"fingerprint_max_concurrency":4}`, `{"max_concurrency":8,"fingerprint_max_concurrency":129}`} {
 		_, err = db.ExecContext(ctx, `UPDATE settings SET value=$2 WHERE key=$1`, intelligenceConcurrencySettingKey, corrupt)
 		require.NoError(t, err)
 		_, err = repo.GetConcurrency(ctx)
 		require.Error(t, err)
-		for _, kind := range []string{"pelican", "candy"} {
+		for _, kind := range []string{"pelican", "fingerprint"} {
 			_, err = repo.ClaimNextForKind(ctx, "must-fail", kind, 8)
 			require.Error(t, err, "corrupt settings must not silently disable or bypass the configured limit")
 		}
@@ -104,12 +104,12 @@ func TestIntelligenceConcurrencyPostgresRejectsInvalidStoredOrSubmittedLimits(t 
 func TestIntelligenceConcurrencyPostgresConcurrentInstancesUseStoredLimit(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
-	require.NoError(t, repo.SaveConcurrency(ctx, service.IntelligenceMonitorConcurrency{MaxConcurrency: 3, CandyMaxConcurrency: 2}))
+	require.NoError(t, repo.SaveConcurrency(ctx, service.IntelligenceMonitorConcurrency{MaxConcurrency: 3, FingerprintMaxConcurrency: 2}))
 	var contenders []*intelligenceMonitorRepository
 	for i := range 8 {
-		plan := candyRepositoryPlan(t, ctx, repo, fmt.Sprintf("Stored concurrency %d", i), false, false)
-		require.NoError(t, repo.Enqueue(ctx, candyRepositoryRun(plan, "pelican"), false))
-		contenders = append(contenders, &intelligenceMonitorRepository{db: candyRepositoryConnection(t, ctx, db)})
+		plan := fingerprintRepositoryPlan(t, ctx, repo, fmt.Sprintf("Stored concurrency %d", i), false, false)
+		require.NoError(t, repo.Enqueue(ctx, fingerprintRepositoryRun(plan, "pelican"), false))
+		contenders = append(contenders, &intelligenceMonitorRepository{db: fingerprintRepositoryConnection(t, ctx, db)})
 	}
 	type result struct {
 		run *service.IntelligenceMonitorRun

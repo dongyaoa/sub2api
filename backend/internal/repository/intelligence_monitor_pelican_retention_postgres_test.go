@@ -37,7 +37,7 @@ func TestIntelligencePelicanRetentionUpgradePostgres(t *testing.T) {
 	}
 	activeID := publicPelicanInsertRun(t, ctx, db, 101, "pelican", "local_group", 1, "running")
 	for i := 0; i < 12; i++ {
-		publicPelicanInsertRun(t, ctx, db, 101, "candy", "local_group", 1, "succeeded")
+		publicPelicanInsertRun(t, ctx, db, 101, "fingerprint", "local_group", 1, "succeeded")
 	}
 	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_runs SET created_at=NOW()-INTERVAL '1 day' WHERE status IN ('succeeded','failed');
 UPDATE intelligence_monitor_runs SET created_at=NOW()-INTERVAL '2 days' WHERE status='running'`)
@@ -55,9 +55,9 @@ WHERE plan_id=$1 AND test_kind='pelican' AND status IN ('succeeded','failed')`, 
 		require.Equal(t, newest, ids)
 	}
 	planID := int64(101)
-	candy, err := repo.ListRuns(ctx, service.IntelligenceMonitorRunQuery{PlanID: &planID, TestKind: "candy", Page: 1, PageSize: 60})
+	fingerprint, err := repo.ListRuns(ctx, service.IntelligenceMonitorRunQuery{PlanID: &planID, TestKind: "fingerprint", Page: 1, PageSize: 60})
 	require.NoError(t, err)
-	require.Equal(t, int64(12), candy.Total)
+	require.Equal(t, int64(12), fingerprint.Total)
 	_, err = repo.GetRun(ctx, discarded)
 	require.ErrorIs(t, err, service.ErrIntelligenceNotFound)
 	_, err = repo.GetPublicPelicanRun(ctx, discarded, []int64{1})

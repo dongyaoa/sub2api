@@ -17,10 +17,10 @@ function render(value: IntelligencePlan, busy = false) {
 }
 
 describe('intelligence plan card result selection', () => {
-  it('keeps artwork playback DOM and history/candy actions available when switching between dual and regular layouts', async () => {
+  it('keeps artwork playback DOM and history/fingerprint actions available when switching between dual and regular layouts', async () => {
     const completed = { ...run(91), html: '<svg></svg>' }
-    const candy = { ...run(100), plan_id: 1, test_kind: 'candy' as const, correct: true, answer: '21' }
-    const value = plan({ source_type: 'upstream', latest_run: completed, recent_runs: [completed], candy_enabled: true, candy_latest_run: candy })
+    const fingerprint = { ...run(100), plan_id: 1, test_kind: 'fingerprint' as const, fingerprint: { verdict: 'match', reason: 'matched', valid_samples: 3 } as const }
+    const value = plan({ source_type: 'upstream', latest_run: completed, recent_runs: [completed], fingerprint_enabled: true, fingerprint_latest_run: fingerprint })
     vi.stubGlobal('IntersectionObserver', undefined)
     const view = mount(IntelligencePlanCard, {
       attachTo: document.body,
@@ -31,26 +31,26 @@ describe('intelligence plan card result selection', () => {
       await flushPromises()
       const artwork = view.getComponent(IntelligenceArtifactPreview)
       const frame = artwork.get('iframe').element
-      const candyStrip = view.get('[data-testid="candy-monitor"]').element
+      const fingerprintStrip = view.get('[data-testid="fingerprint-monitor"]').element
       await artwork.get('[aria-label="intelligenceMonitor.open"]').trigger('click')
-      await view.get('[data-testid="candy-run"]').trigger('click')
-      await view.get('[data-candy-status="correct"]').trigger('click')
+      await view.get('[data-testid="fingerprint-run"]').trigger('click')
+      await view.get('[data-fingerprint-status="match"]').trigger('click')
       expect(view.emitted('history')).toEqual([[91]])
-      expect(view.emitted('candyRun')).toEqual([[]])
-      expect(view.emitted('candySelect')).toEqual([[candy]])
+      expect(view.emitted('fingerprintRun')).toEqual([[]])
+      expect(view.emitted('fingerprintSelect')).toEqual([[fingerprint]])
 
       for (const compact of [false, true]) {
         await view.setProps({ compact, plan: { ...value, recent_runs: [{ ...completed }] } })
         const retainedArtwork = view.getComponent(IntelligenceArtifactPreview)
         expect(retainedArtwork.element).toBe(artwork.element)
         expect(retainedArtwork.get('iframe').element).toBe(frame)
-        expect(view.get('[data-testid="candy-monitor"]').element).toBe(candyStrip)
+        expect(view.get('[data-testid="fingerprint-monitor"]').element).toBe(fingerprintStrip)
       }
       const history = view.findAll('button').find(button => button.text().includes('intelligenceMonitor.history'))!
       await history.trigger('click')
       expect(view.emitted('history')).toEqual([[91], []])
-      await view.get('[data-testid="candy-run"]').trigger('click')
-      expect(view.emitted('candyRun')).toHaveLength(2)
+      await view.get('[data-testid="fingerprint-run"]').trigger('click')
+      expect(view.emitted('fingerprintRun')).toHaveLength(2)
     } finally {
       view.unmount()
       vi.unstubAllGlobals()
@@ -111,63 +111,63 @@ describe('intelligence plan card result selection', () => {
   })
   it('shows weekly cooldown on the left, suspends both tests, and resumes without remounting artwork', async () => {
     const artwork = run(90)
-    const value = plan({ source_type: 'openai_oauth', enabled: true, candy_enabled: true, latest_run: artwork, recent_runs: [artwork], next_run_at: new Date(Date.now() + 300000).toISOString(), candy_next_run_at: new Date(Date.now() + 180000).toISOString(), oauth_account_status: { status: 'weekly_limited', monitoring_paused: true, reset_at: '2026-10-02T00:00:00Z' } })
+    const value = plan({ source_type: 'openai_oauth', enabled: true, fingerprint_enabled: true, latest_run: artwork, recent_runs: [artwork], next_run_at: new Date(Date.now() + 300000).toISOString(), fingerprint_next_run_at: new Date(Date.now() + 180000).toISOString(), oauth_account_status: { status: 'weekly_limited', monitoring_paused: true, reset_at: '2026-10-02T00:00:00Z' } })
     const view = render(value)
     const previewElement = view.get('.test-preview').element
     const status = view.get('aside [data-testid="oauth-account-status"]')
     expect(status.text()).toContain('intelligenceMonitor.oauth.accountStates.weekly_limited')
     expect(status.text()).toContain('intelligenceMonitor.oauth.resetAt')
     expect(view.find('[data-testid="intelligence-schedule"]').exists()).toBe(false)
-    expect(view.find('[data-testid="candy-countdown"]').exists()).toBe(false)
+    expect(view.find('[data-testid="fingerprint-countdown"]').exists()).toBe(false)
     const runButton = view.get('aside').findAll('button').find(button => button.text() === 'intelligenceMonitor.run')!
     expect(runButton.attributes('disabled')).toBeDefined()
-    expect(view.get('[data-testid="candy-run"]').attributes('disabled')).toBeDefined()
+    expect(view.get('[data-testid="fingerprint-run"]').attributes('disabled')).toBeDefined()
     expect(view.get('[aria-label="intelligenceMonitor.pause"]').attributes('disabled')).toBeUndefined()
     await runButton.trigger('click')
-    await view.get('[data-testid="candy-run"]').trigger('click')
+    await view.get('[data-testid="fingerprint-run"]').trigger('click')
     expect(view.emitted('run')).toBeUndefined()
-    expect(view.emitted('candyRun')).toBeUndefined()
+    expect(view.emitted('fingerprintRun')).toBeUndefined()
     await view.setProps({ plan: { ...value, oauth_account_status: { status: 'normal', monitoring_paused: false } } })
     expect(status.text()).toContain('intelligenceMonitor.oauth.accountStates.normal')
     expect(view.find('[data-testid="intelligence-countdown"]').exists()).toBe(true)
-    expect(view.find('[data-testid="candy-countdown"]').exists()).toBe(true)
+    expect(view.find('[data-testid="fingerprint-countdown"]').exists()).toBe(true)
     expect(runButton.attributes('disabled')).toBeUndefined()
-    expect(view.get('[data-testid="candy-run"]').attributes('disabled')).toBeUndefined()
+    expect(view.get('[data-testid="fingerprint-run"]').attributes('disabled')).toBeUndefined()
     expect(view.get('.test-preview').element).toBe(previewElement)
     view.unmount()
   })
-  it('adds the candy strip only after opt-in and preserves the original card and artwork DOM when absent', async () => {
+  it('adds the fingerprint strip only after opt-in and preserves the original card and artwork DOM when absent', async () => {
     const artwork = run(90)
     const view = render(plan({ latest_run: artwork, recent_runs: [artwork] }))
     const article = view.get('article').element
     const sectionClass = view.get('section').attributes('class')
     const previewElement = view.get('.test-preview').element
-    expect(view.find('[data-testid="candy-monitor"]').exists()).toBe(false)
-    const candy = { ...run(100), plan_id: 1, test_kind: 'candy' as const, correct: true, answer: '21' }
-    await view.setProps({ plan: plan({ latest_run: artwork, recent_runs: [artwork], candy_enabled: true, candy_latest_run: candy }) })
-    expect(view.find('[data-testid="candy-monitor"]').exists()).toBe(true)
+    expect(view.find('[data-testid="fingerprint-monitor"]').exists()).toBe(false)
+    const fingerprint = { ...run(100), plan_id: 1, test_kind: 'fingerprint' as const, fingerprint: { verdict: 'match', reason: 'matched', valid_samples: 3 } as const }
+    await view.setProps({ plan: plan({ latest_run: artwork, recent_runs: [artwork], fingerprint_enabled: true, fingerprint_latest_run: fingerprint }) })
+    expect(view.find('[data-testid="fingerprint-monitor"]').exists()).toBe(true)
     expect(view.get('.test-preview').element).toBe(previewElement)
-    await view.get('[data-testid="candy-run"]').trigger('click')
-    expect(view.get('[data-candy-status="correct"]').classes()).toContain('candy-bar-correct')
-    await view.get('[data-candy-status="correct"]').trigger('click')
-    expect(view.emitted('candyRun')).toEqual([[]])
-    expect(view.emitted('candySelect')).toEqual([[candy]])
+    await view.get('[data-testid="fingerprint-run"]').trigger('click')
+    expect(view.get('[data-fingerprint-status="match"]').classes()).toContain('fingerprint-bar-match')
+    await view.get('[data-fingerprint-status="match"]').trigger('click')
+    expect(view.emitted('fingerprintRun')).toEqual([[]])
+    expect(view.emitted('fingerprintSelect')).toEqual([[fingerprint]])
     expect(view.emitted('run')).toBeUndefined()
-    await view.setProps({ plan: plan({ latest_run: artwork, candy_enabled: false, candy_latest_run: candy }) })
-    expect(view.find('[data-testid="candy-monitor"]').exists()).toBe(false)
+    await view.setProps({ plan: plan({ latest_run: artwork, fingerprint_enabled: false, fingerprint_latest_run: fingerprint }) })
+    expect(view.find('[data-testid="fingerprint-monitor"]').exists()).toBe(false)
     expect(view.get('article').element).toBe(article)
     expect(view.get('section').attributes('class')).toBe(sectionClass)
     view.unmount()
   })
 
-  it('allows pelican while candy is active but protects edit/archive and keeps artwork separate', () => {
+  it('allows pelican while fingerprint is active but protects edit/archive and keeps artwork separate', () => {
     const artwork = run(90)
-    const view = render(plan({ candy_enabled: true, latest_run: artwork, recent_runs: [artwork], candy_latest_run: { ...run(100, 'running'), test_kind: 'candy' } }))
+    const view = render(plan({ fingerprint_enabled: true, latest_run: artwork, recent_runs: [artwork], fingerprint_latest_run: { ...run(100, 'running'), test_kind: 'fingerprint' } }))
     expect(view.findAllComponents(preview).map(child => child.props('run').id)).toEqual([90])
     expect(view.get('aside').findAll('button').find(button => button.text() === 'intelligenceMonitor.run')!.attributes('disabled')).toBeUndefined()
     expect(view.get('[aria-label="intelligenceMonitor.edit"]').attributes('disabled')).toBeDefined()
     expect(view.get('[aria-label="intelligenceMonitor.archive"]').attributes('disabled')).toBeDefined()
-    expect(view.get('[data-testid="candy-run"]').attributes('disabled')).toBeDefined()
+    expect(view.get('[data-testid="fingerprint-run"]').attributes('disabled')).toBeDefined()
     view.unmount()
   })
   it('replaces a stale recent record with the completed latest run of the same ID', () => {
@@ -387,12 +387,12 @@ describe('intelligence plan schedule countdown', () => {
     vi.useRealTimers()
   })
 
-  it('keeps the pelican countdown independent of a candy-only active request', async () => {
-    const value = plan({ enabled: true, candy_enabled: true, candy_latest_run: { ...run(100, 'running'), test_kind: 'candy' }, next_run_at: '2026-09-24T00:05:00Z' })
+  it('keeps the pelican countdown independent of a fingerprint-only active request', async () => {
+    const value = plan({ enabled: true, fingerprint_enabled: true, fingerprint_latest_run: { ...run(100, 'running'), test_kind: 'fingerprint' }, next_run_at: '2026-09-24T00:05:00Z' })
     view = render(value)
     expect(view.get('[data-testid="intelligence-countdown"]').text()).toBe('00:05:00')
     expect(vi.getTimerCount()).toBe(1)
-    await view.setProps({ plan: { ...value, candy_latest_run: { ...run(100), test_kind: 'candy', correct: true } } })
+    await view.setProps({ plan: { ...value, fingerprint_latest_run: { ...run(100), test_kind: 'fingerprint', fingerprint: { verdict: 'match', reason: 'matched', valid_samples: 3 } as const } } })
     expect(view.get('[data-testid="intelligence-countdown"]').text()).toBe('00:05:00')
     expect(vi.getTimerCount()).toBe(1)
   })

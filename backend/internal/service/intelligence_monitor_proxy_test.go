@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestIntelligenceUpstreamProxyRoutesPelicanAndCandyWithoutStoringCredentials(t *testing.T) {
-	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+func TestIntelligenceUpstreamProxyRoutesPelicanAndFingerprintWithoutStoringCredentials(t *testing.T) {
+	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 		for _, mode := range []string{MonitorAPIModeResponses, MonitorAPIModeChatCompletions} {
 			t.Run(kind+"/"+mode, func(t *testing.T) {
 				calls := 0
@@ -28,9 +28,9 @@ func TestIntelligenceUpstreamProxyRoutesPelicanAndCandyWithoutStoringCredentials
 					require.Equal(t, true, payload["stream"])
 					w.Header().Set("Content-Type", "application/json")
 					if mode == MonitorAPIModeChatCompletions {
-						_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"21"},"finish_reason":"stop"}]}`))
+						_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"17, 235, 89"},"finish_reason":"stop"}]}`))
 					} else {
-						_, _ = w.Write([]byte(`{"status":"completed","output_text":"21"}`))
+						_, _ = w.Write([]byte(`{"status":"completed","output_text":"17, 235, 89"}`))
 					}
 				}))
 				defer proxy.Close()
@@ -50,7 +50,7 @@ func TestIntelligenceUpstreamProxyRoutesPelicanAndCandyWithoutStoringCredentials
 				status, text, message := svc.generate(ctx, run, "test-key")
 				require.Empty(t, message)
 				require.Equal(t, 200, *status)
-				require.Equal(t, "21", text)
+				require.Equal(t, "17, 235, 89", text)
 				require.Equal(t, 1, calls)
 				require.Equal(t, map[string]any{"upstream_target_id": int64(7)}, run.SourceSnapshot)
 			})

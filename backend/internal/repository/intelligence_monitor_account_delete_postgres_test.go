@@ -26,7 +26,7 @@ CREATE FUNCTION reject_account_delete() RETURNS trigger LANGUAGE plpgsql AS $$ B
 CREATE TRIGGER fail_account_delete BEFORE UPDATE OF deleted_at ON accounts FOR EACH ROW EXECUTE FUNCTION reject_account_delete();`)
 	require.NoError(t, err)
 	publicPelicanInsertRun(t, ctx, db, 1, "pelican", "openai_oauth", 1, "running")
-	publicPelicanInsertRun(t, ctx, db, 2, "candy", "openai_oauth", 1, "pending")
+	publicPelicanInsertRun(t, ctx, db, 2, "fingerprint", "openai_oauth", 1, "pending")
 	publicPelicanInsertRun(t, ctx, db, 3, "pelican", "openai_oauth", 1, "succeeded")
 	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
 	accounts := newAccountRepositoryWithSQL(client, nil, nil)

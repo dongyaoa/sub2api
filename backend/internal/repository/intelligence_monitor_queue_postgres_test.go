@@ -15,29 +15,29 @@ func TestIntelligenceQueuePostgresIndependentPoolsAndFIFO(t *testing.T) {
 	var artwork []*service.IntelligenceMonitorRun
 	var firstPlan *service.IntelligenceMonitorPlan
 	for i := range 10 {
-		plan := candyRepositoryPlan(t, ctx, repo, fmt.Sprintf("Artwork %d", i), false, true)
+		plan := fingerprintRepositoryPlan(t, ctx, repo, fmt.Sprintf("Artwork %d", i), false, true)
 		if i == 0 {
 			firstPlan = plan
 		}
-		run := candyRepositoryRun(plan, "pelican")
+		run := fingerprintRepositoryRun(plan, "pelican")
 		run.TimeoutSeconds = 900
 		require.NoError(t, repo.Enqueue(ctx, run, false))
 		artwork = append(artwork, run)
 	}
-	// The oldest candy is for a plan whose artwork will still be running.
-	companion := candyRepositoryRun(firstPlan, "candy")
+	// The oldest fingerprint is for a plan whose artwork will still be running.
+	companion := fingerprintRepositoryRun(firstPlan, "fingerprint")
 	require.NoError(t, repo.Enqueue(ctx, companion, false))
-	candy := []*service.IntelligenceMonitorRun{companion}
+	fingerprint := []*service.IntelligenceMonitorRun{companion}
 	for i := range 5 {
-		plan := candyRepositoryPlan(t, ctx, repo, fmt.Sprintf("Candy %d", i), false, true)
-		run := candyRepositoryRun(plan, "candy")
+		plan := fingerprintRepositoryPlan(t, ctx, repo, fmt.Sprintf("Fingerprint %d", i), false, true)
+		run := fingerprintRepositoryRun(plan, "fingerprint")
 		require.NoError(t, repo.Enqueue(ctx, run, false))
-		candy = append(candy, run)
+		fingerprint = append(fingerprint, run)
 	}
 	// Equal timestamps exercise the id tie-breaker as well as insertion order.
 	_, err := db.ExecContext(ctx, `UPDATE intelligence_monitor_runs SET created_at='2026-09-01T00:00:00Z'`)
 	require.NoError(t, err)
-	var runningArtwork, runningCandy []*service.IntelligenceMonitorRun
+	var runningArtwork, runningFingerprint []*service.IntelligenceMonitorRun
 	for i := range 8 {
 		run, err := repo.ClaimNextForKind(ctx, fmt.Sprintf("art-%d", i), "pelican", 8)
 		require.NoError(t, err)
@@ -49,13 +49,13 @@ func TestIntelligenceQueuePostgresIndependentPoolsAndFIFO(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, run)
 	for i := range 4 {
-		run, err := repo.ClaimNextForKind(ctx, fmt.Sprintf("candy-%d", i), "candy", 4)
+		run, err := repo.ClaimNextForKind(ctx, fmt.Sprintf("fingerprint-%d", i), "fingerprint", 4)
 		require.NoError(t, err)
-		require.NotNil(t, run, "eight long drawings must leave the independent candy pool available")
-		require.Equal(t, candy[i].ID, run.ID, "the same plan's drawing must not block its candy request")
-		runningCandy = append(runningCandy, run)
+		require.NotNil(t, run, "eight long drawings must leave the independent fingerprint pool available")
+		require.Equal(t, fingerprint[i].ID, run.ID, "the same plan's drawing must not block its fingerprint request")
+		runningFingerprint = append(runningFingerprint, run)
 	}
-	run, err = repo.ClaimNextForKind(ctx, "candy-full", "candy", 4)
+	run, err = repo.ClaimNextForKind(ctx, "fingerprint-full", "fingerprint", 4)
 	require.NoError(t, err)
 	require.Nil(t, run)
 	var active, duplicates int
@@ -63,7 +63,7 @@ func TestIntelligenceQueuePostgresIndependentPoolsAndFIFO(t *testing.T) {
 	require.Equal(t, 12, active)
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT plan_id,test_kind FROM intelligence_monitor_runs WHERE status='running' GROUP BY plan_id,test_kind HAVING COUNT(*)>1) duplicate_plans`).Scan(&duplicates))
 	require.Zero(t, duplicates)
-	require.ErrorIs(t, repo.Enqueue(ctx, candyRepositoryRun(firstPlan, "candy"), false), service.ErrIntelligenceBusy)
+	require.ErrorIs(t, repo.Enqueue(ctx, fingerprintRepositoryRun(firstPlan, "fingerprint"), false), service.ErrIntelligenceBusy)
 	var leaseSeconds float64
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT EXTRACT(EPOCH FROM lease_until-started_at) FROM intelligence_monitor_runs WHERE id=$1`, runningArtwork[0].ID).Scan(&leaseSeconds))
 	require.Equal(t, float64(900+service.IntelligenceMonitorLeaseGraceSeconds), leaseSeconds)
@@ -74,12 +74,12 @@ func TestIntelligenceQueuePostgresIndependentPoolsAndFIFO(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, run)
 	require.Equal(t, artwork[8].ID, run.ID)
-	runningCandy[0].Status = "failed"
-	require.NoError(t, repo.CompleteRun(ctx, runningCandy[0]))
-	run, err = repo.ClaimNextForKind(ctx, "candy-released", "candy", 4)
+	runningFingerprint[0].Status = "failed"
+	require.NoError(t, repo.CompleteRun(ctx, runningFingerprint[0]))
+	run, err = repo.ClaimNextForKind(ctx, "fingerprint-released", "fingerprint", 4)
 	require.NoError(t, err)
 	require.NotNil(t, run)
-	require.Equal(t, candy[4].ID, run.ID, "completion releases capacity for the oldest waiting candy")
+	require.Equal(t, fingerprint[4].ID, run.ID, "completion releases capacity for the oldest waiting fingerprint")
 }
 
 func TestIntelligenceQueuePostgresConcurrentInstancesRespectPoolLimit(t *testing.T) {
@@ -88,11 +88,11 @@ func TestIntelligenceQueuePostgresConcurrentInstancesRespectPoolLimit(t *testing
 	var queued []*service.IntelligenceMonitorRun
 	var contenders []*intelligenceMonitorRepository
 	for i := range 12 {
-		plan := candyRepositoryPlan(t, ctx, repo, fmt.Sprintf("Concurrent %d", i), false, false)
-		run := candyRepositoryRun(plan, "pelican")
+		plan := fingerprintRepositoryPlan(t, ctx, repo, fmt.Sprintf("Concurrent %d", i), false, false)
+		run := fingerprintRepositoryRun(plan, "pelican")
 		require.NoError(t, repo.Enqueue(ctx, run, false))
 		queued = append(queued, run)
-		contenders = append(contenders, &intelligenceMonitorRepository{db: candyRepositoryConnection(t, ctx, db)})
+		contenders = append(contenders, &intelligenceMonitorRepository{db: fingerprintRepositoryConnection(t, ctx, db)})
 	}
 	lock, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -143,9 +143,9 @@ func TestIntelligenceQueuePostgresConcurrentInstancesRespectPoolLimit(t *testing
 func TestIntelligenceQueuePostgresConcurrentKindsRunTogetherForSamePlan(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
-	plan := candyRepositoryPlan(t, ctx, repo, "Shared credential", true, true)
-	for _, kind := range []string{"pelican", "candy"} {
-		require.NoError(t, repo.Enqueue(ctx, candyRepositoryRun(plan, kind), false))
+	plan := fingerprintRepositoryPlan(t, ctx, repo, "Shared credential", true, true)
+	for _, kind := range []string{"pelican", "fingerprint"} {
+		require.NoError(t, repo.Enqueue(ctx, fingerprintRepositoryRun(plan, kind), false))
 	}
 	type result struct {
 		run *service.IntelligenceMonitorRun
@@ -153,8 +153,8 @@ func TestIntelligenceQueuePostgresConcurrentKindsRunTogetherForSamePlan(t *testi
 	}
 	results := make(chan result, 2)
 	start := make(chan struct{})
-	for _, kind := range []string{"pelican", "candy"} {
-		other := &intelligenceMonitorRepository{db: candyRepositoryConnection(t, ctx, db)}
+	for _, kind := range []string{"pelican", "fingerprint"} {
+		other := &intelligenceMonitorRepository{db: fingerprintRepositoryConnection(t, ctx, db)}
 		go func() {
 			<-start
 			run, err := other.ClaimNextForKind(ctx, "same-plan-"+kind, kind, 4)
@@ -175,39 +175,39 @@ func TestIntelligenceQueuePostgresConcurrentKindsRunTogetherForSamePlan(t *testi
 		}
 	}
 	require.Len(t, claimed, 2)
-	for _, kind := range []string{"pelican", "candy"} {
-		require.ErrorIs(t, repo.Enqueue(ctx, candyRepositoryRun(plan, kind), false), service.ErrIntelligenceBusy)
+	for _, kind := range []string{"pelican", "fingerprint"} {
+		require.ErrorIs(t, repo.Enqueue(ctx, fingerprintRepositoryRun(plan, kind), false), service.ErrIntelligenceBusy)
 		next, err := repo.ClaimNextForKind(ctx, "no-duplicate-"+kind, kind, 4)
 		require.NoError(t, err)
 		require.Nil(t, next, "a claimed request cannot execute twice even with spare pool capacity")
 	}
-	claimed["candy"].Status = "failed"
-	require.NoError(t, repo.CompleteRun(ctx, claimed["candy"]))
+	claimed["fingerprint"].Status = "failed"
+	require.NoError(t, repo.CompleteRun(ctx, claimed["fingerprint"]))
 	stored, err := repo.GetPlan(ctx, plan.ID)
 	require.NoError(t, err)
-	require.NotNil(t, stored.CandyNextRunAt, "candy gets its own next interval while the drawing remains active")
+	require.NotNil(t, stored.FingerprintNextRunAt, "fingerprint gets its own next interval while the drawing remains active")
 	require.Nil(t, stored.NextRunAt)
-	require.NoError(t, repo.Enqueue(ctx, candyRepositoryRun(stored, "candy"), false))
-	next, err := repo.ClaimNextForKind(ctx, "second-candy-during-drawing", "candy", 4)
+	require.NoError(t, repo.Enqueue(ctx, fingerprintRepositoryRun(stored, "fingerprint"), false))
+	next, err := repo.ClaimNextForKind(ctx, "second-fingerprint-during-drawing", "fingerprint", 4)
 	require.NoError(t, err)
 	require.NotNil(t, next)
-	require.NotEqual(t, claimed["candy"].ID, next.ID)
+	require.NotEqual(t, claimed["fingerprint"].ID, next.ID)
 	claimed["pelican"].Status = "failed"
 	require.NoError(t, repo.CompleteRun(ctx, claimed["pelican"]))
 	stored, err = repo.GetPlan(ctx, plan.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored.NextRunAt)
-	require.Nil(t, stored.CandyNextRunAt, "completing the drawing cannot alter an active candy's schedule")
+	require.Nil(t, stored.FingerprintNextRunAt, "completing the drawing cannot alter an active fingerprint's schedule")
 }
 
 func TestIntelligenceQueuePostgresSixtyFourPerPoolAcrossInstances(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
-	require.NoError(t, repo.SaveConcurrency(ctx, service.IntelligenceMonitorConcurrency{MaxConcurrency: 64, CandyMaxConcurrency: 64}))
+	require.NoError(t, repo.SaveConcurrency(ctx, service.IntelligenceMonitorConcurrency{MaxConcurrency: 64, FingerprintMaxConcurrency: 64}))
 	for i := range 65 {
-		plan := candyRepositoryPlan(t, ctx, repo, fmt.Sprintf("Sixty-four paired plans %d", i), false, true)
-		for _, kind := range []string{"pelican", "candy"} {
-			require.NoError(t, repo.Enqueue(ctx, candyRepositoryRun(plan, kind), false))
+		plan := fingerprintRepositoryPlan(t, ctx, repo, fmt.Sprintf("Sixty-four paired plans %d", i), false, true)
+		for _, kind := range []string{"pelican", "fingerprint"} {
+			require.NoError(t, repo.Enqueue(ctx, fingerprintRepositoryRun(plan, kind), false))
 		}
 	}
 	type result struct {
@@ -217,8 +217,8 @@ func TestIntelligenceQueuePostgresSixtyFourPerPoolAcrossInstances(t *testing.T) 
 	results := make(chan result, 8)
 	start := make(chan struct{})
 	for i := range 8 {
-		other := &intelligenceMonitorRepository{db: candyRepositoryConnection(t, ctx, db)}
-		kind := []string{"pelican", "candy"}[i%2]
+		other := &intelligenceMonitorRepository{db: fingerprintRepositoryConnection(t, ctx, db)}
+		kind := []string{"pelican", "fingerprint"}[i%2]
 		go func() {
 			<-start
 			var runs []*service.IntelligenceMonitorRun
@@ -250,9 +250,9 @@ func TestIntelligenceQueuePostgresSixtyFourPerPoolAcrossInstances(t *testing.T) 
 	state, err := repo.GetConcurrency(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 64, state.PelicanRunning)
-	require.Equal(t, 64, state.CandyRunning)
+	require.Equal(t, 64, state.FingerprintRunning)
 	require.Equal(t, 1, state.PelicanPending)
-	require.Equal(t, 1, state.CandyPending)
+	require.Equal(t, 1, state.FingerprintPending)
 	var paired int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT plan_id FROM intelligence_monitor_runs WHERE status='running' GROUP BY plan_id HAVING COUNT(*)=2) paired_plans`).Scan(&paired))
 	require.Equal(t, 64, paired)

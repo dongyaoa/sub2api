@@ -94,11 +94,13 @@ describe('read-only user pelican page', () => {
     expect(state.retain).toHaveBeenLastCalledWith(new Set([112,113]))
   })
 
-  it('shows the current plan effort and preserves the effort of each earlier artwork', async () => {
+  it('keeps the plan effort in the model tooltip and preserves the effort of each earlier artwork', async () => {
     const latest = { ...run, id: 9, reasoning_effort: 'xhigh' } as PelicanRun
     state.list.mockResolvedValue(snapshot([{ ...group, reasoning_effort: 'max', latest_run: latest, recent_runs: [latest, run] }]))
     const view = render(); await flushPromises()
-    expect(view.get('[data-testid="choose-plan-2"]').text()).toContain('Max')
+    const model = view.get('[data-testid="choose-plan-2"]')
+    expect(model.text()).toBe('GPT-6 Astra')
+    expect(model.attributes('title')).toContain('Max')
     expect(view.get('[data-run-id="9"]').text()).toContain('XHigh')
     expect(view.get('[data-run-id="8"]').text()).toContain('High')
     await view.get('[data-run-id="9"] [data-testid="artwork"]').trigger('click'); await flushPromises()
@@ -234,9 +236,9 @@ describe('read-only user pelican page', () => {
     await view.get('[data-testid="artwork"]').trigger('click'); await flushPromises()
     expect(view.text()).toContain('2m 5s')
     expect(view.text()).not.toMatch(/PRIVATE_|private\.example|API Key|HTML 源码|立即测试/)
-    expect(view.find('[data-testid="candy-monitor"]').exists()).toBe(false)
+    expect(view.find('[data-testid="fingerprint-monitor"]').exists()).toBe(false)
     const buttons = view.findAll('button').map(button => button.text()).join(' ')
-    expect(buttons).not.toMatch(/edit|delete|download|runCandy|admin\//)
+    expect(buttons).not.toMatch(/edit|delete|download|runFingerprint|admin\//)
   })
   it('removes existing groups and enlarged artwork when the feature is disabled', async () => {
     const view = render(); await flushPromises(); await view.get('[data-testid="artwork"]').trigger('click')

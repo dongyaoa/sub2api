@@ -86,11 +86,11 @@ func TestIntelligenceOAuthStatusPostgresDefersBothTestsWithoutChangingConfigurat
 	later := until.Add(time.Hour)
 	_, err := db.ExecContext(ctx, `INSERT INTO accounts(id,type) VALUES(901,'oauth')`)
 	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO intelligence_monitor_plans(id,name,source_type,account_id,created_by,enabled,candy_enabled,interval_seconds,candy_interval_seconds,next_run_at,candy_next_run_at,updated_at) VALUES
+	_, err = db.ExecContext(ctx, `INSERT INTO intelligence_monitor_plans(id,name,source_type,account_id,created_by,enabled,fingerprint_enabled,interval_seconds,fingerprint_interval_seconds,next_run_at,fingerprint_next_run_at,updated_at) VALUES
 (401,'Active','openai_oauth',901,1,TRUE,TRUE,300,180,$1,$1,$1),
 (402,'Paused','openai_oauth',901,1,FALSE,TRUE,300,180,NULL,NULL,$1),
 (403,'Later','openai_oauth',901,1,TRUE,TRUE,600,900,$2,$2,$1),
-(404,'No candy','openai_oauth',901,1,TRUE,FALSE,600,180,$1,NULL,$1),
+(404,'No fingerprint','openai_oauth',901,1,TRUE,FALSE,600,180,$1,NULL,$1),
 (405,'Other source','external',901,1,TRUE,TRUE,300,180,$1,$1,$1),
 (406,'Archived','openai_oauth',901,1,TRUE,TRUE,300,180,$1,$1,$1)`, before, later)
 	require.NoError(t, err)
@@ -103,25 +103,25 @@ func TestIntelligenceOAuthStatusPostgresDefersBothTestsWithoutChangingConfigurat
 	active, err := repo.GetPlan(ctx, 401)
 	require.NoError(t, err)
 	require.Equal(t, until, active.NextRunAt.UTC())
-	require.Equal(t, until, active.CandyNextRunAt.UTC())
+	require.Equal(t, until, active.FingerprintNextRunAt.UTC())
 	require.True(t, active.Enabled)
-	require.True(t, active.CandyEnabled)
+	require.True(t, active.FingerprintEnabled)
 	require.Equal(t, 300, active.IntervalSeconds)
-	require.Equal(t, 180, active.CandyIntervalSeconds)
+	require.Equal(t, 180, active.FingerprintIntervalSeconds)
 	require.Equal(t, before, active.UpdatedAt.UTC(), "polling cooldown must not change the plan revision or user settings")
 	paused, err := repo.GetPlan(ctx, 402)
 	require.NoError(t, err)
 	require.False(t, paused.Enabled)
 	require.Nil(t, paused.NextRunAt)
-	require.Nil(t, paused.CandyNextRunAt)
+	require.Nil(t, paused.FingerprintNextRunAt)
 	laterPlan, err := repo.GetPlan(ctx, 403)
 	require.NoError(t, err)
 	require.Equal(t, later, laterPlan.NextRunAt.UTC(), "a cooldown recheck must not shorten a later existing schedule")
-	require.Equal(t, later, laterPlan.CandyNextRunAt.UTC())
-	noCandy, err := repo.GetPlan(ctx, 404)
+	require.Equal(t, later, laterPlan.FingerprintNextRunAt.UTC())
+	noFingerprint, err := repo.GetPlan(ctx, 404)
 	require.NoError(t, err)
-	require.Equal(t, until, noCandy.NextRunAt.UTC())
-	require.Nil(t, noCandy.CandyNextRunAt)
+	require.Equal(t, until, noFingerprint.NextRunAt.UTC())
+	require.Nil(t, noFingerprint.FingerprintNextRunAt)
 	otherSource, err := repo.GetPlan(ctx, 405)
 	require.NoError(t, err)
 	require.Equal(t, before, otherSource.NextRunAt.UTC())

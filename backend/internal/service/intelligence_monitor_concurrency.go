@@ -7,33 +7,33 @@ import (
 )
 
 const IntelligenceMonitorMaxConcurrency = 256
-const IntelligenceMonitorCandyMaxConcurrency = 128
+const IntelligenceMonitorFingerprintMaxConcurrency = 128
 const IntelligenceMonitorConcurrencySettingKey = "intelligence_monitor_concurrency"
 
 var ErrIntelligenceConcurrencyUnavailable = infraerrors.ServiceUnavailable("INTELLIGENCE_CONCURRENCY_UNAVAILABLE", "intelligence monitoring concurrency settings are unavailable")
 
 type IntelligenceMonitorConcurrency struct {
-	MaxConcurrency      int `json:"max_concurrency"`
-	CandyMaxConcurrency int `json:"candy_max_concurrency"`
+	MaxConcurrency            int `json:"max_concurrency"`
+	FingerprintMaxConcurrency int `json:"fingerprint_max_concurrency"`
 }
 
 func (limits IntelligenceMonitorConcurrency) Validate() error {
 	if limits.MaxConcurrency < 1 || limits.MaxConcurrency > IntelligenceMonitorMaxConcurrency {
 		return ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "max_concurrency", "detail": "choose an integer concurrency between 1 and 256"})
 	}
-	if limits.CandyMaxConcurrency < 1 || limits.CandyMaxConcurrency > IntelligenceMonitorCandyMaxConcurrency {
-		return ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "candy_max_concurrency", "detail": "choose an integer concurrency between 1 and 128"})
+	if limits.FingerprintMaxConcurrency < 1 || limits.FingerprintMaxConcurrency > IntelligenceMonitorFingerprintMaxConcurrency {
+		return ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "fingerprint_max_concurrency", "detail": "choose an integer concurrency between 1 and 128"})
 	}
 	return nil
 }
 
 type IntelligenceMonitorConcurrencySettings struct {
 	IntelligenceMonitorConcurrency
-	Source         string `json:"source"`
-	PelicanRunning int    `json:"pelican_running"`
-	PelicanPending int    `json:"pelican_pending"`
-	CandyRunning   int    `json:"candy_running"`
-	CandyPending   int    `json:"candy_pending"`
+	Source             string `json:"source"`
+	PelicanRunning     int    `json:"pelican_running"`
+	PelicanPending     int    `json:"pelican_pending"`
+	FingerprintRunning int    `json:"fingerprint_running"`
+	FingerprintPending int    `json:"fingerprint_pending"`
 }
 
 type IntelligenceMonitorConcurrencyRepository interface {
@@ -54,7 +54,7 @@ func (s *IntelligenceMonitorService) GetConcurrency(ctx context.Context) (*Intel
 		return nil, ErrIntelligenceConcurrencyUnavailable
 	}
 	if settings.Source == "deployment" {
-		settings.MaxConcurrency, settings.CandyMaxConcurrency = intelligenceMonitorConcurrency(s.cfg)
+		settings.MaxConcurrency, settings.FingerprintMaxConcurrency = intelligenceMonitorConcurrency(s.cfg)
 	}
 	if err := settings.Validate(); err != nil {
 		return nil, err

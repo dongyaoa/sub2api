@@ -52,7 +52,7 @@
       </div>
     </aside>
     <section class="plan-works flex min-w-0 flex-col px-3 py-2.5">
-      <IntelligenceCandyBar v-if="plan.candy_enabled" class="plan-candy" :plan="plan" :busy="busy" :compact="compact" @run="emit('candyRun')" @select="run => emit('candySelect', run)" />
+      <IntelligenceFingerprintBar v-if="plan.fingerprint_enabled" class="plan-fingerprint" :plan="plan" :busy="busy" :compact="compact" @run="emit('fingerprintRun')" @select="run => emit('fingerprintSelect', run)" />
       <div class="plan-works-heading mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <span class="text-xs font-medium text-gray-700 dark:text-gray-200">{{ t('intelligenceMonitor.recentWorks') }}</span>
@@ -87,14 +87,14 @@ import Icon from '@/components/icons/Icon.vue'
 import type { IntelligencePlan, IntelligenceRate, IntelligenceRun } from '@/api/admin/intelligenceMonitor'
 import type { UpstreamOverview } from '@/api/admin/upstreamCenter'
 import IntelligenceArtifactPreview from './IntelligenceArtifactPreview.vue'
-import IntelligenceCandyBar from './IntelligenceCandyBar.vue'
-import { isIntelligencePlanActive } from './intelligenceCandy'
+import IntelligenceFingerprintBar from './IntelligenceFingerprintBar.vue'
+import { isIntelligencePlanActive } from './intelligenceFingerprint'
 import { intelligenceRateLabel } from './intelligencePreview'
 import { intelligenceDurationLabel } from './intelligenceDuration'
 import { intelligencePanelActiveKey } from './intelligenceMonitorContext'
 import { dateTime } from './format'
 const props = withDefaults(defineProps<{ plan: IntelligencePlan; overview: UpstreamOverview | null; busy: boolean; visible?: boolean; compact?: boolean; previewLimit?: number }>(), { visible: true, compact: false })
-const emit = defineEmits<{ run: []; candyRun: []; candySelect: [run: IntelligenceRun]; toggle: []; edit: []; archive: []; history: [runID?: number] }>()
+const emit = defineEmits<{ run: []; fingerprintRun: []; fingerprintSelect: [run: IntelligenceRun]; toggle: []; edit: []; archive: []; history: [runID?: number] }>()
 const { t, locale } = useI18n()
 const panelActive = inject(intelligencePanelActiveKey, ref(true))
 const cardActive = computed(() => panelActive.value && props.visible)
@@ -178,7 +178,7 @@ function statusClass(status?: string) {
 </script>
 <style scoped>
 .action { @apply flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-primary-600 disabled:opacity-40 dark:text-dark-400 dark:hover:bg-dark-700; }
-/* Longer notes and candy results can grow the row without hiding its actions or artwork. */
+/* Longer notes and fingerprint results can grow the row without hiding its actions or artwork. */
 @media (min-width: 640px) {
   .intelligence-card-compact { grid-template-columns: 218px minmax(0, 1fr); }
   .intelligence-card-compact .plan-sidebar { border-bottom-width: 0; border-right-width: 1px; gap: 6px; padding: 10px 12px; }
@@ -186,7 +186,7 @@ function statusClass(status?: string) {
   .intelligence-card-compact .plan-identity > :first-child { width: 28px; height: 28px; }
   .intelligence-card-compact .plan-actions { padding-top: 6px; }
   .intelligence-card-compact .plan-works { padding: 8px 10px; }
-  .intelligence-card-compact .plan-candy { margin-bottom: 6px; padding: 6px 8px; }
+  .intelligence-card-compact .plan-fingerprint { margin-bottom: 6px; padding: 6px 8px; }
   .intelligence-card-compact .plan-works-scroller { align-items: flex-start; }
   .intelligence-card-compact .plan-preview { flex: none; min-height: 0; height: clamp(104px, 15vh, 148px); }
   .intelligence-card-compact .plan-works-empty { min-height: 120px; }

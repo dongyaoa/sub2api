@@ -188,5 +188,5 @@ func TestIntelligenceLocalFailedSaveNeverDeletesBorrowedKey(t *testing.T) {
 	_, err := svc.SavePlan(context.Background(), 0, 7, localIntelligenceInput())
 	require.Error(t, err)
 	require.Empty(t, keys.deleted)
-	require.False(t, intelligenceEnabledOnly(IntelligenceMonitorInput{Enabled: candyFlowBool(false), LocalAPIKeyID: []byte(`41`)}))
+	require.False(t, intelligenceEnabledOnly(IntelligenceMonitorInput{Enabled: testPtrBool(false), LocalAPIKeyID: []byte(`41`)}))
 }

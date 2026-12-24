@@ -25,7 +25,7 @@ func registerIntelligenceMonitorRoutes(admin *gin.RouterGroup, h *handler.Handle
 	group.DELETE("/plans/:id", api.DeletePlan)
 	group.DELETE("/plans/:id/permanent", api.DeleteOAuthPlanPermanently)
 	group.POST("/plans/:id/run", api.Run)
-	group.POST("/plans/:id/candy/run", api.RunCandy)
+	group.POST("/plans/:id/fingerprint/run", api.RunFingerprint)
 	group.GET("/runs", api.ListRuns)
 	group.GET("/runs/:id", api.GetRun)
 	group.DELETE("/runs/:id", api.DeletePelicanRun)

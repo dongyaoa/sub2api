@@ -66,7 +66,7 @@ func TestUpstreamStorageRestoreDoesNotStealOrReopenBindings(t *testing.T) {
 			if conflict == "none" {
 				mock.ExpectQuery(`SELECT p.id FROM intelligence_monitor_plans.*FOR UPDATE`).WithArgs(pq.Array([]int64{7})).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(21))
 				mock.ExpectQuery(`SELECT EXISTS.*status IN \('pending','running'\)`).WithArgs(pq.Array([]int64{21})).WillReturnRows(sqlmock.NewRows([]string{"busy"}).AddRow(false))
-				mock.ExpectExec(`UPDATE intelligence_monitor_plans SET deleted_at=NULL,enabled=FALSE,next_run_at=NULL,candy_next_run_at=NULL`).WithArgs(pq.Array([]int64{21})).WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectExec(`UPDATE intelligence_monitor_plans SET deleted_at=NULL,enabled=FALSE,next_run_at=NULL,fingerprint_next_run_at=NULL`).WithArgs(pq.Array([]int64{21})).WillReturnResult(sqlmock.NewResult(0, 1))
 				mock.ExpectExec(`UPDATE upstream_targets SET deleted_at=NULL,enabled=FALSE,next_check_at=NULL.*balance_next_sync_at=clock_timestamp\(\)`).WithArgs(pq.Array([]int64{7})).WillReturnResult(sqlmock.NewResult(0, 1))
 				mock.ExpectExec(`INSERT INTO upstream_account_bindings.*valid_from\).*clock_timestamp\(\)`).WithArgs(int64(7), int64(11)).WillReturnResult(sqlmock.NewResult(0, 1))
 				mock.ExpectCommit()

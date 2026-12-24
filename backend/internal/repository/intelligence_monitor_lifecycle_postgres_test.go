@@ -52,8 +52,8 @@ func TestIntelligenceLifecyclePostgresDeleteArtworkAndPublicVisibility(t *testin
 	require.NoError(t, repo.SavePublicDisplay(ctx, cfg))
 	_, err = repo.GetPublicPelicanRun(ctx, failure, []int64{1})
 	require.NoError(t, err)
-	candy := publicPelicanInsertRun(t, ctx, db, 101, "candy", "local_group", 1, "succeeded")
-	require.ErrorIs(t, repo.DeletePelicanRun(ctx, candy), service.ErrIntelligenceNotFound)
+	fingerprint := publicPelicanInsertRun(t, ctx, db, 101, "fingerprint", "local_group", 1, "succeeded")
+	require.ErrorIs(t, repo.DeletePelicanRun(ctx, fingerprint), service.ErrIntelligenceNotFound)
 }
 
 func TestIntelligenceLifecyclePostgresPermanentOAuthDeletionAndAccountCleanup(t *testing.T) {
@@ -64,7 +64,7 @@ INSERT INTO intelligence_monitor_plans(id,name,source_type,account_id,created_by
 (1,'OAuth','openai_oauth',1,1,NULL),(2,'Archived OAuth','openai_oauth',1,1,NOW()),(3,'Other OAuth','openai_oauth',2,1,NULL),(4,'External','external',1,1,NULL);`)
 	require.NoError(t, err)
 	running := publicPelicanInsertRun(t, ctx, db, 1, "pelican", "openai_oauth", 1, "running")
-	publicPelicanInsertRun(t, ctx, db, 2, "candy", "openai_oauth", 1, "succeeded")
+	publicPelicanInsertRun(t, ctx, db, 2, "fingerprint", "openai_oauth", 1, "succeeded")
 	publicPelicanInsertRun(t, ctx, db, 3, "pelican", "openai_oauth", 1, "running")
 	live, err := repo.LiveOAuthExecutionIDs(ctx, []int64{running})
 	require.NoError(t, err)
@@ -113,7 +113,7 @@ INSERT INTO intelligence_monitor_plans(id,name,source_type,account_id,created_by
 (1,'Valid','openai_oauth',1,1,NULL),(2,'Deleted','openai_oauth',2,1,NULL),(3,'Missing','openai_oauth',NULL,1,NOW()),(4,'External','external',NULL,1,NULL);`)
 	require.NoError(t, err)
 	publicPelicanInsertRun(t, ctx, db, 2, "pelican", "openai_oauth", 1, "running")
-	publicPelicanInsertRun(t, ctx, db, 3, "candy", "openai_oauth", 1, "succeeded")
+	publicPelicanInsertRun(t, ctx, db, 3, "fingerprint", "openai_oauth", 1, "succeeded")
 	body, err := migrations.FS.ReadFile("263_intelligence_deleted_oauth_cleanup.sql")
 	require.NoError(t, err)
 	for i := 0; i < 2; i++ {
@@ -130,13 +130,13 @@ INSERT INTO intelligence_monitor_plans(id,name,source_type,account_id,created_by
 func TestIntelligenceLifecyclePostgresBulkSchedulePreservesActiveRunsAndIntervals(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
-	_, err := db.ExecContext(ctx, `INSERT INTO intelligence_monitor_plans(id,name,source_type,created_by,enabled,candy_enabled,interval_seconds,candy_interval_seconds,next_run_at,candy_next_run_at,deleted_at) VALUES
+	_, err := db.ExecContext(ctx, `INSERT INTO intelligence_monitor_plans(id,name,source_type,created_by,enabled,fingerprint_enabled,interval_seconds,fingerprint_interval_seconds,next_run_at,fingerprint_next_run_at,deleted_at) VALUES
 (1,'Active','external',1,TRUE,TRUE,300,180,NOW(),NOW(),NULL),
 (2,'Paused','local_group',1,FALSE,FALSE,600,300,NULL,NULL,NULL),
 (3,'Archived','external',1,FALSE,TRUE,900,900,NULL,NULL,NOW());`)
 	require.NoError(t, err)
 	running := publicPelicanInsertRun(t, ctx, db, 1, "pelican", "external", 1, "running")
-	queued := publicPelicanInsertRun(t, ctx, db, 1, "candy", "external", 1, "pending")
+	queued := publicPelicanInsertRun(t, ctx, db, 1, "fingerprint", "external", 1, "pending")
 	scheduled := publicPelicanInsertRun(t, ctx, db, 2, "pelican", "local_group", 1, "pending")
 	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_runs SET trigger='scheduled' WHERE id=$1`, scheduled)
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestIntelligenceLifecyclePostgresBulkSchedulePreservesActiveRunsAndInterval
 	plan, err := repo.GetPlan(ctx, 1)
 	require.NoError(t, err)
 	require.Nil(t, plan.NextRunAt)
-	require.Nil(t, plan.CandyNextRunAt)
+	require.Nil(t, plan.FingerprintNextRunAt)
 	run, err := repo.GetRun(ctx, running)
 	require.NoError(t, err)
 	require.Equal(t, "running", run.Status)
@@ -166,10 +166,10 @@ func TestIntelligenceLifecyclePostgresBulkSchedulePreservesActiveRunsAndInterval
 	plan, err = repo.GetPlan(ctx, 1)
 	require.NoError(t, err)
 	require.NotNil(t, plan.NextRunAt)
-	require.Nil(t, plan.CandyNextRunAt, "existing pending candy keeps its consumed timer")
+	require.Nil(t, plan.FingerprintNextRunAt, "existing pending fingerprint keeps its consumed timer")
 	require.Equal(t, 300, plan.IntervalSeconds)
-	require.Equal(t, 180, plan.CandyIntervalSeconds)
-	require.True(t, plan.CandyEnabled)
+	require.Equal(t, 180, plan.FingerprintIntervalSeconds)
+	require.True(t, plan.FingerprintEnabled)
 	run, err = repo.GetRun(ctx, queued)
 	require.NoError(t, err)
 	require.Equal(t, "pending", run.Status)

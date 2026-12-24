@@ -178,7 +178,7 @@ VALUES(93001,93001,30,25,'COMPLETED',NOW(),'CUSTOM-UPGRADE',$1::jsonb)`, promoti
 		"268_intelligence_monitor_prompts.sql",
 		"271_upstream_account_history_queue.sql", "275_video_task_billing_model.sql", "276_video_task_seed.sql",
 		"277_intelligence_monitor_protocols.sql", "278_upstream_monitor_retention.sql", "279_intelligence_monitor_reasoning_effort.sql",
-		"280_intelligence_pelican_retention.sql", "281_intelligence_monitor_interval_default.sql",
+		"280_intelligence_pelican_retention.sql", "281_intelligence_monitor_interval_default.sql", "294_intelligence_monitor_fingerprint.sql",
 	} {
 		require.Contains(t, after, name, "all upstream-center migrations must be recorded")
 	}
@@ -239,7 +239,7 @@ INSERT INTO upstream_account_bindings(target_id,account_id,supplier_id,target_na
  VALUES(93001,93001,93001,'Imported key','Imported supplier',NOW()-INTERVAL '1 minute');
 INSERT INTO usage_logs(user_id,api_key_id,account_id,group_id,model,actual_cost,total_cost,account_rate_multiplier,input_tokens,output_tokens)
  VALUES(93001,93001,93001,93001,'fixture-model',3,2,0.5,100,20);
-INSERT INTO intelligence_monitor_plans(id,name,source_type,group_id,local_api_key_id,local_key_owner_id,local_api_key_borrowed,created_by,model,enabled,candy_enabled)
+INSERT INTO intelligence_monitor_plans(id,name,source_type,group_id,local_api_key_id,local_key_owner_id,local_api_key_borrowed,created_by,model,enabled,fingerprint_enabled)
  VALUES(93001,'Site pelican','local_group',93001,93001,93001,TRUE,93001,'gpt-6.1-sol',FALSE,TRUE);`)
 	require.NoError(t, err)
 	var revenue, cost float64

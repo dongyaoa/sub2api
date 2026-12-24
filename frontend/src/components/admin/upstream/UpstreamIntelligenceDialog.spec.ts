@@ -7,7 +7,7 @@ import UpstreamIntelligenceDialog from './UpstreamIntelligenceDialog.vue'
 import { intelligencePanelActiveKey, intelligencePreviewRefreshKey } from './intelligenceMonitorContext'
 
 const mocks = vi.hoisted(() => ({
-  plans: vi.fn(), plansForOAuthAccount: vi.fn(), update: vi.fn(), run: vi.fn(), runCandy: vi.fn(), archive: vi.fn(), purge: vi.fn(), permanentDelete: vi.fn(),
+  plans: vi.fn(), plansForOAuthAccount: vi.fn(), update: vi.fn(), run: vi.fn(), runFingerprint: vi.fn(), archive: vi.fn(), purge: vi.fn(), permanentDelete: vi.fn(),
   showSuccess: vi.fn(), showError: vi.fn(),
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -15,7 +15,7 @@ vi.mock('@/stores/app', () => ({ useAppStore: () => mocks }))
 vi.mock('@/api/admin/intelligenceMonitor', () => ({ intelligenceMonitorAPI: mocks, PELICAN_MODEL: 'gpt-6-astra', PELICAN_REASONING: 'high' }))
 vi.mock('@/api/admin/upstreamCenter', () => ({ upstreamCenterAPI: { purge: mocks.purge } }))
 vi.mock('./IntelligencePlanCard.vue', () => ({ default: {
-  name: 'IntelligencePlanCard', props: ['plan', 'overview', 'busy', 'visible', 'compact', 'previewLimit'], emits: ['run', 'candyRun', 'candySelect', 'toggle', 'edit', 'history', 'archive'],
+  name: 'IntelligencePlanCard', props: ['plan', 'overview', 'busy', 'visible', 'compact', 'previewLimit'], emits: ['run', 'fingerprintRun', 'fingerprintSelect', 'toggle', 'edit', 'history', 'archive'],
   setup(props: { visible: boolean }) {
     const panelActive = inject(intelligencePanelActiveKey, ref(true))
     const active = computed(() => panelActive.value && props.visible)
@@ -37,7 +37,7 @@ vi.mock('./UpstreamDeleteDialog.vue', () => ({ default: {
   name: 'UpstreamDeleteDialog', props: ['show', 'item', 'busy', 'error'], emits: ['close', 'confirm'],
   template: '<div data-testid="plan-delete">{{ error }}</div>',
 } }))
-vi.mock('./IntelligenceCandyDetailDialog.vue', () => ({ default: { name: 'IntelligenceCandyDetailDialog', props: ['run'], emits: ['close'], template: '<div data-testid="candy-detail" />' } }))
+vi.mock('./IntelligenceFingerprintDetailDialog.vue', () => ({ default: { name: 'IntelligenceFingerprintDetailDialog', props: ['run'], emits: ['close'], template: '<div data-testid="fingerprint-detail" />' } }))
 
 const baseDialog = {
   name: 'BaseDialog', props: { show: Boolean, title: String, width: String, closeOnEscape: Boolean, showCloseButton: Boolean }, emits: ['close', 'afterLeave'],
@@ -121,7 +121,7 @@ describe('embedded account upstream intelligence monitor', () => {
   })
 
   it('aborts pending reads and pauses polling and generation actions while inactive, then resumes the same cards', async () => {
-    mocks.plans.mockResolvedValue({ items: [plan(1, { candy_enabled: true })] })
+    mocks.plans.mockResolvedValue({ items: [plan(1, { fingerprint_enabled: true })] })
     const view = render({ embedded: true }); await flushPromises()
     const original = cards(view)[0]!.element
     const pending = deferred<{ items: IntelligencePlan[] }>()
@@ -132,20 +132,20 @@ describe('embedded account upstream intelligence monitor', () => {
     expect(signal.aborted).toBe(true)
     expect(cards(view)[0]!.attributes('data-active')).toBe('false')
     cards(view)[0]!.vm.$emit('run')
-    cards(view)[0]!.vm.$emit('candyRun')
+    cards(view)[0]!.vm.$emit('fingerprintRun')
     cards(view)[0]!.vm.$emit('toggle')
     cards(view)[0]!.vm.$emit('edit')
     await view.get('[data-testid="group-intelligence-add-model"]').trigger('click')
     await flushPromises()
     expect(mocks.run).not.toHaveBeenCalled()
-    expect(mocks.runCandy).not.toHaveBeenCalled()
+    expect(mocks.runFingerprint).not.toHaveBeenCalled()
     expect(mocks.update).not.toHaveBeenCalled()
     expect(view.find('[data-testid="plan-editor"]').exists()).toBe(false)
     pending.resolve({ items: [plan(9)] }); await flushPromises()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.plans).toHaveBeenCalledTimes(2)
     expect(cards(view)[0]!.props('plan').id).toBe(1)
-    mocks.plans.mockResolvedValue({ items: [plan(1, { name: 'Updated from upstream center', candy_enabled: true })] })
+    mocks.plans.mockResolvedValue({ items: [plan(1, { name: 'Updated from upstream center', fingerprint_enabled: true })] })
     await view.setProps({ active: true }); await flushPromises()
     expect(mocks.plans).toHaveBeenCalledTimes(3)
     expect(cards(view)[0]!.element).toBe(original)
@@ -220,52 +220,52 @@ describe('upstream group intelligence dialog', () => {
     }
   })
 
-  it('uses the separate candy action, prevents duplicate runs and retains its result through refresh errors', async () => {
-    mocks.plans.mockResolvedValue({ items: [plan(1, { candy_enabled: true })] })
+  it('uses the separate fingerprint action, prevents duplicate runs and retains its result through refresh errors', async () => {
+    mocks.plans.mockResolvedValue({ items: [plan(1, { fingerprint_enabled: true })] })
     const view = render(); await flushPromises()
-    const response = deferred<IntelligenceRun>(); mocks.runCandy.mockReturnValueOnce(response.promise)
-    cards(view)[0]!.vm.$emit('candyRun'); cards(view)[0]!.vm.$emit('candyRun'); cards(view)[0]!.vm.$emit('run')
+    const response = deferred<IntelligenceRun>(); mocks.runFingerprint.mockReturnValueOnce(response.promise)
+    cards(view)[0]!.vm.$emit('fingerprintRun'); cards(view)[0]!.vm.$emit('fingerprintRun'); cards(view)[0]!.vm.$emit('run')
     await flushPromises()
-    expect(mocks.runCandy).toHaveBeenCalledTimes(1)
+    expect(mocks.runFingerprint).toHaveBeenCalledTimes(1)
     expect(mocks.run).not.toHaveBeenCalled()
-    const queued = { id: 102, plan_id: 1, test_kind: 'candy', status: 'pending' } as IntelligenceRun
+    const queued = { id: 102, plan_id: 1, test_kind: 'fingerprint', status: 'pending' } as IntelligenceRun
     mocks.plans.mockRejectedValue(new Error('offline')); response.resolve(queued); await flushPromises()
-    expect(cards(view)[0]!.props('plan')).toMatchObject({ candy_latest_run: queued, latest_run: null })
+    expect(cards(view)[0]!.props('plan')).toMatchObject({ fingerprint_latest_run: queued, latest_run: null })
     expect(view.emitted('changed')).toHaveLength(1)
-    cards(view)[0]!.vm.$emit('candyRun'); cards(view)[0]!.vm.$emit('run'); await flushPromises()
-    expect(mocks.runCandy).toHaveBeenCalledTimes(1)
+    cards(view)[0]!.vm.$emit('fingerprintRun'); cards(view)[0]!.vm.$emit('run'); await flushPromises()
+    expect(mocks.runFingerprint).toHaveBeenCalledTimes(1)
     expect(mocks.run).toHaveBeenCalledTimes(1)
   })
 
-  it('polls candy-only activity, updates its open detail and protects the parent modal until detail closes', async () => {
-    const candy = { id: 102, plan_id: 1, test_kind: 'candy', status: 'running' } as IntelligenceRun
-    mocks.plans.mockResolvedValue({ items: [plan(1, { candy_enabled: true, candy_latest_run: candy })] })
+  it('polls fingerprint-only activity, updates its open detail and protects the parent modal until detail closes', async () => {
+    const fingerprint = { id: 102, plan_id: 1, test_kind: 'fingerprint', status: 'running' } as IntelligenceRun
+    mocks.plans.mockResolvedValue({ items: [plan(1, { fingerprint_enabled: true, fingerprint_latest_run: fingerprint })] })
     const view = render(); await flushPromises()
-    cards(view)[0]!.vm.$emit('candySelect', candy); await flushPromises()
-    const child = view.getComponent({ name: 'IntelligenceCandyDetailDialog' })
+    cards(view)[0]!.vm.$emit('fingerprintSelect', fingerprint); await flushPromises()
+    const child = view.getComponent({ name: 'IntelligenceFingerprintDetailDialog' })
     const parent = view.getComponent({ name: 'BaseDialog' })
     expect(parent.props('closeOnEscape')).toBe(false)
     expect(cards(view)[0]!.props('visible')).toBe(false)
     parent.vm.$emit('close'); expect(view.emitted('close')).toBeUndefined()
-    const completed = { ...candy, status: 'succeeded', correct: true, answer: '21' } as IntelligenceRun
-    mocks.plans.mockResolvedValue({ items: [plan(1, { candy_enabled: true, candy_latest_run: completed })] })
+    const completed = { ...fingerprint, status: 'succeeded', fingerprint: { verdict: 'match', reason: 'matched', valid_samples: 3 } as const } as IntelligenceRun
+    mocks.plans.mockResolvedValue({ items: [plan(1, { fingerprint_enabled: true, fingerprint_latest_run: completed })] })
     await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.plans).toHaveBeenCalledTimes(2)
     expect(child.props('run')).toEqual(completed)
     child.vm.$emit('close'); await flushPromises()
     expect(parent.props('closeOnEscape')).toBe(true)
     expect(cards(view)[0]!.props('visible')).toBe(true)
-    expect(view.find('[data-testid="candy-detail"]').exists()).toBe(false)
+    expect(view.find('[data-testid="fingerprint-detail"]').exists()).toBe(false)
   })
 
-  it('preserves candy metadata when saved plan responses omit run summaries', async () => {
-    const candy = { id: 102, plan_id: 1, test_kind: 'candy', status: 'succeeded', correct: true } as IntelligenceRun
-    mocks.plans.mockResolvedValue({ items: [plan(1, { candy_enabled: true, candy_latest_run: candy, candy_recent_runs: [candy] })] })
+  it('preserves fingerprint metadata when saved plan responses omit run summaries', async () => {
+    const fingerprint = { id: 102, plan_id: 1, test_kind: 'fingerprint', status: 'succeeded', fingerprint: { verdict: 'match', reason: 'matched', valid_samples: 3 } as const } as IntelligenceRun
+    mocks.plans.mockResolvedValue({ items: [plan(1, { fingerprint_enabled: true, fingerprint_latest_run: fingerprint, fingerprint_recent_runs: [fingerprint] })] })
     const view = render(); await flushPromises()
     cards(view)[0]!.vm.$emit('edit'); await flushPromises()
     mocks.plans.mockRejectedValue(new Error('offline'))
-    view.getComponent({ name: 'IntelligencePlanDialog' }).vm.$emit('saved', plan(1, { candy_enabled: false })); await flushPromises()
-    expect(cards(view)[0]!.props('plan')).toMatchObject({ candy_enabled: false, candy_latest_run: candy, candy_recent_runs: [candy] })
+    view.getComponent({ name: 'IntelligencePlanDialog' }).vm.$emit('saved', plan(1, { fingerprint_enabled: false })); await flushPromises()
+    expect(cards(view)[0]!.props('plan')).toMatchObject({ fingerprint_enabled: false, fingerprint_latest_run: fingerprint, fingerprint_recent_runs: [fingerprint] })
   })
   it('loads only this group and displays every legacy linked plan without a new-plan button', async () => {
     mocks.plans.mockResolvedValue({ items: [plan(1), plan(2), plan(3, { upstream_target_id: 12 }), plan(4, { source_type: 'external' })] })
@@ -672,11 +672,11 @@ describe('account pelican monitoring dialog', () => {
   })
 
   it('blocks manual tests and schedule activation during cooldown but still allows pausing', async () => {
-    const cooling = oauthPlan({ candy_enabled: true, oauth_account_status: { status: 'weekly_limited', monitoring_paused: true } })
+    const cooling = oauthPlan({ fingerprint_enabled: true, oauth_account_status: { status: 'weekly_limited', monitoring_paused: true } })
     mocks.plansForOAuthAccount.mockResolvedValue({ items: [cooling] })
     const view = renderAccount(); await flushPromises()
-    cards(view)[0]!.vm.$emit('run'); cards(view)[0]!.vm.$emit('candyRun'); cards(view)[0]!.vm.$emit('toggle'); await flushPromises()
-    expect(mocks.run).not.toHaveBeenCalled(); expect(mocks.runCandy).not.toHaveBeenCalled(); expect(mocks.update).not.toHaveBeenCalled()
+    cards(view)[0]!.vm.$emit('run'); cards(view)[0]!.vm.$emit('fingerprintRun'); cards(view)[0]!.vm.$emit('toggle'); await flushPromises()
+    expect(mocks.run).not.toHaveBeenCalled(); expect(mocks.runFingerprint).not.toHaveBeenCalled(); expect(mocks.update).not.toHaveBeenCalled()
     mocks.plansForOAuthAccount.mockResolvedValue({ items: [{ ...cooling, enabled: true }] })
     await refresh(view); await flushPromises()
     mocks.update.mockResolvedValue(cooling)

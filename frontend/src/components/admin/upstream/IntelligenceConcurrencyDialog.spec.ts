@@ -9,9 +9,9 @@ vi.mock('@/api/admin/intelligenceMonitor', () => ({ intelligenceMonitorAPI: api 
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: api.showSuccess }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 const dialog = defineComponent({ props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' })
-const settings = (): IntelligenceConcurrency => ({ max_concurrency: 8, candy_max_concurrency: 4, source: 'deployment', pelican_running: 6, pelican_pending: 12, candy_running: 2, candy_pending: 0 })
+const settings = (): IntelligenceConcurrency => ({ max_concurrency: 8, fingerprint_max_concurrency: 4, source: 'deployment', pelican_running: 6, pelican_pending: 12, fingerprint_running: 2, fingerprint_pending: 0 })
 const pelican = '#intelligence-concurrency-max_concurrency'
-const candy = '#intelligence-concurrency-candy_max_concurrency'
+const fingerprint = '#intelligence-concurrency-fingerprint_max_concurrency'
 let wrapper: VueWrapper | undefined
 function render(show = true) {
   wrapper = mount(IntelligenceConcurrencyDialog, { props: { show }, global: { stubs: { BaseDialog: dialog, Icon: true } } })
@@ -35,18 +35,18 @@ describe('intelligence concurrency settings', () => {
     expect(view.get('[data-testid="pelican-running"]').text()).toBe('6')
     expect(view.get('[data-testid="pelican-pending"]').text()).toBe('12')
     await view.get('[data-testid="concurrency-pelican-16"]').trigger('click')
-    await view.get('[data-testid="concurrency-candy-8"]').trigger('click')
+    await view.get('[data-testid="concurrency-fingerprint-8"]').trigger('click')
     await view.get('[data-testid="save-concurrency"]').trigger('click'); await flushPromises()
-    expect(api.updateConcurrency).toHaveBeenCalledWith({ max_concurrency: 16, candy_max_concurrency: 8 })
+    expect(api.updateConcurrency).toHaveBeenCalledWith({ max_concurrency: 16, fingerprint_max_concurrency: 8 })
     expect(api.showSuccess).toHaveBeenCalledWith('intelligenceMonitor.concurrency.saved')
     expect(view.emitted('close')).toHaveLength(1)
   })
 
   it('rejects blank, fractional and out-of-range values without writing them', async () => {
     const view = render(); await flushPromises()
-    for (const [selector, value] of [[pelican, ''], [pelican, '1.5'], [pelican, '0'], [pelican, '257'], [candy, '129']]) {
+    for (const [selector, value] of [[pelican, ''], [pelican, '1.5'], [pelican, '0'], [pelican, '257'], [fingerprint, '129']]) {
       await view.get(pelican).setValue(8)
-      await view.get(candy).setValue(4)
+      await view.get(fingerprint).setValue(4)
       await view.get(selector).setValue(value)
       expect(view.get('[data-testid="save-concurrency"]').attributes('disabled')).toBeDefined()
       expect(view.get(selector).attributes('aria-invalid')).toBe('true')
@@ -57,12 +57,12 @@ describe('intelligence concurrency settings', () => {
   it('accepts and saves the highest supported limits', async () => {
     const view = render(); await flushPromises()
     expect(view.get(pelican).attributes('max')).toBe('256')
-    expect(view.get(candy).attributes('max')).toBe('128')
+    expect(view.get(fingerprint).attributes('max')).toBe('128')
     await view.get(pelican).setValue(256)
-    await view.get(candy).setValue(128)
+    await view.get(fingerprint).setValue(128)
     expect(view.get('[data-testid="save-concurrency"]').attributes('disabled')).toBeUndefined()
     await view.get('[data-testid="save-concurrency"]').trigger('click'); await flushPromises()
-    expect(api.updateConcurrency).toHaveBeenCalledWith({ max_concurrency: 256, candy_max_concurrency: 128 })
+    expect(api.updateConcurrency).toHaveBeenCalledWith({ max_concurrency: 256, fingerprint_max_concurrency: 128 })
     expect(view.emitted('close')).toHaveLength(1)
   })
 
@@ -79,12 +79,12 @@ describe('intelligence concurrency settings', () => {
   it('automatically refreshes counts while visible, preserving edits, and pauses when closed or hidden', async () => {
     const hidden = vi.spyOn(document, 'hidden', 'get')
     const view = render(); await flushPromises()
-    await view.get(candy).setValue(64)
-    api.concurrency.mockResolvedValue({ ...settings(), candy_running: 12, candy_pending: 0 })
+    await view.get(fingerprint).setValue(64)
+    api.concurrency.mockResolvedValue({ ...settings(), fingerprint_running: 12, fingerprint_pending: 0 })
     await vi.advanceTimersByTimeAsync(2000)
     expect(api.concurrency).toHaveBeenCalledTimes(2)
-    expect(view.get('[data-testid="candy-running"]').text()).toBe('12')
-    expect((view.get(candy).element as HTMLInputElement).value).toBe('64')
+    expect(view.get('[data-testid="fingerprint-running"]').text()).toBe('12')
+    expect((view.get(fingerprint).element as HTMLInputElement).value).toBe('64')
     hidden.mockReturnValue(true); document.dispatchEvent(new Event('visibilitychange'))
     await vi.advanceTimersByTimeAsync(10000)
     expect(api.concurrency).toHaveBeenCalledTimes(2)
@@ -100,13 +100,13 @@ describe('intelligence concurrency settings', () => {
     api.concurrency.mockReturnValueOnce(new Promise(resolve => { finishPoll = resolve }))
     await vi.advanceTimersByTimeAsync(2000)
     const signal = api.concurrency.mock.calls[1][0] as AbortSignal
-    await view.get(candy).setValue(64)
+    await view.get(fingerprint).setValue(64)
     expect(view.get('[data-testid="save-concurrency"]').attributes('disabled')).toBeUndefined()
     await view.get('[data-testid="save-concurrency"]').trigger('click'); await flushPromises()
     expect(signal.aborted).toBe(true)
-    expect(api.updateConcurrency).toHaveBeenCalledWith({ max_concurrency: 8, candy_max_concurrency: 64 })
-    finishPoll({ ...settings(), candy_running: 99 }); await flushPromises()
-    expect(view.get('[data-testid="candy-running"]').text()).toBe('2')
+    expect(api.updateConcurrency).toHaveBeenCalledWith({ max_concurrency: 8, fingerprint_max_concurrency: 64 })
+    finishPoll({ ...settings(), fingerprint_running: 99 }); await flushPromises()
+    expect(view.get('[data-testid="fingerprint-running"]').text()).toBe('2')
     expect(view.emitted('close')).toHaveLength(1)
   })
 

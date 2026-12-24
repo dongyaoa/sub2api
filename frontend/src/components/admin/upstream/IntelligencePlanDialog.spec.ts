@@ -197,7 +197,7 @@ describe('OAuth intelligence plan dialog', () => {
   })
 
   it('edits the fixed account existing plan while preserving settings and drafts during account refresh', async () => {
-    const plan = savedPlan({ enabled: false, interval_seconds: 75, timeout_seconds: 900, candy_enabled: true, candy_interval_seconds: 600, notes: 'Saved notes' })
+    const plan = savedPlan({ enabled: false, interval_seconds: 75, timeout_seconds: 900, fingerprint_enabled: true, fingerprint_interval_seconds: 600, notes: 'Saved notes' })
     const view = render({ oauthAccountId: 7, plan, monitoredAccountIds: [7] })
     await flushPromises()
     expect(view.get('[data-testid="intelligence-locked-oauth"]').text()).toContain('Fresh OAuth Seven')
@@ -209,7 +209,7 @@ describe('OAuth intelligence plan dialog', () => {
     expect(view.get('[data-testid="intelligence-locked-oauth"]').text()).toContain('Latest account name')
     expect((view.get('#intelligence-notes').element as HTMLTextAreaElement).value).toBe('Unsaved notes')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.update).toHaveBeenCalledWith(plan.id, expect.objectContaining({ source_type: 'openai_oauth', account_id: 7, enabled: false, interval_seconds: 75, timeout_seconds: 900, candy_enabled: true, candy_interval_seconds: 600, notes: 'Unsaved notes' }))
+    expect(mocks.update).toHaveBeenCalledWith(plan.id, expect.objectContaining({ source_type: 'openai_oauth', account_id: 7, enabled: false, interval_seconds: 75, timeout_seconds: 900, fingerprint_enabled: true, fingerprint_interval_seconds: 600, notes: 'Unsaved notes' }))
     expect(mocks.create).not.toHaveBeenCalled()
     expect(mocks.accounts).not.toHaveBeenCalled()
   })
@@ -325,34 +325,34 @@ describe('OAuth intelligence plan dialog', () => {
     expect(view.get('[role="alert"]').text()).toBe('intelligenceMonitor.oauth.alreadyAdded')
     expect(view.emitted('close')).toBeUndefined()
   })
-  it('defaults the independent candy interval to three minutes and offers only 3/5/10/15 minutes', async () => {
+  it('defaults the independent fingerprint interval to three minutes and offers only 3/5/10/15 minutes', async () => {
     const view = render(); await flushPromises()
     await selectOAuth(view)
-    await view.get('#intelligence-candy-enabled').trigger('click')
-    expect(view.findAll('[data-candy-interval]').map(button => button.attributes('data-candy-interval'))).toEqual(['180', '300', '600', '900'])
-    expect(view.get('[data-candy-interval="180"]').attributes('aria-pressed')).toBe('true')
-    await view.get('[data-candy-interval="600"]').trigger('click')
+    await view.get('#intelligence-fingerprint-enabled').trigger('click')
+    expect(view.findAll('[data-fingerprint-interval]').map(button => button.attributes('data-fingerprint-interval'))).toEqual(['180', '300', '600', '900'])
+    expect(view.get('[data-fingerprint-interval="180"]').attributes('aria-pressed')).toBe('true')
+    await view.get('[data-fingerprint-interval="600"]').trigger('click')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ interval_seconds: 1200, candy_interval_seconds: 600, candy_enabled: true }))
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ interval_seconds: 1200, fingerprint_interval_seconds: 600, fingerprint_enabled: true }))
   })
-  it('defaults candy off while preserving scheduled testing, then saves explicit opt-in', async () => {
+  it('defaults fingerprint off while preserving scheduled testing, then saves explicit opt-in', async () => {
     const view = render()
     await flushPromises()
-    expect(view.get('#intelligence-candy-enabled').attributes('aria-checked')).toBe('false')
+    expect(view.get('#intelligence-fingerprint-enabled').attributes('aria-checked')).toBe('false')
     expect(view.get('#intelligence-enabled').attributes('aria-checked')).toBe('true')
-    expect(view.get('[data-testid="candy-option"]').text()).toContain('intelligenceMonitor.candy.enableHint')
+    expect(view.get('[data-testid="fingerprint-option"]').text()).toContain('intelligenceMonitor.fingerprint.enableHint')
     await selectOAuth(view)
-    await view.get('#intelligence-candy-enabled').trigger('click')
+    await view.get('#intelligence-fingerprint-enabled').trigger('click')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ candy_enabled: true, enabled: true, source_type: 'openai_oauth' }))
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ fingerprint_enabled: true, enabled: true, source_type: 'openai_oauth' }))
   })
 
-  it.each([undefined, false, true])('loads legacy or saved candy setting %s and saves an explicit boolean', async candy_enabled => {
-    const view = render({ plan: savedPlan({ candy_enabled }) }); await flushPromises()
-    expect(view.get('#intelligence-candy-enabled').attributes('aria-checked')).toBe(String(Boolean(candy_enabled)))
-    if (candy_enabled) await view.get('#intelligence-candy-enabled').trigger('click')
+  it.each([undefined, false, true])('loads legacy or saved fingerprint setting %s and saves an explicit boolean', async fingerprint_enabled => {
+    const view = render({ plan: savedPlan({ fingerprint_enabled }) }); await flushPromises()
+    expect(view.get('#intelligence-fingerprint-enabled').attributes('aria-checked')).toBe(String(Boolean(fingerprint_enabled)))
+    if (fingerprint_enabled) await view.get('#intelligence-fingerprint-enabled').trigger('click')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.update).toHaveBeenCalledWith(3, expect.objectContaining({ candy_enabled: false }))
+    expect(mocks.update).toHaveBeenCalledWith(3, expect.objectContaining({ fingerprint_enabled: false }))
   })
   it('requests active lite accounts and collapses the non-searchable selection before saving', async () => {
     mocks.accounts.mockResolvedValue(page(Array.from({ length: 7 }, (_, i) => oauthAccount(i + 1, i === 6 ? 'OAuth Seven' : `OAuth ${i + 1}`))))
@@ -567,31 +567,31 @@ describe('intelligence plan choices and interval validation', () => {
     expect(view.get('#intelligence-group').attributes('disabled')).toBeDefined()
     expect(view.html()).not.toContain('full-private-secret')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ source_type: 'local_group', name: 'My local group', group_id: 5, local_api_key_id: 42, api_key: undefined, candy_interval_seconds: 180 }))
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ source_type: 'local_group', name: 'My local group', group_id: 5, local_api_key_id: 42, api_key: undefined, fingerprint_interval_seconds: 180 }))
   })
 
   it('preserves an administrator key while editing and allows explicit return to automatic dedicated key mode', async () => {
     mocks.groups.mockResolvedValue([{ id: 5, name: 'My local group', platform: 'openai', rate_multiplier: 0.4 }])
     mocks.keys.mockResolvedValue({ items: [{ id: 42, name: 'My administrator key', key: 'sk-private-1234', group_id: 5, status: 'active', quota: 0 }], total: 1, page: 1, page_size: 100 })
-    const view = render({ oauthOnly: false, localOnly: true, plan: savedPlan({ source_type: 'local_group', group_id: 5, local_api_key_id: 42, local_api_key_managed: false, candy_enabled: true, candy_interval_seconds: 900 }) }); await flushPromises()
+    const view = render({ oauthOnly: false, localOnly: true, plan: savedPlan({ source_type: 'local_group', group_id: 5, local_api_key_id: 42, local_api_key_managed: false, fingerprint_enabled: true, fingerprint_interval_seconds: 900 }) }); await flushPromises()
     expect(view.get('#intelligence-local-key').text()).toContain('My administrator key')
-    expect(view.get('[data-candy-interval="900"]').attributes('aria-pressed')).toBe('true')
+    expect(view.get('[data-fingerprint-interval="900"]').attributes('aria-pressed')).toBe('true')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.update).toHaveBeenLastCalledWith(3, expect.objectContaining({ local_api_key_id: 42, candy_interval_seconds: 900 }))
+    expect(mocks.update).toHaveBeenLastCalledWith(3, expect.objectContaining({ local_api_key_id: 42, fingerprint_interval_seconds: 900 }))
     await selectOption(view, '#intelligence-local-key', 'intelligenceMonitor.local.managedKey')
     await view.get('form').trigger('submit'); await flushPromises()
     expect(mocks.update).toHaveBeenLastCalledWith(3, expect.objectContaining({ local_api_key_id: null }))
   })
 
-  it.each(['external', 'local_group', 'upstream', 'locked upstream'] as const)('offers candy opt-in for %s without changing its source', async source => {
+  it.each(['external', 'local_group', 'upstream', 'locked upstream'] as const)('offers fingerprint opt-in for %s without changing its source', async source => {
     const source_type = source === 'locked upstream' ? 'upstream' : source
     const value = savedPlan({ source_type, account_id: null, upstream_target_id: source_type === 'upstream' ? 11 : null, group_id: source_type === 'local_group' ? 5 : null, endpoint: 'https://external.example' })
     const view = render({ oauthOnly: false, plan: value, overview: upstreamOverview, ...(source === 'locked upstream' ? { upstreamTargetId: 11 } : {}) })
     await flushPromises()
-    expect(view.get('#intelligence-candy-enabled').attributes('aria-checked')).toBe('false')
-    await view.get('#intelligence-candy-enabled').trigger('click')
+    expect(view.get('#intelligence-fingerprint-enabled').attributes('aria-checked')).toBe('false')
+    await view.get('#intelligence-fingerprint-enabled').trigger('click')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.update).toHaveBeenCalledWith(3, expect.objectContaining({ source_type, candy_enabled: true }))
+    expect(mocks.update).toHaveBeenCalledWith(3, expect.objectContaining({ source_type, fingerprint_enabled: true }))
   })
 
   it('locks a group shortcut to its upstream and emits the created plan without loading unrelated sources', async () => {
@@ -946,22 +946,22 @@ describe('intelligence plan choices and interval validation', () => {
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, interval_seconds: 300, timeout_seconds: 900 }))
   })
 
-  it.each(['oauth', 'upstream', 'locked upstream', 'local', 'external'] as const)('offers only 5/10/20 minutes for the %s entry, independently of candy', async entry => {
+  it.each(['oauth', 'upstream', 'locked upstream', 'local', 'external'] as const)('offers only 5/10/20 minutes for the %s entry, independently of fingerprint', async entry => {
     const source_type = entry === 'oauth' ? 'openai_oauth' : entry === 'local' ? 'local_group' : entry === 'external' ? 'external' : 'upstream'
-    const plan = savedPlan({ source_type, account_id: entry === 'oauth' ? 7 : null, upstream_target_id: source_type === 'upstream' ? 11 : null, group_id: entry === 'local' ? 5 : null, endpoint: 'https://external.example', interval_seconds: 300, candy_enabled: true, candy_interval_seconds: 180 })
+    const plan = savedPlan({ source_type, account_id: entry === 'oauth' ? 7 : null, upstream_target_id: source_type === 'upstream' ? 11 : null, group_id: entry === 'local' ? 5 : null, endpoint: 'https://external.example', interval_seconds: 300, fingerprint_enabled: true, fingerprint_interval_seconds: 180 })
     const view = render({ oauthOnly: entry === 'oauth', localOnly: entry === 'local', overview: upstreamOverview, plan, ...(entry === 'locked upstream' ? { upstreamTargetId: 11 } : {}) })
     await flushPromises()
     expect(view.findAll('[data-interval]').map(button => button.attributes('data-interval'))).toEqual(['300', '600', '1200'])
     expect(view.get('[data-interval="300"]').attributes('aria-pressed')).toBe('true')
-    expect(view.findAll('[data-candy-interval]').map(button => button.attributes('data-candy-interval'))).toEqual(['180', '300', '600', '900'])
+    expect(view.findAll('[data-fingerprint-interval]').map(button => button.attributes('data-fingerprint-interval'))).toEqual(['180', '300', '600', '900'])
     for (const seconds of [300, 600, 1200]) {
       await view.get(`[data-interval="${seconds}"]`).trigger('click')
       expect(view.get(`[data-interval="${seconds}"]`).attributes('aria-pressed')).toBe('true')
       expect(view.get(`[data-interval="${seconds}"]`).text()).toBe(`intelligenceMonitor.minutes:${seconds / 60}`)
     }
-    expect(view.get('[data-candy-interval="180"]').attributes('aria-pressed')).toBe('true')
+    expect(view.get('[data-fingerprint-interval="180"]').attributes('aria-pressed')).toBe('true')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.update).toHaveBeenCalledWith(plan.id, expect.objectContaining({ source_type, interval_seconds: 1200, candy_interval_seconds: 180 }))
+    expect(mocks.update).toHaveBeenCalledWith(plan.id, expect.objectContaining({ source_type, interval_seconds: 1200, fingerprint_interval_seconds: 180 }))
   })
 
   it.each([45, 900, 1800, 86400])('keeps a stored %s-second interval when saving unrelated changes', async seconds => {

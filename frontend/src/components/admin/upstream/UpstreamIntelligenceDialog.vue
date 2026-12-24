@@ -24,7 +24,7 @@
         <p v-if="error" role="alert" class="mb-3 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">{{ error }}</p>
         <div v-if="!loaded && !error" class="min-h-[220px] animate-pulse rounded-2xl border border-gray-100 bg-gray-50 motion-reduce:animate-none dark:border-dark-700 dark:bg-dark-800" data-testid="group-intelligence-loading" />
         <div v-if="plans.length" class="group-intelligence-plans grid min-w-0 grid-cols-1 gap-2">
-          <IntelligencePlanCard v-for="plan in plans" :key="plan.id" :plan="plan" :overview="overview" :busy="busy.has(plan.id)" :visible="!childOpen" :compact="compactCards" :preview-limit="previewLimit" @run="run(plan)" @candy-run="runCandy(plan)" @candy-select="openCandy" @toggle="toggle(plan)" @edit="openEditor(plan)" @history="runID => openHistory(plan, runID)" @archive="openArchive(plan)" />
+          <IntelligencePlanCard v-for="plan in plans" :key="plan.id" :plan="plan" :overview="overview" :busy="busy.has(plan.id)" :visible="!childOpen" :compact="compactCards" :preview-limit="previewLimit" @run="run(plan)" @fingerprint-run="runFingerprint(plan)" @fingerprint-select="openFingerprint" @toggle="toggle(plan)" @edit="openEditor(plan)" @history="runID => openHistory(plan, runID)" @archive="openArchive(plan)" />
         </div>
         <div v-else-if="loaded && !error" class="flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed border-gray-200 px-6 py-6 text-center dark:border-dark-700" data-testid="group-intelligence-empty">
           <div class="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-50 text-primary-500 dark:bg-primary-500/10"><Icon name="lightbulb" size="xl" /></div>
@@ -38,7 +38,7 @@
   </component>
   <IntelligencePlanDialog v-if="editor" :show="true" :plan="editing" :overview="overview" :upstream-target-id="account ? undefined : target?.id" :oauth-only="!!account" :oauth-account-id="account?.id" :initial-model="creatingModel" :monitored-plans="plans" @close="closeEditor" @saved="saved" />
   <IntelligenceHistoryDialog v-if="history" :show="true" :plan="selectedPlan" :initial-run-id="selectedRunID" @close="history = false" @deleted="manualRefresh" />
-  <IntelligenceCandyDetailDialog v-if="selectedCandyRun" :run="selectedCandyRun" @close="selectedCandy = null" />
+  <IntelligenceFingerprintDetailDialog v-if="selectedFingerprintRun" :run="selectedFingerprintRun" @close="selectedFingerprint = null" />
   <IntelligencePermanentDeleteDialog v-if="archiving?.source_type === 'openai_oauth'" :name="archiving.name" :busy="deleting" :error="deleteError" @close="!deleting && (archiving = null)" @confirm="archive('purge')" />
   <UpstreamDeleteDialog v-else-if="archiving" :show="true" :item="{ kind: 'intelligence', id: archiving.id, name: archiving.name }" :busy="deleting" :error="deleteError" @close="!deleting && (archiving = null)" @confirm="archive" />
 </template>
@@ -57,8 +57,8 @@ import { extractApiErrorCode, extractApiErrorMessage } from '@/utils/apiError'
 import IntelligencePlanCard from './IntelligencePlanCard.vue'
 import IntelligencePlanDialog from './IntelligencePlanDialog.vue'
 import IntelligenceHistoryDialog from './IntelligenceHistoryDialog.vue'
-import IntelligenceCandyDetailDialog from './IntelligenceCandyDetailDialog.vue'
-import { isIntelligenceRunActive } from './intelligenceCandy'
+import IntelligenceFingerprintDetailDialog from './IntelligenceFingerprintDetailDialog.vue'
+import { isIntelligenceRunActive } from './intelligenceFingerprint'
 import UpstreamDeleteDialog from './UpstreamDeleteDialog.vue'
 import IntelligencePermanentDeleteDialog from './IntelligencePermanentDeleteDialog.vue'
 import { PELICAN_MODELS, DEFAULT_CLAUDE_PELICAN_MODEL, claudePelicanOptions, pelicanModelLabel } from '@/utils/pelicanModels'
@@ -89,15 +89,15 @@ const busy = ref(new Set<number>()), closed = ref(false), previewRefresh = ref(0
 const editor = ref(false), editing = ref<IntelligencePlan | null>(null)
 const history = ref(false), selectedID = ref<number | null>(null), selectedRunID = ref<number | null>(null)
 const archiving = ref<IntelligencePlan | null>(null), deleting = ref(false), deleteError = ref('')
-const selectedCandy = ref<IntelligenceRun | null>(null)
-const childOpen = computed(() => editor.value || history.value || !!archiving.value || !!selectedCandy.value)
+const selectedFingerprint = ref<IntelligenceRun | null>(null)
+const childOpen = computed(() => editor.value || history.value || !!archiving.value || !!selectedFingerprint.value)
 watch(childOpen, open => emit('childOpen', open), { immediate: true })
 const selectedPlan = computed(() => plans.value.find(plan => plan.id === selectedID.value) || null)
-const selectedCandyRun = computed(() => {
-  const selected = selectedCandy.value
+const selectedFingerprintRun = computed(() => {
+  const selected = selectedFingerprint.value
   if (!selected) return null
   const plan = plans.value.find(item => item.id === selected.plan_id)
-  return [plan?.candy_latest_run, ...(plan?.candy_recent_runs || [])].find(run => run?.id === selected.id) || selected
+  return [plan?.fingerprint_latest_run, ...(plan?.fingerprint_recent_runs || [])].find(run => run?.id === selected.id) || selected
 })
 let disposed = false
 const live = () => !disposed && !closed.value
@@ -152,9 +152,9 @@ function openHistory(plan: IntelligencePlan, runID?: number) {
   selectedRunID.value = runID ?? null
   history.value = true
 }
-function openCandy(run: IntelligenceRun) {
+function openFingerprint(run: IntelligenceRun) {
   if (!live() || childOpen.value) return
-  selectedCandy.value = run
+  selectedFingerprint.value = run
 }
 function openArchive(plan: IntelligencePlan) {
   if (!live() || childOpen.value) return
@@ -166,7 +166,7 @@ function saved(plan?: IntelligencePlan) {
   editor.value = false
   if (plan && belongs(plan)) {
     const previous = plans.value.find(item => item.id === plan.id)
-    const updated = previous ? { ...previous, ...plan, latest_run: plan.latest_run || previous.latest_run, recent_runs: plan.recent_runs || previous.recent_runs, candy_latest_run: plan.candy_latest_run || previous.candy_latest_run, candy_recent_runs: plan.candy_recent_runs || previous.candy_recent_runs } : plan
+    const updated = previous ? { ...previous, ...plan, latest_run: plan.latest_run || previous.latest_run, recent_runs: plan.recent_runs || previous.recent_runs, fingerprint_latest_run: plan.fingerprint_latest_run || previous.fingerprint_latest_run, fingerprint_recent_runs: plan.fingerprint_recent_runs || previous.fingerprint_recent_runs } : plan
     plans.value = previous ? plans.value.map(item => item.id === plan.id ? updated : item) : [...plans.value, updated]
     loaded.value = true
   }
@@ -205,14 +205,14 @@ function run(plan: IntelligencePlan) {
     app.showSuccess(t('intelligenceMonitor.queued'))
   })
 }
-function runCandy(plan: IntelligencePlan) {
+function runFingerprint(plan: IntelligencePlan) {
   const current = plans.value.find(item => item.id === plan.id)
-  if (!current?.candy_enabled || current.oauth_account_status?.monitoring_paused || isIntelligenceRunActive(current.candy_latest_run)) return
+  if (!current?.fingerprint_enabled || current.oauth_account_status?.monitoring_paused || isIntelligenceRunActive(current.fingerprint_latest_run)) return
   void action(plan, async () => {
-    const queued = await intelligenceMonitorAPI.runCandy(plan.id)
+    const queued = await intelligenceMonitorAPI.runFingerprint(plan.id)
     if (!live()) return
-    plans.value = plans.value.map(item => item.id === plan.id ? { ...item, candy_latest_run: queued } : item)
-    app.showSuccess(t('intelligenceMonitor.candy.queued'))
+    plans.value = plans.value.map(item => item.id === plan.id ? { ...item, fingerprint_latest_run: queued } : item)
+    app.showSuccess(t('intelligenceMonitor.fingerprint.queued'))
   })
 }
 function toggle(plan: IntelligencePlan) {
@@ -221,7 +221,7 @@ function toggle(plan: IntelligencePlan) {
   void action(plan, async () => {
     const updated = await intelligenceMonitorAPI.update(plan.id, { enabled: !current.enabled })
     if (!live()) return
-    plans.value = plans.value.map(item => item.id === plan.id ? { ...item, enabled: updated.enabled, next_run_at: updated.next_run_at, candy_next_run_at: updated.candy_next_run_at } : item)
+    plans.value = plans.value.map(item => item.id === plan.id ? { ...item, enabled: updated.enabled, next_run_at: updated.next_run_at, fingerprint_next_run_at: updated.fingerprint_next_run_at } : item)
   })
 }
 async function archive(mode: 'archive' | 'purge') {

@@ -46,7 +46,7 @@ func TestIntelligencePromptsSaveAndSnapshotPreserveActualInput(t *testing.T) {
 	require.Equal(t, plan.Prompt, plan.CustomPrompt)
 	require.Equal(t, []IntelligenceChannelPrompt{{AccountID: 11, Prompt: "创建一个 HTML：画红色自行车。"}}, plan.ChannelPrompts)
 	require.Equal(t, int64(8), repo.groupID)
-	plan.ID, plan.CandyEnabled = 3, true
+	plan.ID, plan.FingerprintEnabled = 3, true
 	repo.plan = plan
 	run, err := svc.Enqueue(context.Background(), 3)
 	require.NoError(t, err)
@@ -54,10 +54,10 @@ func TestIntelligencePromptsSaveAndSnapshotPreserveActualInput(t *testing.T) {
 	require.Equal(t, plan.ChannelPrompts, run.SourceSnapshot["channel_prompts"])
 	plan.ChannelPrompts[0].Prompt = "changed after enqueue"
 	require.Equal(t, "创建一个 HTML：画红色自行车。", run.SourceSnapshot["channel_prompts"].([]IntelligenceChannelPrompt)[0].Prompt)
-	candy, err := svc.EnqueueCandy(context.Background(), 3)
+	fingerprint, err := svc.EnqueueFingerprint(context.Background(), 3)
 	require.NoError(t, err)
-	require.Equal(t, IntelligenceMonitorCandyPrompt, candy.Prompt)
-	require.NotContains(t, candy.SourceSnapshot, "channel_prompts")
+	require.Equal(t, IntelligenceMonitorFingerprintPrompt, fingerprint.Prompt)
+	require.NotContains(t, fingerprint.SourceSnapshot, "channel_prompts")
 
 	// Omitting optional fields and toggling scheduling must preserve settings.
 	paused := false
@@ -143,7 +143,7 @@ func TestIntelligencePromptsUpstreamAndExternalPersistAndExecute(t *testing.T) {
 				require.Equal(t, strings.TrimSpace(custom), plan.CustomPrompt)
 				require.Equal(t, plan.CustomPrompt, plan.Prompt)
 				require.Empty(t, plan.ChannelPrompts)
-				plan.ID, plan.CandyEnabled = 3, true
+				plan.ID, plan.FingerprintEnabled = 3, true
 				repo.plan = plan
 				run, err := svc.Enqueue(ctx, plan.ID)
 				require.NoError(t, err)
@@ -170,9 +170,9 @@ func TestIntelligencePromptsUpstreamAndExternalPersistAndExecute(t *testing.T) {
 				require.Empty(t, message)
 				require.Equal(t, http.StatusOK, *status)
 				require.Contains(t, artwork, "<svg>")
-				candy, err := svc.EnqueueCandy(ctx, plan.ID)
+				fingerprint, err := svc.EnqueueFingerprint(ctx, plan.ID)
 				require.NoError(t, err)
-				require.Equal(t, IntelligenceMonitorCandyPrompt, candy.Prompt)
+				require.Equal(t, IntelligenceMonitorFingerprintPrompt, fingerprint.Prompt)
 				updated, err := svc.SavePlan(ctx, plan.ID, 1, IntelligenceMonitorInput{Notes: &name})
 				require.NoError(t, err)
 				require.Equal(t, strings.TrimSpace(custom), updated.CustomPrompt, "omitting the field preserves the prompt")

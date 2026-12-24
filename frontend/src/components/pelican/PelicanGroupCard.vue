@@ -18,10 +18,22 @@
           <div><div class="text-[11px] leading-4 text-gray-500 dark:text-dark-400">{{ t('pelicanMonitor.rate') }}</div><div class="mt-1 text-base font-semibold leading-5 tabular-nums text-primary-600 dark:text-primary-300" data-testid="pelican-rate">{{ rate }}</div></div>
           <div class="border-l border-gray-200/70 pl-3 dark:border-dark-600"><div class="text-[11px] leading-4 text-gray-500 dark:text-dark-400">{{ t('pelicanMonitor.next') }}</div><div class="mt-1 text-base font-semibold leading-5 tabular-nums text-gray-900 dark:text-gray-100">{{ countdown }}</div></div>
         </div>
-        <div class="space-y-1.5">
-          <button v-for="row in rows" :key="row.plan.id" type="button" class="flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 text-left transition" :class="isSelected(row) ? 'border-primary-200 bg-primary-50/80 text-gray-900 dark:border-primary-500/30 dark:bg-primary-500/10 dark:text-gray-100' : 'border-gray-100 bg-white/70 text-gray-500 hover:bg-gray-50 hover:text-gray-800 dark:border-dark-700 dark:bg-dark-800/80 dark:text-gray-400 dark:hover:bg-dark-700 dark:hover:text-gray-200'" :title="t(multi ? 'pelicanMonitor.card.includeModel' : 'pelicanMonitor.card.showModel', { name: row.name })" :aria-pressed="isSelected(row)" :data-testid="'choose-plan-' + row.plan.id" @click="choose(row.plan.id)">
-            <span class="flex min-w-0 items-center gap-1.5"><span class="h-2 w-2 shrink-0 rounded-full bg-gray-300 dark:bg-dark-500" :style="isSelected(row) ? { backgroundColor: row.dot } : undefined"></span><span class="truncate text-[11px] font-semibold leading-4" :data-testid="primary.plan.id === row.plan.id ? 'pelican-plan-model' : undefined">{{ row.name }}</span></span>
-            <span class="flex shrink-0 items-center gap-1"><span class="rounded-md bg-primary-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-[14px] text-primary-700 dark:text-primary-300">{{ row.badge }}</span><span v-if="multi" class="text-xs font-bold" :class="isSelected(row) ? 'text-primary-600 dark:text-primary-300' : 'text-gray-400 dark:text-dark-400'">{{ isSelected(row) ? '✓' : '+' }}</span></span>
+        <div class="gallery-scroll grid max-h-[4.875rem] auto-rows-[2.25rem] grid-cols-2 gap-1.5 overflow-y-auto lg:max-h-[4.375rem] lg:auto-rows-[2rem]">
+          <button
+            v-for="row in rows"
+            :key="row.plan.id"
+            type="button"
+            class="flex min-w-0 items-center justify-center gap-1 rounded-lg border px-1 text-[11px] font-semibold leading-[14px] transition-colors only:col-span-2 focus-visible:-outline-offset-2"
+            :class="isSelected(row)
+              ? 'border-primary-300 bg-primary-50 text-primary-800 dark:border-primary-500/50 dark:bg-primary-500/15 dark:text-primary-200'
+              : 'border-gray-200/80 bg-white/80 text-gray-600 hover:border-primary-200 hover:bg-primary-50/50 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300 dark:hover:border-primary-500/40'"
+            :title="row.name + ' · ' + row.badge"
+            :aria-pressed="isSelected(row)"
+            :data-testid="'choose-plan-' + row.plan.id"
+            @click="choose(row.plan.id)"
+          >
+            <span v-if="multi" aria-hidden="true" class="h-1.5 w-1.5 shrink-0 rounded-full bg-gray-300 dark:bg-dark-500" :style="isSelected(row) ? { backgroundColor: row.dot } : undefined"></span>
+            <span class="line-clamp-2 break-words" :data-testid="primary.plan.id === row.plan.id ? 'pelican-plan-model' : undefined">{{ row.name }}</span>
           </button>
         </div>
       </div>

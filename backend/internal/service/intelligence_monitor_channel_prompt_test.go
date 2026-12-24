@@ -106,12 +106,12 @@ func TestIntelligenceChannelPromptOnlyAppliesToAuthenticatedLocalArtwork(t *test
 	require.Equal(t, body, got)
 }
 
-func TestIntelligenceChannelPromptLeavesCandyAndOAuthDefinitionsFixed(t *testing.T) {
+func TestIntelligenceChannelPromptLeavesFingerprintAndOAuthDefinitionsFixed(t *testing.T) {
 	for _, source := range []string{"local_group", "external", "upstream", "openai_oauth"} {
-		run := &IntelligenceMonitorRun{SourceType: source, TestKind: IntelligenceMonitorTestCandy, Prompt: "custom artwork", SourceSnapshot: map[string]any{"channel_prompts": "ignored for candy"}}
+		run := &IntelligenceMonitorRun{SourceType: source, TestKind: IntelligenceMonitorTestFingerprint, Prompt: "custom artwork", SourceSnapshot: map[string]any{"channel_prompts": "ignored for fingerprint"}}
 		prompt, _, valid := intelligenceTestRequestDefinition(run)
 		require.True(t, valid)
-		require.Equal(t, IntelligenceMonitorCandyPrompt, prompt)
+		require.Equal(t, IntelligenceMonitorFingerprintPrompt, prompt)
 		trace := &intelligenceExecutionTrace{}
 		require.NoError(t, trace.configurePrompts(run, prompt))
 		require.Nil(t, trace.promptConfig)

@@ -119,7 +119,7 @@ func TestIntelligenceExecutionBaseOriginDoesNotExposeURLSecrets(t *testing.T) {
 }
 
 func TestIntelligenceExecutionTraceFollowsLastForwardAttemptForBothTestsAndAPIs(t *testing.T) {
-	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 		for _, mode := range []string{MonitorAPIModeResponses, MonitorAPIModeChatCompletions} {
 			for _, outcome := range []string{"completed", "stream_completed", "stream_error", "stream_incomplete", "model_error", "http_error", "transport_error", "before_forward"} {
 				t.Run(kind+"/"+mode+"/"+outcome, func(t *testing.T) {
@@ -145,9 +145,9 @@ func TestIntelligenceExecutionTraceFollowsLastForwardAttemptForBothTestsAndAPIs(
 						if outcome == "transport_error" {
 							return nil, errors.New("simulated transport failure")
 						}
-						status, body := 200, `{"status":"completed","output_text":"21"}`
+						status, body := 200, `{"status":"completed","output_text":"OK"}`
 						if mode == MonitorAPIModeChatCompletions {
-							body = `{"choices":[{"message":{"content":"21"},"finish_reason":"stop"}]}`
+							body = `{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}`
 						}
 						if outcome == "model_error" {
 							body = `{"error":{"message":"model generation failed"}}`
@@ -158,9 +158,9 @@ func TestIntelligenceExecutionTraceFollowsLastForwardAttemptForBothTestsAndAPIs(
 						header := make(http.Header)
 						if strings.HasPrefix(outcome, "stream_") {
 							header.Set("Content-Type", "text/event-stream")
-							body = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output_text\":\"21\"}}\n\n"
+							body = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output_text\":\"OK\"}}\n\n"
 							if mode == MonitorAPIModeChatCompletions {
-								body = "data: {\"choices\":[{\"delta\":{\"content\":\"21\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+								body = "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
 							}
 							if outcome == "stream_error" {
 								body = "data: {\"error\":{\"message\":\"upstream failed after starting SSE\"}}\n\n"
@@ -207,7 +207,7 @@ func TestIntelligenceExecutionTraceDoesNotInventSourcesForExternalGenerations(t 
 				require.Empty(t, request.Header.Get(intelligenceLocalRequestHeader))
 				require.Nil(t, request.Context().Value(intelligenceExecutionTraceContextKey{}))
 				RecordIntelligenceExecutionAccount(request.Context(), &Account{ID: 999})
-				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"completed","output_text":"21"}`))}, nil
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"completed","output_text":"OK"}`))}, nil
 			})}
 			svc := &IntelligenceMonitorService{externalClient: client}
 			run := &IntelligenceMonitorRun{SourceType: source, SourceEndpoint: "https://8.8.8.8", SourceSnapshot: map[string]any{"supplier_id": int64(4)}}

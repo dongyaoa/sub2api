@@ -328,7 +328,7 @@ func archiveUpstreamIntelligencePlans(ctx context.Context, tx *sql.Tx, targetQue
 	if err = rejectActiveIntelligenceRuns(ctx, tx, ids); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET deleted_at=NOW(),enabled=FALSE,next_run_at=NULL,candy_next_run_at=NULL,updated_at=NOW() WHERE id=ANY($1)`, pq.Array(ids))
+	_, err = tx.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET deleted_at=NOW(),enabled=FALSE,next_run_at=NULL,fingerprint_next_run_at=NULL,updated_at=NOW() WHERE id=ANY($1)`, pq.Array(ids))
 	return err
 }
 

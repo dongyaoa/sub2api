@@ -12,7 +12,7 @@ func intelligenceTestKind(kind string) (string, error) {
 	if kind == "" {
 		return service.IntelligenceMonitorTestPelican, nil
 	}
-	if kind != service.IntelligenceMonitorTestPelican && kind != service.IntelligenceMonitorTestCandy {
+	if kind != service.IntelligenceMonitorTestPelican && kind != service.IntelligenceMonitorTestFingerprint {
 		return "", service.ErrIntelligenceInvalid
 	}
 	return kind, nil
@@ -25,8 +25,8 @@ func scheduleCompletedIntelligencePlans(ctx context.Context, tx *sql.Tx, ids []i
 		return nil
 	}
 	last, next, interval, enabled := "last_run_at", "next_run_at", "interval_seconds", "enabled"
-	if kind == service.IntelligenceMonitorTestCandy {
-		last, next, interval, enabled = "candy_last_run_at", "candy_next_run_at", "candy_interval_seconds", "enabled AND candy_enabled"
+	if kind == service.IntelligenceMonitorTestFingerprint {
+		last, next, interval, enabled = "fingerprint_last_run_at", "fingerprint_next_run_at", "fingerprint_interval_seconds", "enabled AND fingerprint_enabled"
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE intelligence_monitor_plans p SET `+last+`=NOW(),`+next+`=CASE WHEN `+enabled+` AND deleted_at IS NULL AND NOT EXISTS(
  SELECT 1 FROM intelligence_monitor_runs r WHERE r.plan_id=p.id AND r.test_kind=$2 AND r.status IN ('pending','running')

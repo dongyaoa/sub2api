@@ -84,7 +84,7 @@ func (s *IntelligenceMonitorService) generate(ctx context.Context, run *Intellig
 			"max_tokens": maxOutputTokens, "stream": true,
 			"thinking": map[string]string{"type": "adaptive"}, "output_config": map[string]string{"effort": effort},
 		}
-		if run.TestKind != IntelligenceMonitorTestCandy {
+		if run.TestKind != IntelligenceMonitorTestFingerprint {
 			payload["system"] = "Return your artwork as one complete, self-contained HTML document (inline SVG, styles and animation), or a complete animated SVG. Use inline assets only and include the closing tag."
 		}
 	}

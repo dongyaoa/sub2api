@@ -38,7 +38,7 @@ CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMEST
 CREATE TABLE billing_usage_entries(api_key_id BIGINT);
 CREATE TABLE usage_logs(id BIGSERIAL PRIMARY KEY,created_at TIMESTAMPTZ NOT NULL,account_id BIGINT NOT NULL,group_id BIGINT,user_id BIGINT NOT NULL DEFAULT 1,api_key_id BIGINT NOT NULL DEFAULT 1,requested_model TEXT,model TEXT NOT NULL DEFAULT 'model',request_id TEXT,actual_cost NUMERIC NOT NULL DEFAULT 0,total_cost NUMERIC NOT NULL DEFAULT 0,account_stats_cost NUMERIC,account_rate_multiplier NUMERIC,billing_type SMALLINT NOT NULL DEFAULT 0);`)
 	require.NoError(t, err)
-	for _, file := range []string{"242_upstream_center.sql", "243_upstream_finance.sql", "244_upstream_remote_billing.sql", "245_intelligence_monitor.sql", "246_intelligence_monitor_oauth.sql", "251_upstream_manual_order.sql", "253_upstream_newapi_credentials.sql", "254_upstream_storage_retention.sql", "257_intelligence_candy_monitor.sql", "258_intelligence_candy_schedule.sql", "259_intelligence_local_key_ownership.sql", "269_upstream_supplier_newapi.sql", "272_upstream_monitor_source_group.sql"} {
+	for _, file := range []string{"242_upstream_center.sql", "243_upstream_finance.sql", "244_upstream_remote_billing.sql", "245_intelligence_monitor.sql", "246_intelligence_monitor_oauth.sql", "251_upstream_manual_order.sql", "253_upstream_newapi_credentials.sql", "254_upstream_storage_retention.sql", "257_intelligence_candy_monitor.sql", "258_intelligence_candy_schedule.sql", "259_intelligence_local_key_ownership.sql", "260_intelligence_candy_grading_version.sql", "261_intelligence_candy_fingerprint.sql", "269_upstream_supplier_newapi.sql", "272_upstream_monitor_source_group.sql", "294_intelligence_monitor_fingerprint.sql"} {
 		body, err := migrations.FS.ReadFile(file)
 		require.NoError(t, err)
 		_, err = db.ExecContext(ctx, string(body))
@@ -79,8 +79,8 @@ INSERT INTO intelligence_monitor_runs(plan_id,plan_name,status,trigger,model,rea
 (21,'Retain art','succeeded','manual','m','high','draw','upstream','Current child','https://example.com','responses',300,'<html>retained</html>','raw retained'),
 (23,'Local plan','succeeded','manual','m','high','draw','local_group','group','','responses',300,'<html>delete</html>','delete raw'),
 (24,'OAuth plan','succeeded','manual','m','high','draw','openai_oauth','OAuth','','responses',300,'<html>oauth</html>','oauth raw');
-INSERT INTO intelligence_monitor_runs(plan_id,plan_name,status,trigger,model,reasoning_effort,prompt,source_type,source_name,source_endpoint,api_mode,timeout_seconds,test_kind,correct,answer,raw_text)
-SELECT plan_id,plan_name,status,trigger,model,reasoning_effort,'candy prompt',source_type,source_name,source_endpoint,api_mode,timeout_seconds,'candy',TRUE,'retained answer','candy explanation' FROM intelligence_monitor_runs;`)
+INSERT INTO intelligence_monitor_runs(plan_id,plan_name,status,trigger,model,reasoning_effort,prompt,source_type,source_name,source_endpoint,api_mode,timeout_seconds,test_kind,fingerprint,fingerprint_detail)
+SELECT plan_id,plan_name,status,trigger,model,reasoning_effort,'fingerprint prompt',source_type,source_name,source_endpoint,api_mode,timeout_seconds,'fingerprint','{"verdict":"match"}','{"library_version":"retained"}' FROM intelligence_monitor_runs;`)
 	require.NoError(t, err)
 	repo := &upstreamCenterRepository{db: db}
 	page, err := repo.ListStorageArchives(ctx)
@@ -99,7 +99,7 @@ SELECT plan_id,plan_name,status,trigger,model,reasoning_effort,'candy prompt',so
 	require.ErrorIs(t, err, service.ErrUpstreamStorageBusy)
 	require.Equal(t, int64(5), count(`SELECT COUNT(*) FROM upstream_monitor_history`))
 	_, err = db.ExecContext(ctx, `UPDATE upstream_targets SET balance_lease_until=NULL WHERE id=11;
-UPDATE intelligence_monitor_runs SET status='pending' WHERE plan_id=21 AND test_kind='candy'`)
+UPDATE intelligence_monitor_runs SET status='pending' WHERE plan_id=21 AND test_kind='fingerprint'`)
 	require.NoError(t, err)
 	_, err = repo.PurgeStorage(ctx, service.UpstreamStoragePurgeInput{Kind: "supplier", ID: 1, ConfirmName: "Archive me"})
 	require.ErrorIs(t, err, service.ErrUpstreamStorageBusy)
@@ -119,14 +119,14 @@ UPDATE intelligence_monitor_runs SET status='pending' WHERE plan_id=21 AND test_
 	require.Equal(t, int64(1), count(`SELECT COUNT(*) FROM upstream_billing_snapshots WHERE target_id=12`))
 	require.Equal(t, int64(1), count(`SELECT COUNT(*) FROM upstream_finance_ledger`))
 	require.Equal(t, int64(0), count(`SELECT COUNT(*) FROM intelligence_monitor_plans WHERE id=21`))
-	require.Equal(t, int64(0), count(`SELECT COUNT(*) FROM intelligence_monitor_runs WHERE plan_id=21`), "supplier purge removes every artwork and candy result")
-	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_runs SET status='pending' WHERE plan_id=23 AND test_kind='candy'`)
+	require.Equal(t, int64(0), count(`SELECT COUNT(*) FROM intelligence_monitor_runs WHERE plan_id=21`), "supplier purge removes every artwork and fingerprint result")
+	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_runs SET status='pending' WHERE plan_id=23 AND test_kind='fingerprint'`)
 	require.NoError(t, err)
 	_, err = repo.PurgeStorage(ctx, service.UpstreamStoragePurgeInput{Kind: "intelligence", ID: 23, ConfirmName: "Local plan"})
-	require.ErrorIs(t, err, service.ErrUpstreamStorageBusy, "pending candy prevents deleting the plan or its dedicated key")
+	require.ErrorIs(t, err, service.ErrUpstreamStorageBusy, "pending fingerprint prevents deleting the plan or its dedicated key")
 	require.Equal(t, int64(1), count(`SELECT COUNT(*) FROM api_keys WHERE id=201 AND status='active'`))
 	require.Equal(t, int64(2), count(`SELECT COUNT(*) FROM intelligence_monitor_runs WHERE plan_id=23`))
-	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_runs SET status='succeeded' WHERE plan_id=23 AND test_kind='candy'`)
+	_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_runs SET status='succeeded' WHERE plan_id=23 AND test_kind='fingerprint'`)
 	require.NoError(t, err)
 	keys, err := repo.PurgeStorage(ctx, service.UpstreamStoragePurgeInput{Kind: "intelligence", ID: 23, ConfirmName: "Local plan"})
 	require.NoError(t, err)
@@ -151,7 +151,7 @@ func TestUpstreamStoragePurgeOAuthCurrentAccountNamePostgres(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMPTZ); CREATE TABLE api_keys(id BIGINT PRIMARY KEY,user_id BIGINT NOT NULL,key TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'active',updated_at TIMESTAMPTZ,deleted_at TIMESTAMPTZ)`)
 	require.NoError(t, err)
-	for _, file := range []string{"245_intelligence_monitor.sql", "246_intelligence_monitor_oauth.sql", "257_intelligence_candy_monitor.sql", "258_intelligence_candy_schedule.sql", "259_intelligence_local_key_ownership.sql", "269_upstream_supplier_newapi.sql", "272_upstream_monitor_source_group.sql"} {
+	for _, file := range []string{"245_intelligence_monitor.sql", "246_intelligence_monitor_oauth.sql", "257_intelligence_candy_monitor.sql", "258_intelligence_candy_schedule.sql", "259_intelligence_local_key_ownership.sql", "260_intelligence_candy_grading_version.sql", "261_intelligence_candy_fingerprint.sql", "269_upstream_supplier_newapi.sql", "272_upstream_monitor_source_group.sql", "294_intelligence_monitor_fingerprint.sql"} {
 		body, err := migrations.FS.ReadFile(file)
 		require.NoError(t, err)
 		_, err = db.ExecContext(ctx, string(body))

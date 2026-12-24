@@ -69,8 +69,8 @@ const DefaultUpstreamResponseReadMaxBytes int64 = 128 * 1024 * 1024
 const DefaultModelsListReadMaxBytes int64 = 8 * 1024 * 1024
 
 const (
-	DefaultIntelligenceMonitorMaxConcurrency      = 8
-	DefaultIntelligenceMonitorCandyMaxConcurrency = 4
+	DefaultIntelligenceMonitorMaxConcurrency            = 8
+	DefaultIntelligenceMonitorFingerprintMaxConcurrency = 4
 )
 
 type Config struct {
@@ -1066,8 +1066,8 @@ type ConcurrencyConfig struct {
 type IntelligenceMonitorConfig struct {
 	// MaxConcurrency: 全局同时生成鹈鹕作品的最大数量，范围 1..256。
 	MaxConcurrency int `mapstructure:"max_concurrency"`
-	// CandyMaxConcurrency: 全局同时执行糖果测试的最大数量，范围 1..128。
-	CandyMaxConcurrency int `mapstructure:"candy_max_concurrency"`
+	// FingerprintMaxConcurrency: 全局同时执行指纹监测的最大数量，范围 1..128。
+	FingerprintMaxConcurrency int `mapstructure:"fingerprint_max_concurrency"`
 }
 
 type ImageConcurrencyConfig struct {
@@ -2797,7 +2797,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.tls_fingerprint.enabled", true)
 	viper.SetDefault("concurrency.ping_interval", 10)
 	viper.SetDefault("intelligence_monitor.max_concurrency", DefaultIntelligenceMonitorMaxConcurrency)
-	viper.SetDefault("intelligence_monitor.candy_max_concurrency", DefaultIntelligenceMonitorCandyMaxConcurrency)
+	viper.SetDefault("intelligence_monitor.fingerprint_max_concurrency", DefaultIntelligenceMonitorFingerprintMaxConcurrency)
 
 	// TokenRefresh
 	viper.SetDefault("token_refresh.enabled", true)
@@ -4001,8 +4001,8 @@ func (c *Config) Validate() error {
 	if c.IntelligenceMonitor.MaxConcurrency < 1 || c.IntelligenceMonitor.MaxConcurrency > 256 {
 		return fmt.Errorf("intelligence_monitor.max_concurrency must be between 1 and 256")
 	}
-	if c.IntelligenceMonitor.CandyMaxConcurrency < 1 || c.IntelligenceMonitor.CandyMaxConcurrency > 128 {
-		return fmt.Errorf("intelligence_monitor.candy_max_concurrency must be between 1 and 128")
+	if c.IntelligenceMonitor.FingerprintMaxConcurrency < 1 || c.IntelligenceMonitor.FingerprintMaxConcurrency > 128 {
+		return fmt.Errorf("intelligence_monitor.fingerprint_max_concurrency must be between 1 and 128")
 	}
 	if c.Gateway.Grok.FreeQuotaSoftGateEnabled {
 		if c.Gateway.Grok.FreeQuotaTokenLimit <= 0 {

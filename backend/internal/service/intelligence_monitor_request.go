@@ -1,7 +1,7 @@
 package service
 
 // Artwork uses the administrator-configured prompt captured when the run was
-// queued. Candy and OAuth tests retain their fixed definitions.
+// queued. Fingerprints only accept server-generated challenges.
 func intelligenceTestRequestDefinition(run *IntelligenceMonitorRun) (prompt string, limit int, valid bool) {
 	if run == nil {
 		return
@@ -13,8 +13,11 @@ func intelligenceTestRequestDefinition(run *IntelligenceMonitorRun) (prompt stri
 			return prompt, 24000, valid
 		}
 		return IntelligenceMonitorPrompt, 24000, true
-	case IntelligenceMonitorTestCandy:
-		return IntelligenceMonitorCandyPrompt, IntelligenceMonitorCandyMaxOutputTokens, true
+	case IntelligenceMonitorTestFingerprint:
+		if run.fingerprintPrompt != "" {
+			return run.fingerprintPrompt, IntelligenceMonitorFingerprintMaxOutputTokens, true
+		}
+		return IntelligenceMonitorFingerprintPrompt, IntelligenceMonitorFingerprintMaxOutputTokens, true
 	default:
 		return
 	}

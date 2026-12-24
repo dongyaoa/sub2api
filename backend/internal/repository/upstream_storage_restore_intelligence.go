@@ -74,7 +74,7 @@ func restoreIntelligenceStorage(ctx context.Context, tx *sql.Tx, id int64) (*ser
 	}
 	// Missing sources do not prevent viewing retained works. A paused plan can
 	// be edited or its source restored before the administrator enables it.
-	if _, err := tx.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET deleted_at=NULL,enabled=FALSE,next_run_at=NULL,candy_next_run_at=NULL,local_api_key_id=CASE WHEN $2 THEN NULL ELSE local_api_key_id END,local_key_owner_id=CASE WHEN $2 THEN NULL ELSE local_key_owner_id END,local_api_key_borrowed=CASE WHEN $2 THEN FALSE ELSE local_api_key_borrowed END,updated_at=clock_timestamp() WHERE id=$1`, id, clearLocalKey); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET deleted_at=NULL,enabled=FALSE,next_run_at=NULL,fingerprint_next_run_at=NULL,local_api_key_id=CASE WHEN $2 THEN NULL ELSE local_api_key_id END,local_key_owner_id=CASE WHEN $2 THEN NULL ELSE local_key_owner_id END,local_api_key_borrowed=CASE WHEN $2 THEN FALSE ELSE local_api_key_borrowed END,updated_at=clock_timestamp() WHERE id=$1`, id, clearLocalKey); err != nil {
 		return nil, err
 	}
 	return result, nil

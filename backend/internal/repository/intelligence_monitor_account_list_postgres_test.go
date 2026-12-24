@@ -29,7 +29,7 @@ INSERT INTO accounts(id,type,credentials,extra) VALUES
 (902,'oauth','{}','{}'),(903,'oauth','{}','{}');
 INSERT INTO groups(id,name) VALUES(51,'Current group');
 INSERT INTO account_groups(account_id,group_id) VALUES(901,51);
-INSERT INTO intelligence_monitor_plans(id,name,source_type,account_id,created_by,enabled,candy_enabled,deleted_at,sort_order) VALUES
+INSERT INTO intelligence_monitor_plans(id,name,source_type,account_id,created_by,enabled,fingerprint_enabled,deleted_at,sort_order) VALUES
 (301,'Original name','openai_oauth',901,1,FALSE,TRUE,NULL,2),
 (302,'Legacy second','openai_oauth',901,1,FALSE,FALSE,NULL,1),
 (303,'Other account','openai_oauth',902,1,FALSE,FALSE,NULL,1),
@@ -40,8 +40,8 @@ SELECT p.id,p.name,'succeeded','manual','m','high','draw',p.source_type,'Histori
 FROM intelligence_monitor_plans p CROSS JOIN generate_series(1,25) n WHERE p.id BETWEEN 301 AND 305;
 INSERT INTO intelligence_monitor_runs(plan_id,plan_name,status,trigger,model,reasoning_effort,prompt,source_type,source_name,source_endpoint,api_mode,timeout_seconds,created_at)
 VALUES(301,'Original name','running','manual','m','high','draw','openai_oauth','Historical source','','responses',600,NOW()-INTERVAL '1 hour');
-INSERT INTO intelligence_monitor_runs(plan_id,plan_name,status,trigger,model,reasoning_effort,prompt,source_type,source_name,source_endpoint,api_mode,timeout_seconds,test_kind,correct,answer)
-VALUES(301,'Original name','succeeded','manual','m','high','candy','openai_oauth','Historical source','','responses',600,'candy',TRUE,'21');
+INSERT INTO intelligence_monitor_runs(plan_id,plan_name,status,trigger,model,reasoning_effort,prompt,source_type,source_name,source_endpoint,api_mode,timeout_seconds,test_kind,fingerprint)
+VALUES(301,'Original name','succeeded','manual','m','high','fingerprint','openai_oauth','Historical source','','responses',600,'fingerprint','{"verdict":"match"}');
 UPDATE intelligence_monitor_runs SET rate_snapshot='"unrelated malformed billing"'::jsonb WHERE plan_id IN (303,304,305);`)
 	require.NoError(t, err)
 	repo := &intelligenceMonitorRepository{db: db}
@@ -52,8 +52,9 @@ UPDATE intelligence_monitor_runs SET rate_snapshot='"unrelated malformed billing
 	require.Equal(t, int64(302), plans[0].ID)
 	require.Equal(t, int64(301), plans[1].ID)
 	require.Equal(t, "running", plans[1].LatestRun.Status, "an older active request remains visible")
-	require.Equal(t, service.IntelligenceMonitorTestCandy, plans[1].CandyLatestRun.TestKind)
-	require.Equal(t, "21", plans[1].CandyLatestRun.Answer)
+	require.Equal(t, service.IntelligenceMonitorTestFingerprint, plans[1].FingerprintLatestRun.TestKind)
+	require.NotNil(t, plans[1].FingerprintLatestRun.Fingerprint)
+	require.Equal(t, "match", plans[1].FingerprintLatestRun.Fingerprint.Verdict)
 	for _, plan := range plans {
 		require.Equal(t, "openai_oauth", plan.SourceType)
 		require.Equal(t, int64(901), *plan.AccountID)

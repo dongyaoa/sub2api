@@ -5,19 +5,19 @@ export const PELICAN_MODEL = 'gpt-6-astra'
 export const PELICAN_PROMPT = '创建一个 HTML，内容是用 SVG 绘制一个鹈鹕骑自行车的 2D 动画。你不需要任何测试。'
 export type IntelligenceSource = 'external' | 'upstream' | 'local_group' | 'openai_oauth'
 export type IntelligenceRunStatus = 'pending' | 'running' | 'succeeded' | 'failed'
-export type IntelligenceTestKind = 'pelican' | 'candy'
+export type IntelligenceTestKind = 'pelican' | 'fingerprint'
 export type IntelligenceRate = Record<string, unknown> | null
 export interface IntelligenceOrderInput { scope: 'intelligence' | 'oauth'; ids: number[] }
 export interface IntelligenceConcurrencyInput {
   max_concurrency: number
-  candy_max_concurrency: number
+  fingerprint_max_concurrency: number
 }
 export interface IntelligenceConcurrency extends IntelligenceConcurrencyInput {
   source: 'deployment' | 'database'
   pelican_running: number
   pelican_pending: number
-  candy_running: number
-  candy_pending: number
+  fingerprint_running: number
+  fingerprint_pending: number
 }
 
 export interface IntelligencePublicDisplaySettings {
@@ -47,8 +47,8 @@ export interface IntelligencePlanInput {
   channel_prompts?: IntelligenceChannelPrompt[]
   api_mode: 'responses' | 'chat_completions' | 'messages'
   enabled: boolean
-  candy_enabled?: boolean
-  candy_interval_seconds?: number
+  fingerprint_enabled?: boolean
+  fingerprint_interval_seconds?: number
   local_api_key_id?: number | null
   interval_seconds: number
   timeout_seconds: number
@@ -64,13 +64,28 @@ export interface IntelligenceLocalChannel {
   type: string
   status: string
 }
+export interface IntelligenceFingerprint {
+  verdict: 'match' | 'mismatch' | 'unknown'
+  matched_model?: string
+  confidence?: number
+  reason: 'matched' | 'different_model' | 'shared_profile' | 'unsupported_model' | 'low_confidence'
+    | 'insufficient_samples' | 'not_model' | 'mixed_sources' | 'duplicate_samples' | 'uncalibrated'
+  valid_samples: number
+}
+export interface IntelligenceFingerprintDetail {
+  library_version: string
+  model_count: number
+  requested_rank?: number
+  candidates: { model: string; confidence?: number }[]
+  samples: { expected: number; parsed: number; accepted: boolean; account_id?: number }[]
+}
 export interface IntelligenceRun {
   id: number
   plan_id: number
   status: IntelligenceRunStatus
   test_kind?: IntelligenceTestKind
-  correct?: boolean | null
-  answer?: string
+  fingerprint?: IntelligenceFingerprint
+  fingerprint_detail?: IntelligenceFingerprintDetail
   trigger: 'manual' | 'scheduled'
   created_at: string
   started_at: string | null
@@ -112,10 +127,10 @@ export interface IntelligencePlan extends Omit<IntelligencePlanInput, 'api_key'>
   next_run_at: string | null
   latest_run: IntelligenceRun | null
   recent_runs?: IntelligenceRun[]
-  candy_latest_run?: IntelligenceRun | null
-  candy_recent_runs?: IntelligenceRun[]
-  candy_next_run_at?: string | null
-  candy_last_run_at?: string | null
+  fingerprint_latest_run?: IntelligenceRun | null
+  fingerprint_recent_runs?: IntelligenceRun[]
+  fingerprint_next_run_at?: string | null
+  fingerprint_last_run_at?: string | null
   local_api_key_managed?: boolean
   local_api_key_name?: string
   local_group_name?: string
@@ -172,8 +187,8 @@ export const intelligenceMonitorAPI = {
   async run(id: number): Promise<IntelligenceRun> {
     return (await apiClient.post(`${base}/plans/${id}/run`)).data
   },
-  async runCandy(id: number): Promise<IntelligenceRun> {
-    return (await apiClient.post(`${base}/plans/${id}/candy/run`)).data
+  async runFingerprint(id: number): Promise<IntelligenceRun> {
+    return (await apiClient.post(`${base}/plans/${id}/fingerprint/run`)).data
   },
   async runs(planID: number, page = 1, signal?: AbortSignal, testKind?: IntelligenceTestKind): Promise<IntelligenceRunPage> {
     return (await apiClient.get(`${base}/runs`, { params: { plan_id: planID, page, page_size: 12, ...(testKind ? { test_kind: testKind } : {}) }, signal })).data

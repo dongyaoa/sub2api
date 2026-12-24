@@ -44,15 +44,15 @@ func (h *IntelligenceMonitorHandler) GetConcurrency(c *gin.Context) {
 }
 func (h *IntelligenceMonitorHandler) UpdateConcurrency(c *gin.Context) {
 	var input struct {
-		MaxConcurrency      *int `json:"max_concurrency" binding:"required,min=1,max=256"`
-		CandyMaxConcurrency *int `json:"candy_max_concurrency" binding:"required,min=1,max=128"`
+		MaxConcurrency            *int `json:"max_concurrency" binding:"required,min=1,max=256"`
+		FingerprintMaxConcurrency *int `json:"fingerprint_max_concurrency" binding:"required,min=1,max=128"`
 	}
 	if c.ShouldBindJSON(&input) != nil {
-		response.BadRequest(c, "invalid intelligence monitor concurrency: pelican must be 1-256 and candy must be 1-128")
+		response.BadRequest(c, "invalid intelligence monitor concurrency: pelican must be 1-256 and fingerprint must be 1-128")
 		return
 	}
 	settings, err := h.svc.UpdateConcurrency(c.Request.Context(), service.IntelligenceMonitorConcurrency{
-		MaxConcurrency: *input.MaxConcurrency, CandyMaxConcurrency: *input.CandyMaxConcurrency,
+		MaxConcurrency: *input.MaxConcurrency, FingerprintMaxConcurrency: *input.FingerprintMaxConcurrency,
 	})
 	if response.ErrorFrom(c, err) {
 		return
@@ -171,12 +171,12 @@ func (h *IntelligenceMonitorHandler) ListRuns(c *gin.Context) {
 	}
 	response.Success(c, runs)
 }
-func (h *IntelligenceMonitorHandler) RunCandy(c *gin.Context) {
+func (h *IntelligenceMonitorHandler) RunFingerprint(c *gin.Context) {
 	id, ok := parseIntelligenceID(c)
 	if !ok {
 		return
 	}
-	run, err := h.svc.EnqueueCandy(c.Request.Context(), id)
+	run, err := h.svc.EnqueueFingerprint(c.Request.Context(), id)
 	if response.ErrorFrom(c, err) {
 		return
 	}

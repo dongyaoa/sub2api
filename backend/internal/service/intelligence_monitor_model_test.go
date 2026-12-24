@@ -34,9 +34,9 @@ func TestIntelligenceModelsSaveDefaultsValidationAndSnapshot(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, intelligenceMonitorModel(model), plan.Model)
 			require.Equal(t, plan.Model, repo.saved.Model)
-			plan.ID, plan.CandyEnabled = 3, true
+			plan.ID, plan.FingerprintEnabled = 3, true
 			repo.plan = plan
-			for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+			for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 				run, err := svc.enqueueTest(context.Background(), plan.ID, false, kind)
 				require.NoError(t, err)
 				require.Equal(t, plan.Model, run.Model)
@@ -50,7 +50,7 @@ func TestIntelligenceModelsSaveDefaultsValidationAndSnapshot(t *testing.T) {
 	}
 }
 
-func TestIntelligenceModelsHTTPUsesSnapshotForPelicanCandyAndLocal(t *testing.T) {
+func TestIntelligenceModelsHTTPUsesSnapshotForPelicanFingerprintAndLocal(t *testing.T) {
 	for _, model := range []string{IntelligenceMonitorAstra62Model, IntelligenceMonitorSol62Model, IntelligenceMonitorSolModel, IntelligenceMonitorAstra63Model} {
 		for _, source := range []string{"external", "local_group"} {
 			effort := "xhigh"
@@ -58,7 +58,7 @@ func TestIntelligenceModelsHTTPUsesSnapshotForPelicanCandyAndLocal(t *testing.T)
 				effort = "max"
 			}
 			for _, mode := range []string{MonitorAPIModeResponses, MonitorAPIModeChatCompletions} {
-				for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+				for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 					t.Run(model+"/"+source+"/"+mode+"/"+kind, func(t *testing.T) {
 						svc := NewIntelligenceMonitorService(nil, nil, nil, nil, nil, nil, nil)
 						called := false
@@ -72,9 +72,9 @@ func TestIntelligenceModelsHTTPUsesSnapshotForPelicanCandyAndLocal(t *testing.T)
 							} else {
 								require.Equal(t, effort, payload["reasoning_effort"])
 							}
-							body := `{"output_text":"21","status":"completed"}`
+							body := `{"output_text":"OK","status":"completed"}`
 							if mode == MonitorAPIModeChatCompletions {
-								body = `{"choices":[{"message":{"content":"21"},"finish_reason":"stop"}]}`
+								body = `{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}`
 							}
 							return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 						})}
@@ -95,7 +95,7 @@ func TestIntelligenceModelsHTTPUsesSnapshotForPelicanCandyAndLocal(t *testing.T)
 }
 
 func TestIntelligenceModelsOAuthChecksSelectedModelAndForwardsIt(t *testing.T) {
-	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestCandy} {
+	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 		t.Run(kind, func(t *testing.T) {
 			svc, accounts, _ := intelligenceOAuthFixture()
 			accounts.account.Credentials["model_mapping"] = map[string]any{IntelligenceMonitorSolModel: IntelligenceMonitorSolModel}
@@ -110,7 +110,7 @@ func TestIntelligenceModelsOAuthChecksSelectedModelAndForwardsIt(t *testing.T) {
 				require.Equal(t, model, payload["model"])
 				require.Equal(t, "high", payload["reasoning"].(map[string]any)["effort"])
 				c.Writer.Header().Set("Content-Type", "application/json")
-				_, _ = c.Writer.Write([]byte(`{"status":"completed","output_text":"21"}`))
+				_, _ = c.Writer.Write([]byte(`{"status":"completed","output_text":"OK"}`))
 				return &OpenAIForwardResult{UpstreamModel: model}, nil
 			})
 			run := intelligenceOAuthRun()

@@ -7,7 +7,7 @@ import (
 )
 
 // Queued runs snapshot inference credentials, not proxy secrets. Resolve the
-// still-matching group now so account proxy changes apply to artwork and candy
+// still-matching group now so account proxy changes apply to artwork and fingerprinting
 // just as they apply to availability and finance checks.
 func (s *IntelligenceMonitorService) upstreamGenerationRoute(ctx context.Context, run *IntelligenceMonitorRun, key string) (context.Context, *http.Client, error) {
 	id := intelligenceSnapshotID(run.SourceSnapshot["upstream_target_id"])

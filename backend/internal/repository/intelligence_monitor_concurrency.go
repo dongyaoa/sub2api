@@ -32,10 +32,10 @@ func (r *intelligenceMonitorRepository) GetConcurrency(ctx context.Context) (*se
  (SELECT value FROM settings WHERE key=$1),
  COUNT(*) FILTER (WHERE test_kind='pelican' AND status='running' AND lease_until>NOW()),
  COUNT(*) FILTER (WHERE test_kind='pelican' AND status='pending'),
- COUNT(*) FILTER (WHERE test_kind='candy' AND status='running' AND lease_until>NOW()),
- COUNT(*) FILTER (WHERE test_kind='candy' AND status='pending')
+ COUNT(*) FILTER (WHERE test_kind='fingerprint' AND status='running' AND lease_until>NOW()),
+ COUNT(*) FILTER (WHERE test_kind='fingerprint' AND status='pending')
  FROM intelligence_monitor_runs WHERE status IN ('pending','running')`, intelligenceConcurrencySettingKey).
-		Scan(&raw, &out.PelicanRunning, &out.PelicanPending, &out.CandyRunning, &out.CandyPending)
+		Scan(&raw, &out.PelicanRunning, &out.PelicanPending, &out.FingerprintRunning, &out.FingerprintPending)
 	if err != nil {
 		return nil, err
 	}
@@ -85,8 +85,8 @@ func intelligenceConcurrencyForClaim(ctx context.Context, tx *sql.Tx, kind strin
 	if err != nil {
 		return 0, err
 	}
-	if kind == service.IntelligenceMonitorTestCandy {
-		return limits.CandyMaxConcurrency, nil
+	if kind == service.IntelligenceMonitorTestFingerprint {
+		return limits.FingerprintMaxConcurrency, nil
 	}
 	return limits.MaxConcurrency, nil
 }

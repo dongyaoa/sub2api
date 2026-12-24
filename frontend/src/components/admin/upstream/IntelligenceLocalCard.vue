@@ -61,7 +61,7 @@
           <Icon name="plus" size="xs" class="mr-1" />{{ t('intelligenceMonitor.addModel') }}
         </button>
       </div>
-      <IntelligenceCandyBar v-if="plan.candy_enabled" :plan="plan" :busy="busy" @run="emit('candyRun')" @select="emit('candySelect', $event)" />
+      <IntelligenceFingerprintBar v-if="plan.fingerprint_enabled" :plan="plan" :busy="busy" @run="emit('fingerprintRun')" @select="emit('fingerprintSelect', $event)" />
       <div class="mb-2.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2"><span class="text-xs font-semibold text-gray-700 dark:text-gray-200">{{ t('intelligenceMonitor.recentWorks') }}</span><span class="text-[10px] text-gray-400">{{ t('intelligenceMonitor.newestFirst') }}</span></div>
         <button type="button" class="inline-flex items-center gap-1 text-[11px] text-gray-500 transition-colors hover:text-primary-600 dark:text-dark-300 dark:hover:text-primary-300" @click="emit('history')">{{ t('intelligenceMonitor.history') }}<span class="ml-0.5 tabular-nums text-gray-400">{{ completed.length }}/{{ PELICAN_ARTWORK_LIMIT }}</span><Icon name="chevronRight" size="xs" /></button>
@@ -96,15 +96,15 @@ import Icon from '@/components/icons/Icon.vue'
 import type { IntelligencePlan, IntelligenceRun } from '@/api/admin/intelligenceMonitor'
 import type { UpstreamOverview } from '@/api/admin/upstreamCenter'
 import IntelligenceArtifactPreview from './IntelligenceArtifactPreview.vue'
-import IntelligenceCandyBar from './IntelligenceCandyBar.vue'
-import { isIntelligencePlanActive, isIntelligenceRunActive } from './intelligenceCandy'
+import IntelligenceFingerprintBar from './IntelligenceFingerprintBar.vue'
+import { isIntelligencePlanActive, isIntelligenceRunActive } from './intelligenceFingerprint'
 import { intelligencePanelActiveKey } from './intelligenceMonitorContext'
 import { intelligenceDurationLabel } from './intelligenceDuration'
 import { useIntelligenceCountdown } from './useIntelligenceCountdown'
 import { dateTime } from './format'
 
 const props = withDefaults(defineProps<{ plan: IntelligencePlan; models?: IntelligencePlan[]; canAddModel?: boolean; busy: boolean; visible?: boolean; overview?: UpstreamOverview | null }>(), { visible: true })
-const emit = defineEmits<{ chooseModel: [id: number]; addModel: []; run: []; candyRun: []; candySelect: [run: IntelligenceRun]; edit: []; toggle: []; archive: []; history: [id?: number] }>()
+const emit = defineEmits<{ chooseModel: [id: number]; addModel: []; run: []; fingerprintRun: []; fingerprintSelect: [run: IntelligenceRun]; edit: []; toggle: []; archive: []; history: [id?: number] }>()
 const { t, locale } = useI18n()
 const parentActive = inject(intelligencePanelActiveKey, ref(true))
 const visible = computed(() => parentActive.value && props.visible)

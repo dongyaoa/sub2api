@@ -19,32 +19,32 @@ import (
 )
 
 type IntelligenceMonitorService struct {
-	repo            IntelligenceMonitorRepository
-	encryptor       SecretEncryptor
-	upstreams       UpstreamCenterRepository
-	groups          GroupRepository
-	keys            *APIKeyService
-	publicGroups    publicPelicanGroupAuthorizer
-	finance         *UpstreamFinanceService
-	accounts        AccountRepository
-	oauthForward    intelligenceOAuthForwarder
-	oauthSlots      intelligenceOAuthSlots
-	oauthExecutions map[int64]context.CancelFunc
-	cfg             *config.Config
-	externalClient  *http.Client
-	localClient     *http.Client
-	localEndpoint   string
-	ctx             context.Context
-	cancel          context.CancelFunc
-	mu              sync.Mutex
-	started         bool
-	stopped         bool
-	wg              sync.WaitGroup
-	slots           chan struct{}
-	candySlots      chan struct{}
-	wake            chan struct{}
-	candyWake       chan struct{}
-	scheduleWake    chan struct{}
+	repo             IntelligenceMonitorRepository
+	encryptor        SecretEncryptor
+	upstreams        UpstreamCenterRepository
+	groups           GroupRepository
+	keys             *APIKeyService
+	publicGroups     publicPelicanGroupAuthorizer
+	finance          *UpstreamFinanceService
+	accounts         AccountRepository
+	oauthForward     intelligenceOAuthForwarder
+	oauthSlots       intelligenceOAuthSlots
+	oauthExecutions  map[int64]context.CancelFunc
+	cfg              *config.Config
+	externalClient   *http.Client
+	localClient      *http.Client
+	localEndpoint    string
+	ctx              context.Context
+	cancel           context.CancelFunc
+	mu               sync.Mutex
+	started          bool
+	stopped          bool
+	wg               sync.WaitGroup
+	slots            chan struct{}
+	fingerprintSlots chan struct{}
+	wake             chan struct{}
+	fingerprintWake  chan struct{}
+	scheduleWake     chan struct{}
 }
 
 func NewIntelligenceMonitorService(repo IntelligenceMonitorRepository, encryptor SecretEncryptor, upstreamRepo UpstreamCenterRepository, groupRepo GroupRepository, apiKeys *APIKeyService, finance *UpstreamFinanceService, cfg *config.Config) *IntelligenceMonitorService {
@@ -58,13 +58,13 @@ func NewIntelligenceMonitorService(repo IntelligenceMonitorRepository, encryptor
 	// Allocate only bounded semaphore storage, not workers. The database checks
 	// the live limit when claiming, allowing settings changes without replacing
 	// channels that still belong to running requests.
-	artworkConcurrency, candyConcurrency := IntelligenceMonitorMaxConcurrency, IntelligenceMonitorCandyMaxConcurrency
+	artworkConcurrency, fingerprintConcurrency := IntelligenceMonitorMaxConcurrency, IntelligenceMonitorFingerprintMaxConcurrency
 	var publicGroups publicPelicanGroupAuthorizer
 	if apiKeys != nil {
 		publicGroups = apiKeys
 	}
-	localTransport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, ResponseHeaderTimeout: requestTimeout, MaxIdleConns: artworkConcurrency + candyConcurrency, MaxIdleConnsPerHost: artworkConcurrency + candyConcurrency, IdleConnTimeout: 90 * time.Second}
-	return &IntelligenceMonitorService{repo: repo, encryptor: encryptor, upstreams: upstreamRepo, groups: groupRepo, keys: apiKeys, publicGroups: publicGroups, finance: finance, cfg: cfg, externalClient: newSSRFSafeHTTPClientWithHeaderTimeout(requestTimeout, requestTimeout), localClient: &http.Client{Timeout: requestTimeout, Transport: localTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, localEndpoint: localEndpoint, ctx: ctx, cancel: cancel, slots: make(chan struct{}, artworkConcurrency), candySlots: make(chan struct{}, candyConcurrency), wake: make(chan struct{}, 1), candyWake: make(chan struct{}, 1), scheduleWake: make(chan struct{}, 1)}
+	localTransport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, ResponseHeaderTimeout: requestTimeout, MaxIdleConns: artworkConcurrency + fingerprintConcurrency, MaxIdleConnsPerHost: artworkConcurrency + fingerprintConcurrency, IdleConnTimeout: 90 * time.Second}
+	return &IntelligenceMonitorService{repo: repo, encryptor: encryptor, upstreams: upstreamRepo, groups: groupRepo, keys: apiKeys, publicGroups: publicGroups, finance: finance, cfg: cfg, externalClient: newSSRFSafeHTTPClientWithHeaderTimeout(requestTimeout, requestTimeout), localClient: &http.Client{Timeout: requestTimeout, Transport: localTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, localEndpoint: localEndpoint, ctx: ctx, cancel: cancel, slots: make(chan struct{}, artworkConcurrency), fingerprintSlots: make(chan struct{}, fingerprintConcurrency), wake: make(chan struct{}, 1), fingerprintWake: make(chan struct{}, 1), scheduleWake: make(chan struct{}, 1)}
 }
 
 func (s *IntelligenceMonitorService) ListPlans(ctx context.Context) ([]*IntelligenceMonitorPlan, error) {
@@ -134,24 +134,24 @@ func (s *IntelligenceMonitorService) populatePlanList(ctx context.Context, plans
 				p.RecentRuns = append(p.RecentRuns, run)
 			}
 		}
-		p.CandyLatestRun = nil
-		p.CandyRecentRuns = make([]*IntelligenceMonitorRun, 0)
-		if p.CandyEnabled {
-			for _, run := range data.CandyRuns[p.ID] {
-				if p.CandyLatestRun == nil || run.Status == "pending" || run.Status == "running" {
-					p.CandyLatestRun = run
+		p.FingerprintLatestRun = nil
+		p.FingerprintRecentRuns = make([]*IntelligenceMonitorRun, 0)
+		if p.FingerprintEnabled {
+			for _, run := range data.FingerprintRuns[p.ID] {
+				if p.FingerprintLatestRun == nil || run.Status == "pending" || run.Status == "running" {
+					p.FingerprintLatestRun = run
 				}
-				if (run.Status == "succeeded" || run.Status == "failed") && len(p.CandyRecentRuns) < IntelligenceMonitorCandyRetainedRuns {
-					p.CandyRecentRuns = append(p.CandyRecentRuns, run)
+				if (run.Status == "succeeded" || run.Status == "failed") && len(p.FingerprintRecentRuns) < IntelligenceMonitorFingerprintRetainedRuns {
+					p.FingerprintRecentRuns = append(p.FingerprintRecentRuns, run)
 				}
 			}
 		}
-		// Artwork and candy keep separate latest runs, but either can refresh
+		// Artwork and fingerprint keep separate latest runs, but either can refresh
 		// the plan's source and billing metadata. Preserve an unknown new rate
 		// instead of falling back to an older run from a different source.
 		summaryRun := p.LatestRun
-		if candy := p.CandyLatestRun; candy != nil && (summaryRun == nil || candy.CreatedAt.After(summaryRun.CreatedAt) || (candy.CreatedAt.Equal(summaryRun.CreatedAt) && candy.ID > summaryRun.ID)) {
-			summaryRun = candy
+		if fingerprint := p.FingerprintLatestRun; fingerprint != nil && (summaryRun == nil || fingerprint.CreatedAt.After(summaryRun.CreatedAt) || (fingerprint.CreatedAt.Equal(summaryRun.CreatedAt) && fingerprint.ID > summaryRun.ID)) {
+			summaryRun = fingerprint
 		}
 		if summaryRun != nil {
 			p.RateSnapshot, p.SourceName = summaryRun.RateSnapshot, summaryRun.SourceName
@@ -202,7 +202,7 @@ func (s *IntelligenceMonitorService) SavePlan(ctx context.Context, id, actorID i
 	if actorID <= 0 {
 		return nil, ErrIntelligenceInvalid
 	}
-	p := &IntelligenceMonitorPlan{SourceType: "external", APIMode: MonitorAPIModeResponses, IntervalSeconds: IntelligenceMonitorDefaultIntervalSeconds, CandyIntervalSeconds: IntelligenceMonitorCandyDefaultIntervalSeconds, TimeoutSeconds: IntelligenceMonitorDefaultTimeoutSeconds, CreatedBy: actorID}
+	p := &IntelligenceMonitorPlan{SourceType: "external", APIMode: MonitorAPIModeResponses, IntervalSeconds: IntelligenceMonitorDefaultIntervalSeconds, FingerprintIntervalSeconds: IntelligenceMonitorFingerprintDefaultIntervalSeconds, TimeoutSeconds: IntelligenceMonitorDefaultTimeoutSeconds, CreatedBy: actorID}
 	var old *IntelligenceMonitorPlan
 	if id > 0 {
 		var err error
@@ -213,9 +213,9 @@ func (s *IntelligenceMonitorService) SavePlan(ctx context.Context, id, actorID i
 		copy := *p
 		old = &copy
 	}
-	if p.CandyIntervalSeconds == 0 {
+	if p.FingerprintIntervalSeconds == 0 {
 		// Legacy test stores and repository decorators can omit the new field.
-		p.CandyIntervalSeconds = IntelligenceMonitorCandyDefaultIntervalSeconds
+		p.FingerprintIntervalSeconds = IntelligenceMonitorFingerprintDefaultIntervalSeconds
 	}
 	applyUpstreamString(&p.Model, in.Model)
 	p.Model = intelligenceMonitorModel(p.Model)
@@ -267,11 +267,11 @@ func (s *IntelligenceMonitorService) SavePlan(ctx context.Context, id, actorID i
 	if in.Enabled != nil {
 		p.Enabled = *in.Enabled
 	}
-	if in.CandyEnabled != nil {
-		p.CandyEnabled = *in.CandyEnabled
+	if in.FingerprintEnabled != nil {
+		p.FingerprintEnabled = *in.FingerprintEnabled
 	}
-	if in.CandyIntervalSeconds != nil {
-		p.CandyIntervalSeconds = *in.CandyIntervalSeconds
+	if in.FingerprintIntervalSeconds != nil {
+		p.FingerprintIntervalSeconds = *in.FingerprintIntervalSeconds
 	}
 	if in.IntervalSeconds != nil {
 		p.IntervalSeconds = *in.IntervalSeconds
@@ -309,10 +309,10 @@ func (s *IntelligenceMonitorService) SavePlan(ctx context.Context, id, actorID i
 	if p.IntervalSeconds < 30 || p.IntervalSeconds > 86400 {
 		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "interval_seconds", "detail": "choose an integer interval between 30 and 86400 seconds"})
 	}
-	switch p.CandyIntervalSeconds {
+	switch p.FingerprintIntervalSeconds {
 	case 180, 300, 600, 900:
 	default:
-		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "candy_interval_seconds", "detail": "choose a candy interval of 180, 300, 600 or 900 seconds"})
+		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "fingerprint_interval_seconds", "detail": "choose a fingerprint interval of 180, 300, 600 or 900 seconds"})
 	}
 	if p.TimeoutSeconds < IntelligenceMonitorMinTimeoutSeconds || p.TimeoutSeconds > IntelligenceMonitorMaxTimeoutSeconds {
 		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "timeout_seconds", "detail": "choose an integer timeout between 180 and 900 seconds"})
@@ -453,7 +453,7 @@ func (s *IntelligenceMonitorService) cleanupKey(id, owner int64) {
 	}
 }
 func intelligenceEnabledOnly(in IntelligenceMonitorInput) bool {
-	return in.Enabled != nil && in.CustomPrompt == nil && in.ChannelPrompts == nil && in.Model == nil && in.ReasoningEffort == nil && in.CandyEnabled == nil && in.CandyIntervalSeconds == nil && len(in.LocalAPIKeyID) == 0 && in.Name == nil && in.SourceType == nil && in.Endpoint == nil && in.APIKey == nil && len(in.UpstreamTargetID) == 0 && len(in.GroupID) == 0 && len(in.AccountID) == 0 && in.SupplierNote == nil && in.GroupNote == nil && in.RateNote == nil && in.Notes == nil && in.APIMode == nil && in.IntervalSeconds == nil && in.TimeoutSeconds == nil
+	return in.Enabled != nil && in.CustomPrompt == nil && in.ChannelPrompts == nil && in.Model == nil && in.ReasoningEffort == nil && in.FingerprintEnabled == nil && in.FingerprintIntervalSeconds == nil && len(in.LocalAPIKeyID) == 0 && in.Name == nil && in.SourceType == nil && in.Endpoint == nil && in.APIKey == nil && len(in.UpstreamTargetID) == 0 && len(in.GroupID) == 0 && len(in.AccountID) == 0 && in.SupplierNote == nil && in.GroupNote == nil && in.RateNote == nil && in.Notes == nil && in.APIMode == nil && in.IntervalSeconds == nil && in.TimeoutSeconds == nil
 }
 func (s *IntelligenceMonitorService) DeletePlan(ctx context.Context, id int64) error {
 	plan, err := s.repo.GetPlan(ctx, id)
@@ -475,22 +475,22 @@ func (s *IntelligenceMonitorService) DeletePlan(ctx context.Context, id int64) e
 func (s *IntelligenceMonitorService) Enqueue(ctx context.Context, id int64) (*IntelligenceMonitorRun, error) {
 	return s.enqueue(ctx, id, false)
 }
-func (s *IntelligenceMonitorService) EnqueueCandy(ctx context.Context, id int64) (*IntelligenceMonitorRun, error) {
-	return s.enqueueTest(ctx, id, false, IntelligenceMonitorTestCandy)
+func (s *IntelligenceMonitorService) EnqueueFingerprint(ctx context.Context, id int64) (*IntelligenceMonitorRun, error) {
+	return s.enqueueTest(ctx, id, false, IntelligenceMonitorTestFingerprint)
 }
 func (s *IntelligenceMonitorService) enqueue(ctx context.Context, id int64, scheduled bool) (*IntelligenceMonitorRun, error) {
 	return s.enqueueTest(ctx, id, scheduled, IntelligenceMonitorTestPelican)
 }
 func (s *IntelligenceMonitorService) enqueueTest(ctx context.Context, id int64, scheduled bool, kind string) (*IntelligenceMonitorRun, error) {
-	if kind != IntelligenceMonitorTestPelican && kind != IntelligenceMonitorTestCandy {
+	if kind != IntelligenceMonitorTestPelican && kind != IntelligenceMonitorTestFingerprint {
 		return nil, ErrIntelligenceInvalid
 	}
 	p, err := s.repo.GetPlan(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if kind == IntelligenceMonitorTestCandy && !p.CandyEnabled {
-		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "candy_enabled", "detail": "add the candy test to this plan before running it"})
+	if kind == IntelligenceMonitorTestFingerprint && !p.FingerprintEnabled {
+		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "fingerprint_enabled", "detail": "enable fingerprint monitoring for this plan before running a check"})
 	}
 	if scheduled && !p.Enabled {
 		return nil, ErrIntelligenceNotFound
@@ -508,8 +508,8 @@ func (s *IntelligenceMonitorService) enqueueTest(ctx context.Context, id int64, 
 	}
 	run := &IntelligenceMonitorRun{PlanID: id, PlanName: p.Name, Trigger: "manual", Model: p.Model, ReasoningEffort: effort, Prompt: IntelligenceMonitorPrompt, SourceType: p.SourceType, SourceName: p.Name, SourceEndpoint: p.Endpoint, APIMode: p.APIMode, TimeoutSeconds: p.TimeoutSeconds, NotesSnapshot: map[string]string{"supplier_note": p.SupplierNote, "group_note": p.GroupNote, "rate_note": p.RateNote, "notes": p.Notes}, SourceSnapshot: map[string]any{"created_by": p.CreatedBy}, PlanUpdatedAt: p.UpdatedAt}
 	run.TestKind = kind
-	if kind == IntelligenceMonitorTestCandy {
-		run.Prompt = IntelligenceMonitorCandyPrompt
+	if kind == IntelligenceMonitorTestFingerprint {
+		run.Prompt = IntelligenceMonitorFingerprintPrompt
 	} else {
 		run.Prompt = intelligencePlanPrompt(p)
 		if p.SourceType == "local_group" && len(p.ChannelPrompts) > 0 {
@@ -602,7 +602,7 @@ func (s *IntelligenceMonitorService) ListRuns(ctx context.Context, q Intelligenc
 	if q.TestKind == "" {
 		q.TestKind = IntelligenceMonitorTestPelican
 	}
-	if q.TestKind != IntelligenceMonitorTestPelican && q.TestKind != IntelligenceMonitorTestCandy {
+	if q.TestKind != IntelligenceMonitorTestPelican && q.TestKind != IntelligenceMonitorTestFingerprint {
 		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "test_kind"})
 	}
 	if q.Page < 1 {
@@ -625,7 +625,7 @@ func (s *IntelligenceMonitorService) notify() {
 	default:
 	}
 	select {
-	case s.candyWake <- struct{}{}:
+	case s.fingerprintWake <- struct{}{}:
 	default:
 	}
 }
@@ -637,16 +637,16 @@ func (s *IntelligenceMonitorService) notifySchedule() {
 }
 
 func intelligenceMonitorConcurrency(cfg *config.Config) (int, int) {
-	artwork, candy := config.DefaultIntelligenceMonitorMaxConcurrency, config.DefaultIntelligenceMonitorCandyMaxConcurrency
+	artwork, fingerprint := config.DefaultIntelligenceMonitorMaxConcurrency, config.DefaultIntelligenceMonitorFingerprintMaxConcurrency
 	if cfg != nil {
 		if n := cfg.IntelligenceMonitor.MaxConcurrency; n >= 1 && n <= IntelligenceMonitorMaxConcurrency {
 			artwork = n
 		}
-		if n := cfg.IntelligenceMonitor.CandyMaxConcurrency; n >= 1 && n <= IntelligenceMonitorCandyMaxConcurrency {
-			candy = n
+		if n := cfg.IntelligenceMonitor.FingerprintMaxConcurrency; n >= 1 && n <= IntelligenceMonitorFingerprintMaxConcurrency {
+			fingerprint = n
 		}
 	}
-	return artwork, candy
+	return artwork, fingerprint
 }
 
 func (s *IntelligenceMonitorService) Start() {
@@ -656,15 +656,14 @@ func (s *IntelligenceMonitorService) Start() {
 		return
 	}
 	s.started = true
-	artwork, candy := intelligenceMonitorConcurrency(s.cfg)
-	slog.Info("intelligence monitoring scheduler started", "deployment_artwork_concurrency", artwork, "deployment_candy_concurrency", candy, "database_overrides_enabled", true)
-	s.wg.Add(3)
+	artwork, fingerprint := intelligenceMonitorConcurrency(s.cfg)
+	slog.Info("intelligence monitoring scheduler started", "deployment_artwork_concurrency", artwork, "deployment_fingerprint_concurrency", fingerprint, "database_overrides_enabled", true)
+	s.wg.Add(2)
 	go s.loop()
-	go s.candyRegradeLoop()
 	if _, ok := s.repo.(IntelligenceMonitorQueueRepository); ok {
 		s.wg.Add(1)
 		go s.dispatchLoop(IntelligenceMonitorTestPelican)
-		go s.dispatchLoop(IntelligenceMonitorTestCandy)
+		go s.dispatchLoop(IntelligenceMonitorTestFingerprint)
 	} else {
 		go s.dispatchLoop("")
 	}
@@ -715,14 +714,14 @@ func (s *IntelligenceMonitorService) schedule() {
 			slog.Warn("intelligence monitoring enqueue failed", "plan_id", id, "error", err)
 		}
 	}
-	if candyRepo, ok := s.repo.(IntelligenceMonitorCandyScheduleRepository); ok {
-		candyIDs, candyErr := candyRepo.DueCandyPlanIDs(ctx, IntelligenceMonitorCandyMaxConcurrency)
-		if candyErr != nil {
-			slog.Warn("intelligence candy schedule failed", "error", candyErr)
+	if fingerprintRepo, ok := s.repo.(IntelligenceMonitorFingerprintScheduleRepository); ok {
+		fingerprintIDs, fingerprintErr := fingerprintRepo.DueFingerprintPlanIDs(ctx, IntelligenceMonitorFingerprintMaxConcurrency)
+		if fingerprintErr != nil {
+			slog.Warn("intelligence fingerprint schedule failed", "error", fingerprintErr)
 		} else {
-			for _, id := range candyIDs {
-				if _, candyErr = s.enqueueTest(ctx, id, true, IntelligenceMonitorTestCandy); candyErr != nil && !errors.Is(candyErr, ErrIntelligenceBusy) && !errors.Is(candyErr, ErrIntelligenceNotFound) && !errors.Is(candyErr, ErrIntelligenceOAuthCoolingDown) && !errors.Is(candyErr, ErrIntelligenceOAuthUnavailable) {
-					slog.Warn("intelligence candy enqueue failed", "plan_id", id, "error", candyErr)
+			for _, id := range fingerprintIDs {
+				if _, fingerprintErr = s.enqueueTest(ctx, id, true, IntelligenceMonitorTestFingerprint); fingerprintErr != nil && !errors.Is(fingerprintErr, ErrIntelligenceBusy) && !errors.Is(fingerprintErr, ErrIntelligenceNotFound) && !errors.Is(fingerprintErr, ErrIntelligenceOAuthCoolingDown) && !errors.Is(fingerprintErr, ErrIntelligenceOAuthUnavailable) {
+					slog.Warn("intelligence fingerprint enqueue failed", "plan_id", id, "error", fingerprintErr)
 				}
 			}
 		}
@@ -737,8 +736,8 @@ func (s *IntelligenceMonitorService) schedule() {
 func (s *IntelligenceMonitorService) dispatchLoop(kind string) {
 	defer s.wg.Done()
 	wake := s.wake
-	if kind == IntelligenceMonitorTestCandy {
-		wake = s.candyWake
+	if kind == IntelligenceMonitorTestFingerprint {
+		wake = s.fingerprintWake
 	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -760,10 +759,10 @@ func (s *IntelligenceMonitorService) dispatch(kind string) {
 	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
 	if repo, ok := s.repo.(IntelligenceMonitorQueueRepository); ok && kind != "" {
-		artwork, candy := intelligenceMonitorConcurrency(s.cfg)
+		artwork, fingerprint := intelligenceMonitorConcurrency(s.cfg)
 		slots, limit := s.slots, artwork
-		if kind == IntelligenceMonitorTestCandy {
-			slots, limit = s.candySlots, candy
+		if kind == IntelligenceMonitorTestFingerprint {
+			slots, limit = s.fingerprintSlots, fingerprint
 		}
 		s.dispatchPool(ctx, slots, func(ctx context.Context, token string) (*IntelligenceMonitorRun, error) {
 			return repo.ClaimNextForKind(ctx, token, kind, limit)
@@ -812,7 +811,7 @@ func (s *IntelligenceMonitorService) execute(run *IntelligenceMonitorRun) {
 	run.Status = "failed"
 	if run.SourceType == "openai_oauth" {
 		requestCtx, requestCancel := context.WithTimeout(ctx, time.Duration(run.TimeoutSeconds)*time.Second)
-		run.HTTPStatus, run.RawText, run.Error = s.generateOpenAIOAuth(requestCtx, run)
+		run.HTTPStatus, run.RawText, run.Error = s.generateIntelligenceRound(requestCtx, run, "")
 		requestCancel()
 		s.finishIntelligenceRun(run)
 		return
@@ -848,7 +847,7 @@ func (s *IntelligenceMonitorService) execute(run *IntelligenceMonitorRun) {
 		if sourceError := s.validateRunSource(requestCtx, run, key); sourceError != "" {
 			run.Error = sourceError
 		} else {
-			run.HTTPStatus, run.RawText, run.Error = s.generate(requestCtx, run, key)
+			run.HTTPStatus, run.RawText, run.Error = s.generateIntelligenceRound(requestCtx, run, key)
 		}
 		requestCancel()
 	}
@@ -856,17 +855,8 @@ func (s *IntelligenceMonitorService) execute(run *IntelligenceMonitorRun) {
 }
 
 func (s *IntelligenceMonitorService) finishIntelligenceRun(run *IntelligenceMonitorRun) {
-	run.Correct, run.Answer = nil, ""
-	if run.TestKind == IntelligenceMonitorTestCandy {
-		run.HTML = ""
-		if run.Error == "" {
-			if strings.TrimSpace(run.RawText) == "" {
-				run.Error = "model returned no text"
-			} else {
-				answer, correct := gradeIntelligenceCandyAnswer(run.RawText)
-				run.Answer, run.Correct, run.Status = answer, &correct, "succeeded"
-			}
-		}
+	if run.TestKind == IntelligenceMonitorTestFingerprint {
+		finishIntelligenceFingerprint(run)
 	} else if run.Error == "" {
 		run.HTML = extractIntelligenceHTML(run.RawText)
 		if run.HTML == "" {

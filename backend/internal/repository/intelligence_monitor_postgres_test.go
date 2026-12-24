@@ -31,6 +31,16 @@ func (intelligencePGEncryptor) Decrypt(cipher string) (string, error) {
 // modifies public. Run with the same opt-in DSN as the upstream ledger test.
 func intelligenceMonitorTestDB(t *testing.T, legacySchema ...bool) (*sql.DB, context.Context) {
 	t.Helper()
+	db, ctx := intelligenceMonitorBeforeFingerprintDB(t, legacySchema...)
+	migration, err := migrations.FS.ReadFile("294_intelligence_monitor_fingerprint.sql")
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, string(migration))
+	require.NoError(t, err)
+	return db, ctx
+}
+
+func intelligenceMonitorBeforeFingerprintDB(t *testing.T, legacySchema ...bool) (*sql.DB, context.Context) {
+	t.Helper()
 	dsn := os.Getenv("UPSTREAM_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("UPSTREAM_TEST_DATABASE_URL is not configured")

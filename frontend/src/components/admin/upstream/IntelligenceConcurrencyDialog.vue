@@ -57,12 +57,12 @@ const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const app = useAppStore()
 const settings = ref<IntelligenceConcurrency | null>(null)
-const form = reactive<{ max_concurrency: number | string; candy_max_concurrency: number | string }>({ max_concurrency: 8, candy_max_concurrency: 4 })
+const form = reactive<{ max_concurrency: number | string; fingerprint_max_concurrency: number | string }>({ max_concurrency: 8, fingerprint_max_concurrency: 4 })
 const loading = ref(false), refreshing = ref(false), saving = ref(false)
 const loadError = ref(''), saveError = ref('')
 const fields = [
   { key: 'max_concurrency', label: 'pelican', max: 256, presets: [16, 32, 64, 128], running: 'pelican_running', pending: 'pelican_pending' },
-  { key: 'candy_max_concurrency', label: 'candy', max: 128, presets: [8, 16, 32, 64], running: 'candy_running', pending: 'candy_pending' },
+  { key: 'fingerprint_max_concurrency', label: 'fingerprint', max: 128, presets: [8, 16, 32, 64], running: 'fingerprint_running', pending: 'fingerprint_pending' },
 ] as const
 const validValue = (value: number | string, max: number) => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= max
 const valid = computed(() => fields.every(field => validValue(form[field.key], field.max)))
@@ -94,7 +94,7 @@ async function load(statusOnly = false, background = false) {
     if (generation !== session) return
     settings.value = result
     loadError.value = ''
-    if (!statusOnly) Object.assign(form, { max_concurrency: result.max_concurrency, candy_max_concurrency: result.candy_max_concurrency })
+    if (!statusOnly) Object.assign(form, { max_concurrency: result.max_concurrency, fingerprint_max_concurrency: result.fingerprint_max_concurrency })
   } catch (error) {
     if (generation === session) loadError.value = extractApiErrorMessage(error, t('intelligenceMonitor.concurrency.loadFailed'))
   } finally {
@@ -108,7 +108,7 @@ async function save() {
   controller?.abort(); controller = undefined; backgroundLoading = false
   saving.value = true; saveError.value = ''; loadError.value = ''
   try {
-    await intelligenceMonitorAPI.updateConcurrency({ max_concurrency: Number(form.max_concurrency), candy_max_concurrency: Number(form.candy_max_concurrency) })
+    await intelligenceMonitorAPI.updateConcurrency({ max_concurrency: Number(form.max_concurrency), fingerprint_max_concurrency: Number(form.fingerprint_max_concurrency) })
     if (generation !== session) return
     app.showSuccess(t('intelligenceMonitor.concurrency.saved'))
     emit('close')

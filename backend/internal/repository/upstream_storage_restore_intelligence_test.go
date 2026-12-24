@@ -47,7 +47,7 @@ func TestUpstreamStorageRestoreIntelligenceRetainsWorksAndPausesMissingCredentia
 			case "openai_oauth":
 				mock.ExpectQuery(`SELECT EXISTS.*FROM accounts`).WithArgs(accountID).WillReturnRows(sqlmock.NewRows([]string{"available"}).AddRow(false))
 			}
-			mock.ExpectExec(`UPDATE intelligence_monitor_plans SET deleted_at=NULL,enabled=FALSE,next_run_at=NULL,candy_next_run_at=NULL,local_api_key_id=CASE WHEN \$2 THEN NULL`).WithArgs(int64(7), source == "local_group").WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec(`UPDATE intelligence_monitor_plans SET deleted_at=NULL,enabled=FALSE,next_run_at=NULL,fingerprint_next_run_at=NULL,local_api_key_id=CASE WHEN \$2 THEN NULL`).WithArgs(int64(7), source == "local_group").WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
 			result, err := (&upstreamCenterRepository{db: db}).RestoreStorage(context.Background(), service.UpstreamStorageRestoreInput{Kind: "intelligence", ID: 7})
 			require.NoError(t, err)

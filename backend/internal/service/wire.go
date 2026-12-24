@@ -1171,7 +1171,7 @@ func ProvideUpstreamCenterService(
 	return svc
 }
 
-// ProvideIntelligenceMonitorService starts artwork and candy monitoring.
+// ProvideIntelligenceMonitorService starts artwork and fingerprint monitoring.
 func ProvideIntelligenceMonitorService(repo IntelligenceMonitorRepository, encryptor SecretEncryptor, upstreamRepo UpstreamCenterRepository, groups GroupRepository, apiKeys *APIKeyService, finance *UpstreamFinanceService, cfg *config.Config, accounts AccountRepository, gateway *OpenAIGatewayService, concurrency *ConcurrencyService) *IntelligenceMonitorService {
 	svc := NewIntelligenceMonitorService(repo, encryptor, upstreamRepo, groups, apiKeys, finance, cfg)
 	svc.ConfigureOpenAIOAuth(accounts, gateway, concurrency)
