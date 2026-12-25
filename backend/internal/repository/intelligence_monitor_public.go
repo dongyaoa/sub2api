@@ -50,7 +50,7 @@ func (r *intelligenceMonitorRepository) SavePublicDisplay(ctx context.Context, c
 	}
 	defer func() { _ = tx.Rollback() }()
 	if len(cfg.PlanIDs) > 0 {
-		rows, e := tx.QueryContext(ctx, `SELECT p.id FROM intelligence_monitor_plans p JOIN groups g ON g.id=p.group_id WHERE p.id=ANY($1) AND p.source_type='local_group' AND p.deleted_at IS NULL AND g.deleted_at IS NULL AND g.status='active' FOR SHARE OF p,g`, pq.Array(cfg.PlanIDs))
+		rows, e := tx.QueryContext(ctx, `SELECT p.id FROM intelligence_monitor_plans p JOIN groups g ON g.id=p.group_id WHERE p.id=ANY($1) AND p.source_type='local_group' AND p.pelican_enabled AND p.deleted_at IS NULL AND g.deleted_at IS NULL AND g.status='active' FOR SHARE OF p,g`, pq.Array(cfg.PlanIDs))
 		if e != nil {
 			return e
 		}
@@ -85,7 +85,7 @@ func (r *intelligenceMonitorRepository) SavePublicDisplay(ctx context.Context, c
 
 // Current plan/group visibility and the historical group snapshot must both
 // match. Rebinding an admin plan must not publish its former group's artwork.
-const publicPelicanPlanFilter = `p.source_type='local_group' AND p.deleted_at IS NULL AND g.deleted_at IS NULL AND g.status='active' AND p.id=ANY($1) AND g.id=ANY($2)`
+const publicPelicanPlanFilter = `p.source_type='local_group' AND p.pelican_enabled AND p.deleted_at IS NULL AND g.deleted_at IS NULL AND g.status='active' AND p.id=ANY($1) AND g.id=ANY($2)`
 const publicPelicanRunFilter = `r.test_kind='pelican' AND r.source_type='local_group' AND r.source_snapshot->>'group_id'=p.group_id::text AND r.model=p.model`
 const publicPelicanRunColumns = `r.id,r.plan_id,r.status,r.model,r.reasoning_effort,r.created_at,r.started_at,r.finished_at,r.duration_ms,CASE WHEN r.status='failed' THEN '检测未完成，请稍后查看下一次结果。' ELSE '' END AS error`
 

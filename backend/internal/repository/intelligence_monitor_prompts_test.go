@@ -25,7 +25,7 @@ func TestIntelligencePromptsPostgresRoundTripAndCompletedPrompt(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
 	groupID := int64(8)
-	plan := &service.IntelligenceMonitorPlan{Name: "Prompt plan", SourceType: "local_group", GroupID: &groupID, APIMode: service.MonitorAPIModeResponses, IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 7, CustomPrompt: "default artwork prompt", ChannelPrompts: []service.IntelligenceChannelPrompt{{AccountID: 11, Prompt: "channel artwork prompt"}}}
+	plan := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: "Prompt plan", SourceType: "local_group", GroupID: &groupID, APIMode: service.MonitorAPIModeResponses, IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 7, CustomPrompt: "default artwork prompt", ChannelPrompts: []service.IntelligenceChannelPrompt{{AccountID: 11, Prompt: "channel artwork prompt"}}}
 	require.NoError(t, repo.SavePlan(ctx, plan))
 	read, err := repo.GetPlan(ctx, plan.ID)
 	require.NoError(t, err)

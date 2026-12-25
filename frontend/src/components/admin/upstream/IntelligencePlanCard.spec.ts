@@ -17,6 +17,56 @@ function render(value: IntelligencePlan, busy = false) {
 }
 
 describe('intelligence plan card result selection', () => {
+  it('keeps the model and rate together and avoids repeating the group and current model on fingerprint tiles', async () => {
+    const model = 'gpt-6.2-sol'
+    const latest = { ...run(100, 'failed'), model, test_kind: 'fingerprint' as const }
+    const value = plan({
+      source_type: 'upstream', model, name: 'Line A', source_name: 'Line A', group_note: 'Line A',
+      pelican_enabled: false, fingerprint_enabled: true, fingerprint_latest_run: latest,
+    })
+    const view = render(value)
+    await view.setProps({ fingerprintTile: true })
+    expect(view.classes()).toContain('fingerprint-tile')
+    const source = view.get('.plan-identity')
+    expect(source.text().match(/Line A/g)).toHaveLength(1)
+    expect(source.text()).toContain('GPT-6.2 Sol')
+    expect(source.text()).toContain('0.3×')
+    expect(view.get('[data-testid="fingerprint-latest"]').text()).not.toContain(model)
+    await view.setProps({ plan: { ...value, model: 'gpt-6.3-astra' } })
+    expect(view.get('[data-testid="fingerprint-latest"]').text()).toContain(model)
+    view.unmount()
+  })
+
+  it.each(['external', 'upstream', 'openai_oauth'] as const)('keeps only fingerprint actions and results for a %s standalone plan', async source_type => {
+    const artwork = run(90)
+    const fingerprint = { ...run(100), plan_id: 1, test_kind: 'fingerprint' as const, fingerprint: { verdict: 'match', reason: 'matched', valid_samples: 3 } as const }
+    const value = plan({
+      source_type, model: 'gpt-6.2-sol', enabled: true, pelican_enabled: false, fingerprint_enabled: true,
+      custom_prompt: 'old artwork prompt', latest_run: artwork, recent_runs: [artwork], next_run_at: new Date(Date.now() + 60000).toISOString(),
+      fingerprint_next_run_at: new Date(Date.now() + 120000).toISOString(), fingerprint_latest_run: fingerprint,
+    })
+    const view = render(value)
+    await view.setProps({ compact: true })
+    expect(view.text()).toContain('intelligenceMonitor.fingerprint.only')
+    expect(view.text()).toContain('GPT-6.2 Sol')
+    expect(view.find('[data-testid="oauth-account-status"]').exists()).toBe(source_type === 'openai_oauth')
+    expect(view.find('[data-testid="fingerprint-countdown"]').exists()).toBe(true)
+    expect(view.find('[data-testid="intelligence-schedule"], [data-testid="intelligence-custom-prompt"], .plan-works-heading, .plan-works-empty, .test-preview, .plan-interval').exists()).toBe(false)
+    expect(view.text()).not.toContain('intelligenceMonitor.run')
+    await view.get('[data-testid="fingerprint-run"]').trigger('click')
+    await view.get('[data-testid="fingerprint-latest"]').trigger('click')
+    await view.get('[aria-label="intelligenceMonitor.pause"]').trigger('click')
+    await view.get('[aria-label="intelligenceMonitor.edit"]').trigger('click')
+    expect(view.emitted('fingerprintSelect')).toEqual([[fingerprint]])
+    for (const action of ['toggle', 'edit', 'fingerprintRun']) expect(view.emitted(action)).toHaveLength(1)
+    expect(view.emitted('run')).toBeUndefined()
+    await view.setProps({ plan: { ...value, pelican_enabled: true } })
+    expect(view.find('.test-preview').exists()).toBe(true)
+    await view.setProps({ plan: { ...value, latest_run: null, recent_runs: [] } })
+    expect(view.find('.test-preview, .plan-works-empty').exists()).toBe(false)
+    view.unmount()
+  })
+
   it('keeps artwork playback DOM and history/fingerprint actions available when switching between dual and regular layouts', async () => {
     const completed = { ...run(91), html: '<svg></svg>' }
     const fingerprint = { ...run(100), plan_id: 1, test_kind: 'fingerprint' as const, fingerprint: { verdict: 'match', reason: 'matched', valid_samples: 3 } as const }
@@ -231,6 +281,18 @@ describe('intelligence plan card result selection', () => {
       view.unmount()
       vi.unstubAllGlobals()
     }
+  })
+
+  it.each(['succeeded', 'failed'] as const)('starts a %s artwork caption with its date and no latest label or status dot', status => {
+    const latest = { ...run(91, status), started_at: '2026-11-18T15:13:33Z' }
+    const view = render(plan({ recent_runs: [latest, run(89)], latest_run: latest }))
+    const [caption, earlier] = view.findAll('.plan-work-caption')
+    expect(caption.element.firstElementChild?.firstElementChild).toBe(caption.get('time').element)
+    expect(caption.get('time').attributes('datetime')).toBe(latest.started_at)
+    expect(caption.text()).not.toContain('intelligenceMonitor.latest')
+    expect(view.find('.plan-work-caption .rounded-full').exists()).toBe(false)
+    expect(earlier.text()).toContain('#89')
+    view.unmount()
   })
 
   it('places completed artwork duration at the right end of the model and reasoning row', () => {

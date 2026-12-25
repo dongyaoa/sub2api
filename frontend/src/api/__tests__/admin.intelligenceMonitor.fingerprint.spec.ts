@@ -5,6 +5,13 @@ import { intelligenceMonitorAPI } from '@/api/admin/intelligenceMonitor'
 beforeEach(() => { vi.resetAllMocks(); client.post.mockResolvedValue({ data: { id: 12, test_kind: 'fingerprint' } }); client.get.mockResolvedValue({ data: { items: [] } }) })
 
 describe('fingerprint API contract', () => {
+  it('saves an explicit fingerprint-only selection without triggering a manual run', async () => {
+    const settings = { pelican_enabled: false, fingerprint_enabled: true, enabled: true, fingerprint_interval_seconds: 300 }
+    client.put.mockResolvedValue({ data: { id: 4, ...settings } })
+    await expect(intelligenceMonitorAPI.update(4, settings)).resolves.toMatchObject(settings)
+    expect(client.put).toHaveBeenCalledWith('/admin/intelligence-monitors/plans/4', settings)
+    expect(client.post).not.toHaveBeenCalled()
+  })
   it('uses a separate explicit manual-run endpoint', async () => {
     await expect(intelligenceMonitorAPI.runFingerprint(4)).resolves.toEqual({ id: 12, test_kind: 'fingerprint' })
     expect(client.post).toHaveBeenCalledWith('/admin/intelligence-monitors/plans/4/fingerprint/run')

@@ -18,7 +18,7 @@ func TestIntelligenceModelsPostgresPersistenceAndMembership(t *testing.T) {
 			require.NoError(t, err)
 			newPlan := func(model string) *service.IntelligenceMonitorPlan {
 				id := int64(10)
-				plan := &service.IntelligenceMonitorPlan{Name: source + model, SourceType: source, Model: model, APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 7}
+				plan := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: source + model, SourceType: source, Model: model, APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 7}
 				switch source {
 				case "upstream":
 					plan.UpstreamTargetID = &id

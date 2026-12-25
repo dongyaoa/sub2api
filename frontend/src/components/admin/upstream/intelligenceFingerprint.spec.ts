@@ -62,6 +62,9 @@ describe('fingerprint record state', () => {
   it('polls running and imminent tests every second and leaves inactive schedules at five seconds', () => {
     const now = Date.parse('2026-09-27T12:00:00Z')
     const inSeconds = (seconds: number) => new Date(now + seconds * 1000).toISOString()
+    const solo = plan({ enabled: true, pelican_enabled: false, fingerprint_enabled: true, next_run_at: inSeconds(1), latest_run: run(9, { test_kind: 'pelican', status: 'running' }) })
+    expect(intelligenceRefreshInterval([solo], now)).toBe(5000)
+    expect(intelligenceRefreshInterval([{ ...solo, fingerprint_next_run_at: inSeconds(2) }], now)).toBe(1000)
     expect(intelligenceRefreshInterval([plan({ latest_run: run(1, { status: 'running' }) })], now)).toBe(1000)
     expect(intelligenceRefreshInterval([plan({ fingerprint_latest_run: run(2, { status: 'pending' }) })], now)).toBe(1000)
     expect(intelligenceRefreshInterval([plan({ enabled: true, next_run_at: inSeconds(5) })], now)).toBe(1000)

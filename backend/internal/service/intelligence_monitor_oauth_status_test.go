@@ -123,7 +123,7 @@ func TestIntelligenceOAuthCooldownSkipsBothSchedulesAndManualEnqueueThenRecovers
 	accounts.account.Extra = map[string]any{"codex_7d_used_percent": 100, "codex_7d_reset_at": reset.Format(time.RFC3339Nano)}
 	accountID := accounts.account.ID
 	repo := &intelligenceOAuthStatusRepository{intelligenceIndependentScheduleRepository: intelligenceIndependentScheduleRepository{
-		intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", AccountID: &accountID, Enabled: true, FingerprintEnabled: true, IntervalSeconds: 300, FingerprintIntervalSeconds: 180}},
+		intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, SourceType: "openai_oauth", AccountID: &accountID, Enabled: true, FingerprintEnabled: true, IntervalSeconds: 300, FingerprintIntervalSeconds: 180}},
 		artworkDue:                 []int64{3}, fingerprintDue: []int64{3},
 	}}
 	svc.repo = repo
@@ -198,7 +198,7 @@ func TestIntelligenceOAuthUnavailableAccountPausesWithoutRepeatedFailureRuns(t *
 				accounts.account.ParentAccountID = &parent
 			}
 			repo := &intelligenceOAuthStatusRepository{intelligenceIndependentScheduleRepository: intelligenceIndependentScheduleRepository{
-				intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", AccountID: &id, Enabled: true, FingerprintEnabled: true}},
+				intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, SourceType: "openai_oauth", AccountID: &id, Enabled: true, FingerprintEnabled: true}},
 				artworkDue:                 []int64{3}, fingerprintDue: []int64{3},
 			}}
 			svc.repo = repo
@@ -218,7 +218,7 @@ func TestIntelligenceOAuthCooldownCanBeManuallyPausedAndCannotBeEnabled(t *testi
 	reset := time.Now().Add(time.Hour)
 	accounts.account.Extra = map[string]any{"codex_7d_used_percent": 100, "codex_7d_reset_at": reset.Format(time.RFC3339Nano)}
 	id := accounts.account.ID
-	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "OAuth", SourceType: "openai_oauth", AccountID: &id, Enabled: true}}
+	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "OAuth", SourceType: "openai_oauth", AccountID: &id, Enabled: true}}
 	svc.repo = repo
 	enabled := false
 	plan, err := svc.SavePlan(context.Background(), 3, 1, IntelligenceMonitorInput{Enabled: &enabled})
@@ -278,7 +278,7 @@ func TestIntelligenceOAuthCooldownDefersOnlyUntilSoonerResetAndPropagatesStorage
 	id := accounts.account.ID
 	reset := time.Now().Add(3 * time.Second)
 	accounts.account.Extra = map[string]any{"codex_7d_used_percent": 100, "codex_7d_reset_at": reset.Format(time.RFC3339Nano)}
-	repo := &intelligenceOAuthStatusRepository{intelligenceIndependentScheduleRepository: intelligenceIndependentScheduleRepository{intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", AccountID: &id}}}}
+	repo := &intelligenceOAuthStatusRepository{intelligenceIndependentScheduleRepository: intelligenceIndependentScheduleRepository{intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, SourceType: "openai_oauth", AccountID: &id}}}}
 	svc.repo = repo
 	_, err := svc.Enqueue(context.Background(), 3)
 	require.ErrorIs(t, err, ErrIntelligenceOAuthCoolingDown)

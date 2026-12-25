@@ -34,6 +34,16 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); wrapper = undefined })
 
 describe('intelligence public display settings', () => {
+  it('excludes standalone fingerprint plans from the public gallery and select-all', async () => {
+    api.plans.mockResolvedValue({ items: [plan(1), { ...plan(2), pelican_enabled: false, fingerprint_enabled: true }, { ...plan(3), pelican_enabled: true, fingerprint_enabled: true }] })
+    const view = render(); await flushPromises()
+    expect(view.find(checkbox(2)).exists()).toBe(false)
+    expect(view.get(saveButton).attributes('disabled')).toBeDefined()
+    await view.get('[data-testid="public-display-select-all"]').trigger('click')
+    await view.get(saveButton).trigger('click'); await flushPromises()
+    expect(api.updatePublicDisplay).toHaveBeenCalledWith({ ...settings(), plan_ids: [1, 3] })
+  })
+
   it('toggles both models of a group without publishing a different group of the same name', async () => {
     api.plans.mockResolvedValue({ items: [plan(1), { ...plan(2), group_id: 1, model: 'gpt-6.2-sol' }, { ...plan(3), local_group_name: 'Visible group 1' }] })
     const view = render(); await flushPromises()

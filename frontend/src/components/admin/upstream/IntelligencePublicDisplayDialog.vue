@@ -144,7 +144,7 @@ async function load() {
     const [settings, result] = await Promise.all([intelligenceMonitorAPI.publicDisplay(controller.signal), intelligenceMonitorAPI.plans(controller.signal)])
     if (current !== generation || !props.show) return
     if (!responseValid(settings) || !Array.isArray(result.items)) throw new Error(t('intelligenceMonitor.publicDisplay.loadFailed'))
-    plans.value = result.items.filter(plan => plan.source_type === 'local_group' && plan.local_group_status === 'active' && Number.isSafeInteger(plan.id) && plan.id > 0)
+    plans.value = result.items.filter(plan => plan.pelican_enabled !== false && plan.source_type === 'local_group' && plan.local_group_status === 'active' && Number.isSafeInteger(plan.id) && plan.id > 0)
     Object.assign(form, { ...settings, hide_failed: settings.hide_failed === true, plan_ids: [...settings.plan_ids] })
     loaded.value = true
   } catch (error) {

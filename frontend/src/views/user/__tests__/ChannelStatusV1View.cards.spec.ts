@@ -80,19 +80,18 @@ function availabilityColor(percent: number) {
 }
 
 describe('channel monitor cards', () => {
-  it('hides the cache gauge and its notice without hiding availability or the timeline', async () => {
+  it('toggles the cache gauge without changing availability or adding a footer', async () => {
     publicSettings.channel_monitor_show_cache_rate = false
     const wrapper = await mountView([{ ...monitor, group_cache_rate: 0.78 }])
     expect(wrapper.find(cacheSelector).exists()).toBe(false)
     expect(wrapper.find(cacheMeterSelector).exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('channelStatus.cards.cacheAdjustment')
     expect(wrapper.text()).not.toContain('channelStatus.cards.endpointLatency')
     expect(wrapper.get(ringSelector).text()).toContain('99.37%')
     expect(wrapper.findAll(barSelector)).toHaveLength(45)
     publicSettings.channel_monitor_show_cache_rate = true
     await flushPromises()
     expect(wrapper.get(cacheSelector).text()).toBe('79.8%')
-    expect(wrapper.text()).toContain('channelStatus.cards.cacheAdjustment')
+    expect(wrapper.find('.monitor-layout > section:last-child').exists()).toBe(true)
   })
 
   it('uses one legacy card per monitor and keeps the period, order and detail ID on a layout switch', async () => {
@@ -115,7 +114,6 @@ describe('channel monitor cards', () => {
     expect(first.get('.monitor-availability-value').text()).toContain('99.37%')
     expect(first.findAll(barSelector)).toHaveLength(45)
     expect(wrapper.text()).toContain('channelStatus.groups.healthSummary')
-    expect(wrapper.text()).not.toContain('channelStatus.cards.cacheAdjustment')
     expect(wrapper.find(cacheSelector).exists()).toBe(false)
     expect(wrapper.find(ringSelector).exists()).toBe(false)
     await first.trigger('click')
@@ -219,7 +217,6 @@ describe('channel monitor cards', () => {
       '89.8%', '91.8%', '90.0%', '95.0%', '100.0%', '—', '—', '—',
     ])
     expect(items.map(item => item.group_cache_rate)).toEqual(rates)
-    expect(wrapper.text()).toContain('channelStatus.cards.cacheAdjustment')
   })
 
   it('distinguishes a zero cache rate from a missing sample, including after refresh', async () => {
@@ -232,7 +229,6 @@ describe('channel monitor cards', () => {
     await flushPromises()
     expect(wrapper.get(cacheSelector).text()).toBe('—')
     expect(wrapper.find(cacheMeterSelector).exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('channelStatus.cards.cacheAdjustment')
   })
 
   it('distinguishes a fully failed monitor from one without any checks', async () => {
@@ -305,7 +301,6 @@ describe('channel monitor cards', () => {
     expect(wrapper.text().match(/channelStatus\.groups\.perRequest/g)).toHaveLength(2)
     expect(wrapper.findAll(cacheSelector)).toHaveLength(2)
     expect(wrapper.findAll(cacheMeterSelector)).toHaveLength(1)
-    expect(wrapper.text()).toContain('channelStatus.cards.cacheAdjustment')
 
     for (const [index, card] of cards.entries()) {
       const limit = index < 2 ? 45 : 30
@@ -321,10 +316,9 @@ describe('channel monitor cards', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     await flushPromises()
     expect(wrapper.findAll(cacheSelector).map(value => value.text())).toEqual(['95.0%'])
-    expect(wrapper.text()).not.toContain('channelStatus.cards.cacheAdjustment')
   })
 
-  it('hides cache rates and adjustment notices for multi-model Gemini while retaining each model’s checks', async () => {
+  it('hides cache rates for multi-model Gemini while retaining each model’s checks', async () => {
     const extraCheck: MonitorTimelinePoint = {
       status: 'failed', latency_ms: null, ping_latency_ms: null, checked_at: '2026-09-19T00:59:45Z',
     }
@@ -347,7 +341,6 @@ describe('channel monitor cards', () => {
     })
     expect(wrapper.text()).toContain('channelStatus.groups.perRequest')
     expect(wrapper.text()).not.toContain('channelStatus.cards.cacheRate')
-    expect(wrapper.text()).not.toContain('channelStatus.cards.cacheAdjustment')
     expect(wrapper.find(cacheSelector).exists()).toBe(false)
     expect(wrapper.find(cacheMeterSelector).exists()).toBe(false)
     expect(cards[0].get(ringSelector).text()).toContain('99.37%')
@@ -375,7 +368,6 @@ describe('channel monitor cards', () => {
     ])
     expect(wrapper.find(cacheSelector).exists()).toBe(false)
     expect(wrapper.find(cacheMeterSelector).exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('channelStatus.cards.cacheAdjustment')
 
     await wrapper.findAllComponents(MonitorCard)[1].trigger('click')
     const dialog = wrapper.getComponent(MonitorDetailDialog)

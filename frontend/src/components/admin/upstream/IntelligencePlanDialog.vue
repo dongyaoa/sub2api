@@ -1,6 +1,28 @@
 <template>
   <BaseDialog :show="show" :title="t(plan ? 'intelligenceMonitor.edit' : oauthOnly ? 'intelligenceMonitor.oauth.add' : localOnly ? 'intelligenceMonitor.local.add' : 'intelligenceMonitor.add')" width="wide" :show-close-button="!saving" :close-on-escape="!saving" @close="close">
     <form id="intelligence-plan-form" class="space-y-5" :inert="saving" @submit.prevent="save">
+      <fieldset aria-describedby="intelligence-checks-hint">
+        <legend class="input-label">{{ t('intelligenceMonitor.form.checks') }}</legend>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div class="check-option" :class="{ 'check-selected': form.pelican_enabled }" data-testid="pelican-option">
+            <label for="intelligence-pelican-enabled" class="min-w-0 flex-1 cursor-pointer">
+              <span class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ t('intelligenceMonitor.local.pelican') }}</span>
+              <span id="intelligence-pelican-hint" class="mt-1 block text-xs leading-5 text-gray-500 dark:text-dark-300">{{ t('intelligenceMonitor.form.pelicanHint') }}</span>
+            </label>
+            <Toggle id="intelligence-pelican-enabled" v-model="form.pelican_enabled" :aria-label="t('intelligenceMonitor.local.pelican')" aria-describedby="intelligence-pelican-hint" />
+          </div>
+          <div class="check-option" :class="{ 'check-selected': form.fingerprint_enabled }" data-testid="fingerprint-option">
+            <label for="intelligence-fingerprint-enabled" class="min-w-0 flex-1 cursor-pointer">
+              <span class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ t('intelligenceMonitor.fingerprint.enabled') }}</span>
+              <span id="intelligence-fingerprint-hint" class="mt-1 block text-xs leading-5 text-gray-500 dark:text-dark-300">{{ t('intelligenceMonitor.fingerprint.enableHint') }}</span>
+            </label>
+            <Toggle id="intelligence-fingerprint-enabled" v-model="form.fingerprint_enabled" :aria-label="t('intelligenceMonitor.fingerprint.enabled')" aria-describedby="intelligence-fingerprint-hint" />
+          </div>
+        </div>
+        <p id="intelligence-checks-hint" class="mt-2 text-xs" :class="hasCheck ? 'text-gray-500 dark:text-dark-300' : 'text-rose-600 dark:text-rose-400'" :role="hasCheck ? undefined : 'alert'">
+          {{ t(hasCheck ? 'intelligenceMonitor.form.checksHint' : 'intelligenceMonitor.form.checkRequired') }}
+        </p>
+      </fieldset>
       <div v-if="localOnly"><IntelligenceLocalSource v-if="show" ref="localSource" :groups="groups" :groups-loading="groupsLoading" :group-id="form.group_id" :fixed-group-id="batchLocal ? initialLocalGroupId : null" :group-keys-only="batchLocal" :local-key-id="form.local_api_key_id" :saved-key-name="plan?.local_api_key_name" :saved-key-mask="plan?.api_key_masked" :managed-key-ids="managedKeyIds" @select="selectLocalSource"/><p v-if="groupError" role="alert" class="mt-1 text-xs text-rose-500">{{ groupError }}</p></div>
       <div class="rounded-xl border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-900/50">
         <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
@@ -80,14 +102,14 @@
         <div class="grid gap-4 sm:grid-cols-2"><div><label for="intelligence-endpoint" class="input-label">{{ t('intelligenceMonitor.form.endpoint') }}</label><input id="intelligence-endpoint" v-model="form.endpoint" class="input" type="url" placeholder="https://api.example.com" required/></div><div><label for="intelligence-key" class="input-label">{{ t('intelligenceMonitor.form.key') }}</label><input id="intelligence-key" v-model="form.api_key" class="input" type="password" autocomplete="new-password" :required="!plan || plan.source_type !== 'external'" :placeholder="plan?.source_type === 'external' ? t('intelligenceMonitor.form.keepKey') : 'sk-…'"/></div></div>
         <div class="grid gap-3 sm:grid-cols-3"><div><label for="intelligence-supplier-note" class="input-label">{{ t('intelligenceMonitor.form.supplierNote') }}</label><input id="intelligence-supplier-note" v-model="form.supplier_note" class="input" maxlength="200" :placeholder="t('intelligenceMonitor.form.supplierPlaceholder')"/></div><div><label for="intelligence-group-note" class="input-label">{{ t('intelligenceMonitor.form.groupNote') }}</label><input id="intelligence-group-note" v-model="form.group_note" class="input" maxlength="200" :placeholder="t('intelligenceMonitor.form.groupPlaceholder')"/></div><div><label for="intelligence-rate-note" class="input-label">{{ t('intelligenceMonitor.form.rateNote') }}</label><input id="intelligence-rate-note" v-model="form.rate_note" class="input" maxlength="200" :placeholder="t('intelligenceMonitor.form.ratePlaceholder')"/></div></div>
       </template>
-      <IntelligencePromptSettings v-if="form.source_type !== 'openai_oauth'" ref="promptSettings" v-model:custom-prompt="form.custom_prompt" v-model:channel-prompts="form.channel_prompts" :group-id="form.group_id" :allow-channels="form.source_type === 'local_group'" :disabled="saving" />
+      <IntelligencePromptSettings v-if="showPromptSettings" ref="promptSettings" v-model:custom-prompt="form.custom_prompt" v-model:channel-prompts="form.channel_prompts" :group-id="form.group_id" :allow-channels="form.source_type === 'local_group'" :disabled="saving" />
       <div class="grid gap-4" :class="!oauthOnly && 'sm:grid-cols-2'">
         <div v-if="!oauthOnly"><label for="intelligence-api-mode" class="input-label">{{ t('intelligenceMonitor.form.protocol') }}</label><Select id="intelligence-api-mode" v-model="form.api_mode" :options="protocolOptions" :disabled="saving || protocolOptions.length === 1" :searchable="false" :aria-label="t('intelligenceMonitor.form.protocol')"/></div>
         <fieldset><legend class="input-label">{{ t('intelligenceMonitor.form.timeout') }}</legend><div class="grid gap-2" :class="timeoutOptions.length > 3 ? 'grid-cols-2' : 'grid-cols-3'"><button v-for="seconds in timeoutOptions" :key="seconds" type="button" class="duration-choice" :class="form.timeout_seconds === seconds && 'duration-choice-selected'" :data-timeout="seconds" :aria-pressed="form.timeout_seconds === seconds" @click="form.timeout_seconds = seconds">{{ durationLabel(seconds) }}</button></div><p class="mt-2 text-xs leading-5 text-gray-500">{{ t('intelligenceMonitor.form.timeoutHint') }}</p></fieldset>
       </div>
       <div class="rounded-xl border border-gray-200 p-4 dark:border-dark-700">
         <div class="flex items-center justify-between gap-4"><div><label for="intelligence-enabled" class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ t('intelligenceMonitor.form.enabled') }}</label><p class="mt-1 text-xs leading-5 text-gray-500">{{ t('intelligenceMonitor.form.scheduleHint') }}</p></div><Toggle id="intelligence-enabled" v-model="form.enabled"/></div>
-        <fieldset v-if="form.enabled" class="mt-4">
+        <fieldset v-if="form.enabled && form.pelican_enabled" class="mt-4">
           <legend class="input-label">{{ t('intelligenceMonitor.form.interval') }}</legend>
           <div class="grid grid-cols-3 gap-2">
             <button v-for="seconds in intervals" :key="seconds" type="button" class="duration-choice"
@@ -99,18 +121,9 @@
             {{ t('intelligenceMonitor.form.legacyInterval', { interval: durationLabel(form.interval_seconds) }) }}
           </p>
         </fieldset>
-      </div>
-      <div class="rounded-xl border border-gray-200 p-4 dark:border-dark-700" data-testid="fingerprint-option">
-        <div class="flex items-center justify-between gap-4">
-          <div>
-            <label for="intelligence-fingerprint-enabled" class="text-sm font-medium text-gray-800 dark:text-gray-200">{{ t('intelligenceMonitor.fingerprint.enabled') }}</label>
-            <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-dark-300">{{ t('intelligenceMonitor.fingerprint.enableHint') }}</p>
-          </div>
-          <Toggle id="intelligence-fingerprint-enabled" v-model="form.fingerprint_enabled" />
-        </div>
-        <fieldset v-if="form.fingerprint_enabled" class="mt-4">
+        <fieldset v-if="form.enabled && form.fingerprint_enabled" class="mt-4">
           <legend class="input-label">{{ t('intelligenceMonitor.fingerprint.interval') }}</legend>
-          <div class="grid grid-cols-4 gap-2">
+          <div class="grid grid-cols-2 gap-2 min-[420px]:grid-cols-4">
             <button v-for="seconds in fingerprintIntervals" :key="seconds" type="button" class="duration-choice"
               :class="form.fingerprint_interval_seconds === seconds && 'duration-choice-selected'"
               :data-fingerprint-interval="seconds" :aria-pressed="form.fingerprint_interval_seconds === seconds"
@@ -120,11 +133,11 @@
         </fieldset>
       </div>
       <div><label for="intelligence-notes" class="input-label">{{ t('intelligenceMonitor.notes') }}</label><textarea id="intelligence-notes" v-model="form.notes" class="input min-h-[76px]" maxlength="2000" :placeholder="t('intelligenceMonitor.form.notesPlaceholder')"/></div>
-      <details v-if="form.source_type === 'openai_oauth'" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-900/50"><summary class="cursor-pointer text-xs font-medium text-gray-500">{{ t('intelligenceMonitor.prompt') }}</summary><p class="mt-2 text-xs leading-6 text-gray-600 dark:text-dark-300">{{ PELICAN_PROMPT }}</p></details>
+      <details v-if="form.pelican_enabled && form.source_type === 'openai_oauth'" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-900/50"><summary class="cursor-pointer text-xs font-medium text-gray-500">{{ t('intelligenceMonitor.prompt') }}</summary><p class="mt-2 text-xs leading-6 text-gray-600 dark:text-dark-300">{{ PELICAN_PROMPT }}</p></details>
       <p v-if="batchNotice" role="status" class="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">{{ batchNotice }}</p>
       <p v-if="error" role="alert" class="whitespace-pre-line rounded-lg bg-rose-50 p-3 text-sm text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">{{ error }}</p>
     </form>
-    <template #footer><div class="flex justify-end gap-3"><button type="button" class="btn btn-secondary" :disabled="saving" @click="close">{{ t('common.cancel') }}</button><button type="submit" form="intelligence-plan-form" class="btn btn-primary" :disabled="saving || Boolean(duplicateSource) || (batchLocal && !pendingModels.length) || (oauthOnly && (accountsLoading || !accountsReady || (lockedOAuth && Boolean(accountSelectionError))))">{{ saving ? t('intelligenceMonitor.form.saving') : batchLocal && pendingModels.length ? t('intelligenceMonitor.local.saveModels', { count: pendingModels.length }) : t('intelligenceMonitor.form.save') }}</button></div></template>
+    <template #footer><div class="flex justify-end gap-3"><button type="button" class="btn btn-secondary" :disabled="saving" @click="close">{{ t('common.cancel') }}</button><button type="submit" form="intelligence-plan-form" class="btn btn-primary" :disabled="saving || !hasCheck || Boolean(duplicateSource) || (batchLocal && !pendingModels.length) || (oauthOnly && (accountsLoading || !accountsReady || (lockedOAuth && Boolean(accountSelectionError))))">{{ saving ? t('intelligenceMonitor.form.saving') : batchLocal && pendingModels.length ? t('intelligenceMonitor.local.saveModels', { count: pendingModels.length }) : t('intelligenceMonitor.form.save') }}</button></div></template>
   </BaseDialog>
 </template>
 <script setup lang="ts">
@@ -171,8 +184,17 @@ const openAIModelOptions = PELICAN_MODELS.map(option => ({ ...option }))
 const effortOptions = PELICAN_REASONING_EFFORTS.map(value => ({ value, label: value }))
 const messagesOption = { value: 'messages', label: 'Anthropic Messages' }
 const openAIProtocolOptions = [{ value: 'responses', label: 'Responses' }, { value: 'chat_completions', label: 'Chat Completions' }]
-const defaults = (): IntelligencePlanInput & { model: string; fingerprint_enabled: boolean; fingerprint_interval_seconds: number } => ({ name:'',model:props.initialModel || PELICAN_MODEL,source_type:oauthOnly.value?'openai_oauth':localOnly.value?'local_group':'upstream',account_id:null,endpoint:'',api_key:'',upstream_target_id:null,group_id:null,local_api_key_id:null,supplier_note:'',group_note:'',rate_note:'',notes:'',custom_prompt:'',channel_prompts:[],api_mode:'responses',enabled:true,fingerprint_enabled:false,fingerprint_interval_seconds:180,interval_seconds:defaultInterval,timeout_seconds:600 })
+const defaults = (): IntelligencePlanInput & { model: string; pelican_enabled: boolean; fingerprint_enabled: boolean; interval_seconds: number; fingerprint_interval_seconds: number } => ({
+  name: '', model: props.initialModel || PELICAN_MODEL,
+  source_type: oauthOnly.value ? 'openai_oauth' : localOnly.value ? 'local_group' : 'upstream',
+  account_id: null, endpoint: '', api_key: '', upstream_target_id: null, group_id: null, local_api_key_id: null,
+  supplier_note: '', group_note: '', rate_note: '', notes: '', custom_prompt: '', channel_prompts: [], api_mode: 'responses',
+  enabled: true, pelican_enabled: true, fingerprint_enabled: false,
+  fingerprint_interval_seconds: 180, interval_seconds: defaultInterval, timeout_seconds: 600,
+})
 const form = reactive(defaults()), groups = ref<AdminGroup[]>([]), saving = ref(false), error = ref(''), groupError = ref(''), groupsLoading = ref(false)
+const hasCheck = computed(() => form.pelican_enabled || form.fingerprint_enabled)
+const showPromptSettings = computed(() => form.pelican_enabled && form.source_type !== 'openai_oauth')
 const localSelection = ref<string[]>([])
 const confirmedModels = ref<string[]>([])
 const batchNotice = ref('')
@@ -348,6 +370,7 @@ watch([() => props.show, () => props.upstreamTargetId, () => props.plan?.id, () 
   Object.assign(form, defaults(), props.plan ? { ...props.plan, api_key:'' } : {})
   form.model = props.plan?.model || form.model || PELICAN_MODEL
   form.reasoning_effort = props.plan?.reasoning_effort || DEFAULT_PELICAN_REASONING_EFFORT
+  form.pelican_enabled = props.plan?.pelican_enabled ?? true
   form.fingerprint_enabled = Boolean(props.plan?.fingerprint_enabled)
   form.fingerprint_interval_seconds = fingerprintIntervals.includes(props.plan?.fingerprint_interval_seconds ?? 180) ? props.plan?.fingerprint_interval_seconds ?? 180 : 180
   // Existing managed keys remain automatic; explicit administrator keys retain their binding.
@@ -386,7 +409,7 @@ watch([() => props.show, () => props.upstreamTargetId, () => props.plan?.id, () 
   finally { if (current === generation) groupsLoading.value = false }
 }, { immediate: true })
 async function save() {
-  if (saving.value) return
+  if (saving.value || !hasCheck.value) return
   error.value = ''
   if (duplicateSource.value || (batchLocal.value && !pendingModels.value.length)) return
   if (lockedUpstream.value) {
@@ -407,7 +430,7 @@ async function save() {
   }
   if (localOnly.value) form.source_type = 'local_group'
   if (form.source_type === 'local_group' && !localSource.value?.validate()) return
-  if (form.source_type !== 'openai_oauth' && !promptSettings.value?.validate()) return
+  if (showPromptSettings.value && !promptSettings.value?.validate()) return
   if (!oauthOnly.value && !form.name.trim()) { error.value=t('intelligenceMonitor.form.requiredName'); return }
   if ((oauthOnly.value && !form.account_id) || (form.source_type==='upstream' && !form.upstream_target_id) || (form.source_type==='local_group' && !form.group_id)) { error.value=t('intelligenceMonitor.form.requiredSource'); return }
   if (oauthOnly.value && (!selectedAccount.value || !eligibleAccount(selectedAccount.value))) {
@@ -420,9 +443,22 @@ async function save() {
     if (!form.api_key?.trim() && (!props.plan || props.plan.source_type !== 'external')) { error.value=t('intelligenceMonitor.form.requiredKey'); return }
   }
   saving.value=true
-  const input: IntelligencePlanInput = { name:oauthOnly.value?'':form.name.trim(),model:form.model,reasoning_effort:form.reasoning_effort,source_type:oauthOnly.value?'openai_oauth':form.source_type,account_id:oauthOnly.value?form.account_id:null,endpoint:form.source_type==='external' ? form.endpoint?.trim() : undefined,api_key:form.source_type==='external' ? form.api_key?.trim() || undefined : undefined,upstream_target_id:form.source_type==='upstream' ? form.upstream_target_id : null,group_id:form.source_type==='local_group' ? form.group_id : null,local_api_key_id:form.source_type==='local_group' ? form.local_api_key_id ?? null : undefined,supplier_note:form.supplier_note.trim(),group_note:form.group_note.trim(),rate_note:form.rate_note.trim(),notes:form.notes.trim(),api_mode:oauthOnly.value?'responses':form.api_mode,enabled:form.enabled,fingerprint_enabled:Boolean(form.fingerprint_enabled),fingerprint_interval_seconds:form.fingerprint_interval_seconds,interval_seconds:form.interval_seconds,timeout_seconds:form.timeout_seconds }
-  if (form.source_type !== 'openai_oauth') input.custom_prompt = form.custom_prompt?.trim() || ''
-  if (form.source_type === 'local_group') {
+  const input: IntelligencePlanInput = {
+    name: oauthOnly.value ? '' : form.name.trim(), model: form.model, reasoning_effort: form.reasoning_effort,
+    source_type: oauthOnly.value ? 'openai_oauth' : form.source_type, account_id: oauthOnly.value ? form.account_id : null,
+    endpoint: form.source_type === 'external' ? form.endpoint?.trim() : undefined,
+    api_key: form.source_type === 'external' ? form.api_key?.trim() || undefined : undefined,
+    upstream_target_id: form.source_type === 'upstream' ? form.upstream_target_id : null,
+    group_id: form.source_type === 'local_group' ? form.group_id : null,
+    local_api_key_id: form.source_type === 'local_group' ? form.local_api_key_id ?? null : undefined,
+    supplier_note: form.supplier_note.trim(), group_note: form.group_note.trim(), rate_note: form.rate_note.trim(), notes: form.notes.trim(),
+    api_mode: oauthOnly.value ? 'responses' : form.api_mode, enabled: form.enabled, timeout_seconds: form.timeout_seconds,
+    pelican_enabled: form.pelican_enabled, fingerprint_enabled: form.fingerprint_enabled,
+    fingerprint_interval_seconds: form.fingerprint_interval_seconds,
+  }
+  if (form.pelican_enabled) input.interval_seconds = form.interval_seconds
+  if (showPromptSettings.value) input.custom_prompt = form.custom_prompt?.trim() || ''
+  if (showPromptSettings.value && form.source_type === 'local_group') {
     input.channel_prompts = (form.channel_prompts || []).filter(item => item.prompt.trim()).map(item => ({ account_id: item.account_id, prompt: item.prompt.trim() }))
   }
   try {
@@ -490,6 +526,8 @@ function saveErrorLabel(err: unknown) {
     ? t('intelligenceMonitor.groupMonitor.alreadyExists')
     : code === 'INTELLIGENCE_LOCAL_PLAN_EXISTS'
     ? t('intelligenceMonitor.local.alreadyAdded')
+    : metadata?.field === 'pelican_enabled'
+    ? t('intelligenceMonitor.form.checkRequired')
     : metadata?.field === 'reasoning_effort'
     ? t('intelligenceMonitor.form.validEffort')
     : metadata?.field === 'custom_prompt'
@@ -505,6 +543,8 @@ function saveErrorLabel(err: unknown) {
 onBeforeUnmount(cancelLoading)
 </script>
 <style scoped>
+.check-option { @apply flex items-start justify-between gap-3 rounded-xl border border-gray-200 p-3.5 transition-colors dark:border-dark-700; }
+.check-selected { @apply border-primary-300 bg-primary-50/50 dark:border-primary-700 dark:bg-primary-500/10; }
 .duration-choice { @apply rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-xs font-medium text-gray-600 transition-colors hover:border-gray-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-300 dark:hover:border-dark-500; }
 .duration-choice-selected { @apply border-emerald-300 bg-emerald-50 text-emerald-800 hover:border-emerald-400 dark:border-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300; }
 .oauth-account-selected :deep(.select-trigger) { @apply border-emerald-300 bg-emerald-50 text-emerald-800 hover:border-emerald-400 focus:border-emerald-500 focus:ring-emerald-500/30 dark:border-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-200; }

@@ -84,7 +84,7 @@ func TestIntelligenceFingerprintSchedulerUsesIndependentDueQueries(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &intelligenceIndependentScheduleRepository{
-				intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "Schedule", SourceType: "external", Enabled: true, FingerprintEnabled: true, APIKeyEncrypted: "encrypted:secret"}},
+				intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "Schedule", SourceType: "external", Enabled: true, FingerprintEnabled: true, APIKeyEncrypted: "encrypted:secret"}},
 				artworkDue:                 tc.artworkDue, fingerprintDue: tc.fingerprintDue,
 			}
 			svc := NewIntelligenceMonitorService(repo, upstreamTestEncryptor{}, nil, nil, nil, nil, nil)
@@ -105,7 +105,7 @@ func TestIntelligenceFingerprintSchedulerUsesIndependentDueQueries(t *testing.T)
 }
 
 func TestIntelligenceFingerprintScheduledEnqueueRespectsGlobalPauseAndOptIn(t *testing.T) {
-	repo := &intelligenceIndependentScheduleRepository{intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "external", FingerprintEnabled: true, Enabled: false}}}
+	repo := &intelligenceIndependentScheduleRepository{intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, SourceType: "external", FingerprintEnabled: true, Enabled: false}}}
 	svc := NewIntelligenceMonitorService(repo, nil, nil, nil, nil, nil, nil)
 	for _, kind := range []string{IntelligenceMonitorTestPelican, IntelligenceMonitorTestFingerprint} {
 		_, err := svc.enqueueTest(context.Background(), 3, true, kind)

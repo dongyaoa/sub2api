@@ -109,9 +109,6 @@
           />
         </div>
       </section>
-      <p v-if="hasAdjustedRates" class="text-xs text-slate-500 dark:text-slate-400">
-        {{ t('channelStatus.cards.cacheAdjustment') }}
-      </p>
     </template>
   </div>
 </template>
@@ -124,7 +121,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { providerGradient, useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import {
-  groupMonitorItems, hasCacheRateAdjustment, modelAvailability, monitorCards, providerTintClass, summarizeMonitors,
+  groupMonitorItems, modelAvailability, monitorCards, providerTintClass, summarizeMonitors,
   MODEL_TIMELINE_LENGTH, type MonitorColumns,
 } from '@/utils/channelMonitorDisplay'
 import MonitorCard from './MonitorCard.vue'
@@ -176,9 +173,6 @@ const sections = computed<Section[]>(() => {
   }
   return [...regular, ...perRequest]
 })
-const hasAdjustedRates = computed(() => !props.legacy && props.showCacheRate && sections.value.some(
-  section => !section.perRequest && section.items.some(item => hasCacheRateAdjustment(item.group_cache_rate)),
-))
 const groups = computed(() => sections.value.map(section => ({
   ...section,
   stats: summarizeMonitors(section.items, props.now),

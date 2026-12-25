@@ -154,7 +154,7 @@ func TestIntelligenceOAuthSaveEnableAndExecutionRequireUsableAccount(t *testing.
 			_, err := svc.SavePlan(context.Background(), 0, 1, IntelligenceMonitorInput{SourceType: &source, AccountID: json.RawMessage(`55`)})
 			require.ErrorIs(t, err, ErrIntelligenceInvalid)
 			require.Nil(t, repo.saved)
-			repo.plan = &IntelligenceMonitorPlan{ID: 3, Name: "Existing", SourceType: source, AccountID: &accounts.account.ID, APIMode: MonitorAPIModeResponses, IntervalSeconds: 3600, TimeoutSeconds: 300}
+			repo.plan = &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "Existing", SourceType: source, AccountID: &accounts.account.ID, APIMode: MonitorAPIModeResponses, IntervalSeconds: 3600, TimeoutSeconds: 300}
 			notes := "Update existing plan"
 			_, err = svc.SavePlan(context.Background(), 3, 1, IntelligenceMonitorInput{Notes: &notes})
 			require.ErrorIs(t, err, ErrIntelligenceInvalid)
@@ -188,7 +188,7 @@ func TestIntelligenceOAuthEnableAcceptsRecoveredAccountAndPauseMissingAccount(t 
 	accounts.account.AutoPauseOnExpired = true
 	accounts.account.ExpiresAt = &future
 	id := accounts.account.ID
-	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "Existing", SourceType: "openai_oauth", AccountID: &id}}
+	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "Existing", SourceType: "openai_oauth", AccountID: &id}}
 	svc.repo = repo
 	enabled := true
 	plan, err := svc.SavePlan(context.Background(), 3, 1, IntelligenceMonitorInput{Enabled: &enabled})

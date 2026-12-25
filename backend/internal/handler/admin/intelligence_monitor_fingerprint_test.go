@@ -47,6 +47,7 @@ func TestIntelligenceFingerprintHandlerValidatesOptInAndNeverReturnsCredentials(
 	h := NewIntelligenceMonitorHandler(service.NewIntelligenceMonitorService(repo, nil, nil, nil, nil, nil, nil))
 	r := gin.New()
 	r.POST("/plans/:id/fingerprint/run", h.RunFingerprint)
+	r.POST("/plans/:id/run", h.Run)
 	for _, id := range []string{"0", "-1", "no"} {
 		out := httptest.NewRecorder()
 		r.ServeHTTP(out, httptest.NewRequest(http.MethodPost, "/plans/"+id+"/fingerprint/run", nil))
@@ -57,6 +58,10 @@ func TestIntelligenceFingerprintHandlerValidatesOptInAndNeverReturnsCredentials(
 	require.Equal(t, http.StatusBadRequest, out.Code)
 	require.Nil(t, repo.queued)
 	repo.enabled = true
+	out = httptest.NewRecorder()
+	r.ServeHTTP(out, httptest.NewRequest(http.MethodPost, "/plans/1/run", nil))
+	require.Equal(t, http.StatusBadRequest, out.Code, "fingerprint-only plans reject manual artwork")
+	require.Nil(t, repo.queued)
 	out = httptest.NewRecorder()
 	r.ServeHTTP(out, httptest.NewRequest(http.MethodPost, "/plans/1/fingerprint/run", nil))
 	require.Equal(t, http.StatusAccepted, out.Code)

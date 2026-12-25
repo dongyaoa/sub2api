@@ -593,7 +593,6 @@ export default {
       responseLatency: 'Response',
       endpointLatency: 'Endpoint',
       cacheRate: 'Cache',
-      cacheAdjustment: 'Cache rates cover the last 90 minutes, or 24 hours for groups with limited activity. Displayed rates include an extra 1.8 percentage points when the measured rate is below 90%.',
       uptime: 'Uptime',
       awaiting: 'Pending',
       availability: '{days}d uptime',

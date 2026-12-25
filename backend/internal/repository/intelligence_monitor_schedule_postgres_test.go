@@ -125,7 +125,7 @@ INSERT INTO api_keys(id,status) VALUES(11,'active'),(12,'active'),(13,'active'),
 	require.NoError(t, err)
 	newPlan := func(name string, keyID int64, borrowed bool) *service.IntelligenceMonitorPlan {
 		owner, group := int64(7), int64(9)
-		p := &service.IntelligenceMonitorPlan{Name: name, SourceType: "local_group", APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: owner, GroupID: &group, LocalAPIKeyID: &keyID, LocalKeyOwnerID: &owner, LocalAPIKeyBorrowed: borrowed}
+		p := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: name, SourceType: "local_group", APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: owner, GroupID: &group, LocalAPIKeyID: &keyID, LocalKeyOwnerID: &owner, LocalAPIKeyBorrowed: borrowed}
 		require.NoError(t, repo.SavePlan(ctx, p))
 		return p
 	}

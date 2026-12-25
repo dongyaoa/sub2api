@@ -60,7 +60,7 @@ func (r *intelligenceMonitorRepository) DeferOAuthMonitor(ctx context.Context, p
 	// Preserve the user's switch and interval. A short recheck also detects an
 	// administrator clearing the quota before the provider's original reset.
 	_, err := r.db.ExecContext(ctx, `UPDATE intelligence_monitor_plans SET
-next_run_at=CASE WHEN enabled AND next_run_at IS NOT NULL THEN GREATEST(next_run_at,$3) ELSE next_run_at END,
+next_run_at=CASE WHEN enabled AND pelican_enabled AND next_run_at IS NOT NULL THEN GREATEST(next_run_at,$3) ELSE next_run_at END,
 fingerprint_next_run_at=CASE WHEN enabled AND fingerprint_enabled AND fingerprint_next_run_at IS NOT NULL THEN GREATEST(fingerprint_next_run_at,$3) ELSE fingerprint_next_run_at END
 WHERE id=$1 AND (account_id=$2 OR ($2=0 AND account_id IS NULL)) AND source_type='openai_oauth' AND deleted_at IS NULL`, planID, accountID, until)
 	return err

@@ -32,10 +32,12 @@ func (intelligencePGEncryptor) Decrypt(cipher string) (string, error) {
 func intelligenceMonitorTestDB(t *testing.T, legacySchema ...bool) (*sql.DB, context.Context) {
 	t.Helper()
 	db, ctx := intelligenceMonitorBeforeFingerprintDB(t, legacySchema...)
-	migration, err := migrations.FS.ReadFile("294_intelligence_monitor_fingerprint.sql")
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, string(migration))
-	require.NoError(t, err)
+	for _, name := range []string{"294_intelligence_monitor_fingerprint.sql", "295_intelligence_monitor_pelican_enabled.sql"} {
+		migration, err := migrations.FS.ReadFile(name)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, string(migration))
+		require.NoError(t, err)
+	}
 	return db, ctx
 }
 
@@ -166,7 +168,7 @@ func TestIntelligenceMonitorPostgresCRUDAndRuns(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO api_keys(id,status)VALUES(44,'active')`)
 	require.NoError(t, err)
 	keyID, owner, groupID := int64(44), int64(7), int64(3)
-	local := &service.IntelligenceMonitorPlan{Name: "Local", SourceType: "local_group", GroupID: &groupID, LocalAPIKeyID: &keyID, LocalKeyOwnerID: &owner, APIMode: "responses", IntervalSeconds: 3600, TimeoutSeconds: 300, CreatedBy: owner}
+	local := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: "Local", SourceType: "local_group", GroupID: &groupID, LocalAPIKeyID: &keyID, LocalKeyOwnerID: &owner, APIMode: "responses", IntervalSeconds: 3600, TimeoutSeconds: 300, CreatedBy: owner}
 	require.NoError(t, repo.SavePlan(ctx, local))
 	require.NoError(t, repo.ArchivePlan(ctx, local.ID))
 	var status string
@@ -259,8 +261,8 @@ func TestIntelligenceMonitorPostgresCustomSecondIntervals(t *testing.T) {
 func TestIntelligenceMonitorPostgresRetainsOnlyTenTerminalRuns(t *testing.T) {
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
-	first := &service.IntelligenceMonitorPlan{Name: "first", SourceType: "external", APIMode: "responses", IntervalSeconds: 3600, TimeoutSeconds: 300, CreatedBy: 1}
-	second := &service.IntelligenceMonitorPlan{Name: "second", SourceType: "external", APIMode: "responses", IntervalSeconds: 3600, TimeoutSeconds: 300, CreatedBy: 1}
+	first := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: "first", SourceType: "external", APIMode: "responses", IntervalSeconds: 3600, TimeoutSeconds: 300, CreatedBy: 1}
+	second := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: "second", SourceType: "external", APIMode: "responses", IntervalSeconds: 3600, TimeoutSeconds: 300, CreatedBy: 1}
 	require.NoError(t, repo.SavePlan(ctx, first))
 	require.NoError(t, repo.SavePlan(ctx, second))
 	seed := func(planID int64, count int) {

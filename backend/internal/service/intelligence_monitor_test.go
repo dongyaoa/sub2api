@@ -68,7 +68,7 @@ func (r *intelligenceGalleryRepository) ListRuns(_ context.Context, q Intelligen
 	return &IntelligenceMonitorRunPage{Items: runs}, nil
 }
 func TestIntelligenceGalleryKeepsTenTerminalRunsAlongsideLiveStatus(t *testing.T) {
-	repo := &intelligenceGalleryRepository{intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "gallery", SourceType: "external"}}}
+	repo := &intelligenceGalleryRepository{intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "gallery", SourceType: "external"}}}
 	repo.runs = append(repo.runs, &IntelligenceMonitorRun{ID: 22, Status: "running"})
 	for id := int64(21); id >= 1; id-- {
 		status := "succeeded"
@@ -157,7 +157,7 @@ func TestIntelligenceFixedPromptAndReasoningRequest(t *testing.T) {
 }
 
 func TestIntelligenceQueueIsDurableBeforeGeneration(t *testing.T) {
-	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "External", SourceType: "external", Endpoint: "https://8.8.8.8", APIKeyEncrypted: "encrypted:secret", APIMode: "responses", TimeoutSeconds: 300, CreatedBy: 1}}
+	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "External", SourceType: "external", Endpoint: "https://8.8.8.8", APIKeyEncrypted: "encrypted:secret", APIMode: "responses", TimeoutSeconds: 300, CreatedBy: 1}}
 	svc := NewIntelligenceMonitorService(repo, upstreamTestEncryptor{}, nil, nil, nil, nil, nil)
 	svc.externalClient = &http.Client{Transport: upstreamModelsTransport(func(*http.Request) (*http.Response, error) { t.Fatal("enqueue must not call a model"); return nil, nil })}
 	run, err := svc.Enqueue(context.Background(), 3)
@@ -171,7 +171,7 @@ func TestIntelligenceQueueIsDurableBeforeGeneration(t *testing.T) {
 }
 
 func TestIntelligencePauseDoesNotNeedNetworkOrRegenerateKey(t *testing.T) {
-	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "Offline", SourceType: "external", Endpoint: "https://offline.invalid", APIKeyEncrypted: "encrypted:secret", Enabled: true}}
+	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "Offline", SourceType: "external", Endpoint: "https://offline.invalid", APIKeyEncrypted: "encrypted:secret", Enabled: true}}
 	svc := NewIntelligenceMonitorService(repo, upstreamTestEncryptor{}, nil, nil, nil, nil, nil)
 	enabled := false
 	_, err := svc.SavePlan(context.Background(), 3, 1, IntelligenceMonitorInput{Enabled: &enabled})
@@ -344,7 +344,7 @@ func TestIntelligenceRevokesDedicatedKeyOnArchiveAndSourceChange(t *testing.T) {
 			keyID, owner, groupID := int64(22), int64(1), int64(9)
 			keyRepo := &intelligenceKeyRepoStub{key: &APIKey{ID: keyID, UserID: owner, GroupID: &groupID, Key: "dedicated-key", Status: StatusActive}}
 			keys := &APIKeyService{apiKeyRepo: keyRepo}
-			repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "Local", SourceType: "local_group", LocalAPIKeyID: &keyID, LocalKeyOwnerID: &owner, GroupID: &groupID, IntervalSeconds: 3600, TimeoutSeconds: 300, APIMode: "responses"}}
+			repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "Local", SourceType: "local_group", LocalAPIKeyID: &keyID, LocalKeyOwnerID: &owner, GroupID: &groupID, IntervalSeconds: 3600, TimeoutSeconds: 300, APIMode: "responses"}}
 			svc := NewIntelligenceMonitorService(repo, upstreamTestEncryptor{}, nil, nil, keys, nil, nil)
 			if action == "archive" {
 				require.NoError(t, svc.DeletePlan(context.Background(), 3))

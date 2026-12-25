@@ -21,7 +21,7 @@ func (r *intelligenceUpstreamListStub) ListPlansForUpstream(_ context.Context, t
 	if r.empty {
 		return nil, nil
 	}
-	return []*IntelligenceMonitorPlan{{ID: 9, Name: "Selected group", SourceType: "upstream", UpstreamTargetID: &targetID}}, nil
+	return []*IntelligenceMonitorPlan{{PelicanEnabled: true, ID: 9, Name: "Selected group", SourceType: "upstream", UpstreamTargetID: &targetID}}, nil
 }
 
 func (r *intelligenceUpstreamListStub) LoadPlanListData(_ context.Context, ids []int64) (*IntelligenceMonitorPlanListData, error) {

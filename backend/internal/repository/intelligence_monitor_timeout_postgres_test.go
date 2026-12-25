@@ -63,7 +63,7 @@ func TestIntelligenceMonitorPostgresLeaseCoversFifteenMinuteGeneration(t *testin
 	db, ctx := intelligenceMonitorTestDB(t)
 	repo := &intelligenceMonitorRepository{db: db}
 	for i := range 3 {
-		plan := &service.IntelligenceMonitorPlan{Name: fmt.Sprintf("lease-%d", i), SourceType: "external", APIMode: "responses", IntervalSeconds: 3600, TimeoutSeconds: 900, CreatedBy: 1}
+		plan := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: fmt.Sprintf("lease-%d", i), SourceType: "external", APIMode: "responses", IntervalSeconds: 3600, TimeoutSeconds: 900, CreatedBy: 1}
 		require.NoError(t, repo.SavePlan(ctx, plan))
 		runTimeout := 900
 		if i == 2 {

@@ -338,13 +338,34 @@ describe('OAuth intelligence plan dialog', () => {
   it('defaults fingerprint off while preserving scheduled testing, then saves explicit opt-in', async () => {
     const view = render()
     await flushPromises()
+    expect(view.get('#intelligence-pelican-enabled').attributes('aria-checked')).toBe('true')
     expect(view.get('#intelligence-fingerprint-enabled').attributes('aria-checked')).toBe('false')
     expect(view.get('#intelligence-enabled').attributes('aria-checked')).toBe('true')
     expect(view.get('[data-testid="fingerprint-option"]').text()).toContain('intelligenceMonitor.fingerprint.enableHint')
     await selectOAuth(view)
     await view.get('#intelligence-fingerprint-enabled').trigger('click')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ fingerprint_enabled: true, enabled: true, source_type: 'openai_oauth' }))
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ pelican_enabled: true, fingerprint_enabled: true, enabled: true, source_type: 'openai_oauth' }))
+  })
+
+  it('requires at least one check and creates a manual fingerprint-only OAuth plan without pelican prompts', async () => {
+    const view = render({ oauthAccountId: 7 }); await flushPromises()
+    await view.get('#intelligence-pelican-enabled').trigger('click')
+    expect(view.get('[role="alert"]').text()).toBe('intelligenceMonitor.form.checkRequired')
+    expect(view.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    await view.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.create).not.toHaveBeenCalled()
+    await view.get('#intelligence-fingerprint-enabled').trigger('click')
+    expect(view.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+    expect(view.text()).not.toContain('Pelican animation')
+    expect(view.find('[data-interval]').exists()).toBe(false)
+    await view.get('[data-fingerprint-interval="900"]').trigger('click')
+    await view.get('#intelligence-enabled').trigger('click')
+    expect(view.find('[data-fingerprint-interval]').exists()).toBe(false)
+    await view.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      account_id: 7, enabled: false, pelican_enabled: false, fingerprint_enabled: true, fingerprint_interval_seconds: 900,
+    }))
   })
 
   it.each([undefined, false, true])('loads legacy or saved fingerprint setting %s and saves an explicit boolean', async fingerprint_enabled => {
@@ -352,7 +373,7 @@ describe('OAuth intelligence plan dialog', () => {
     expect(view.get('#intelligence-fingerprint-enabled').attributes('aria-checked')).toBe(String(Boolean(fingerprint_enabled)))
     if (fingerprint_enabled) await view.get('#intelligence-fingerprint-enabled').trigger('click')
     await view.get('form').trigger('submit'); await flushPromises()
-    expect(mocks.update).toHaveBeenCalledWith(3, expect.objectContaining({ fingerprint_enabled: false }))
+    expect(mocks.update).toHaveBeenCalledWith(3, expect.objectContaining({ pelican_enabled: true, fingerprint_enabled: false }))
   })
   it('requests active lite accounts and collapses the non-searchable selection before saving', async () => {
     mocks.accounts.mockResolvedValue(page(Array.from({ length: 7 }, (_, i) => oauthAccount(i + 1, i === 6 ? 'OAuth Seven' : `OAuth ${i + 1}`))))
@@ -554,6 +575,72 @@ describe('intelligence plan choices and interval validation', () => {
     { id: 1, name: 'North Relay', website: 'https://north.example', targets: [{ id: 11, name: 'Primary GPT', provider: 'openai', endpoint: 'https://north.example' }] },
     { id: 2, name: 'South Relay', website: 'https://south.example', targets: [{ id: 21, name: 'Backup GPT', provider: 'openai', endpoint: 'https://south.example' }] }
   ] } as UpstreamOverview
+
+  it('creates only fingerprint monitoring for a selected upstream model and ignores hidden prompt drafts', async () => {
+    const view = render({ oauthOnly: false, overview: upstreamOverview }); await flushPromises()
+    await selectOption(view, '#intelligence-upstream', 'Primary GPT')
+    await selectOption(view, '#intelligence-model', 'GPT-6.3 Astra')
+    await view.get('#intelligence-custom-prompt').setValue('Invalid draft\0')
+    await view.get('#intelligence-fingerprint-enabled').trigger('click')
+    await view.get('#intelligence-pelican-enabled').trigger('click')
+    expect(view.find('#intelligence-custom-prompt').exists()).toBe(false)
+    expect(view.find('[data-interval]').exists()).toBe(false)
+    await view.get('[data-fingerprint-interval="300"]').trigger('click')
+    await view.get('[data-timeout="900"]').trigger('click')
+    await view.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.create).toHaveBeenCalledTimes(1)
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      source_type: 'upstream', upstream_target_id: 11, model: 'gpt-6.3-astra', enabled: true, pelican_enabled: false,
+      fingerprint_enabled: true, fingerprint_interval_seconds: 300, timeout_seconds: 900,
+    }))
+    expect(mocks.create.mock.calls[0]![0]).not.toHaveProperty('interval_seconds')
+    expect(mocks.create.mock.calls[0]![0]).not.toHaveProperty('custom_prompt')
+    expect(mocks.create.mock.calls[0]![0]).not.toHaveProperty('channel_prompts')
+  })
+
+  it('does not load, validate or overwrite hidden channel overrides on a fingerprint-only local plan', async () => {
+    mocks.groups.mockResolvedValue([{ id: 5, name: 'Local GPT', platform: 'openai', rate_multiplier: 1 }])
+    const plan = savedPlan({
+      source_type: 'local_group', group_id: 5, account_id: null, custom_prompt: 'Saved animation',
+      channel_prompts: [{ account_id: 11, prompt: 'Saved channel' }],
+      pelican_enabled: false, fingerprint_enabled: true, fingerprint_interval_seconds: 600,
+    })
+    const view = render({ oauthOnly: false, localOnly: true, plan }); await flushPromises()
+    expect(view.get('#intelligence-pelican-enabled').attributes('aria-checked')).toBe('false')
+    expect(view.find('[data-testid="local-prompt-settings"]').exists()).toBe(false)
+    expect(view.find('[data-testid="legacy-interval"]').exists()).toBe(false)
+    expect(mocks.channels).not.toHaveBeenCalled()
+    await view.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.update).toHaveBeenCalledWith(plan.id, expect.objectContaining({
+      pelican_enabled: false, fingerprint_enabled: true, fingerprint_interval_seconds: 600,
+    }))
+    expect(mocks.update.mock.calls[0]![1]).not.toHaveProperty('interval_seconds')
+    expect(mocks.update.mock.calls[0]![1]).not.toHaveProperty('custom_prompt')
+    expect(mocks.update.mock.calls[0]![1]).not.toHaveProperty('channel_prompts')
+    await view.get('#intelligence-pelican-enabled').trigger('click'); await flushPromises()
+    expect(view.get<HTMLTextAreaElement>('#intelligence-custom-prompt').element.value).toBe('Saved animation')
+    expect(view.get<HTMLTextAreaElement>('#intelligence-channel-prompt-11').element.value).toBe('Saved channel')
+    expect(view.find('[data-testid="legacy-interval"]').exists()).toBe(true)
+    await view.setProps({ show: false })
+    await view.setProps({ show: true, plan: null }); await flushPromises()
+    expect(view.get('#intelligence-pelican-enabled').attributes('aria-checked')).toBe('true')
+    expect(view.get('#intelligence-fingerprint-enabled').attributes('aria-checked')).toBe('false')
+  })
+
+  it('applies the fingerprint-only choice to every selected local model', async () => {
+    mocks.groups.mockResolvedValue([{ id: 5, name: 'Local GPT', platform: 'openai', rate_multiplier: 1 }])
+    const view = render({ oauthOnly: false, localOnly: true, initialLocalGroupId: 5 }); await flushPromises()
+    await view.get('[data-local-model="gpt-6.2-sol"]').setValue(true)
+    await view.get('#intelligence-fingerprint-enabled').trigger('click')
+    await view.get('#intelligence-pelican-enabled').trigger('click')
+    await view.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.create).toHaveBeenCalledTimes(2)
+    for (const [input] of mocks.create.mock.calls) {
+      expect(input).toMatchObject({ pelican_enabled: false, fingerprint_enabled: true, group_id: 5 })
+      expect(input).not.toHaveProperty('custom_prompt')
+      expect(input).not.toHaveProperty('channel_prompts')
+    }
+  })
 
   it('locks new local plans to local groups, derives the name from an existing administrator key and never sends its raw secret', async () => {
     mocks.groups.mockResolvedValue([{ id: 5, name: 'My local group', platform: 'openai', rate_multiplier: 0.4 }])

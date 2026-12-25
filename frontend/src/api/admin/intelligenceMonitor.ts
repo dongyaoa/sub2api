@@ -47,10 +47,11 @@ export interface IntelligencePlanInput {
   channel_prompts?: IntelligenceChannelPrompt[]
   api_mode: 'responses' | 'chat_completions' | 'messages'
   enabled: boolean
+  pelican_enabled?: boolean
   fingerprint_enabled?: boolean
   fingerprint_interval_seconds?: number
   local_api_key_id?: number | null
-  interval_seconds: number
+  interval_seconds?: number
   timeout_seconds: number
 }
 export interface IntelligenceChannelPrompt {
@@ -106,6 +107,7 @@ export interface IntelligenceRun {
   raw_text?: string
 }
 export interface IntelligencePlan extends Omit<IntelligencePlanInput, 'api_key'> {
+  interval_seconds: number
   oauth_account_status?: {
     status: 'normal' | 'weekly_limited' | 'unavailable'
     monitoring_paused: boolean

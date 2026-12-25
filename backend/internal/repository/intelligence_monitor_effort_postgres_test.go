@@ -17,7 +17,7 @@ func TestIntelligencePlanEffortPostgresPersistsAndPreservesPublicHistory(t *test
 	legacy.ReasoningEffort = "max"
 	require.NoError(t, repo.SavePlan(ctx, legacy))
 	groupID := int64(1)
-	newPlan := &service.IntelligenceMonitorPlan{Name: "Another model", Model: "gpt-6.2-sol", SourceType: "local_group", GroupID: &groupID, APIMode: "responses", ReasoningEffort: "xhigh", CreatedBy: 1, IntervalSeconds: 300, TimeoutSeconds: 600}
+	newPlan := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: "Another model", Model: "gpt-6.2-sol", SourceType: "local_group", GroupID: &groupID, APIMode: "responses", ReasoningEffort: "xhigh", CreatedBy: 1, IntervalSeconds: 300, TimeoutSeconds: 600}
 	require.NoError(t, repo.SavePlan(ctx, newPlan))
 	cfg := service.DefaultIntelligencePublicDisplay()
 	cfg.Enabled, cfg.PlanIDs = true, []int64{legacy.ID, newPlan.ID}

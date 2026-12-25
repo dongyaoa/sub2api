@@ -27,12 +27,12 @@ func intelligenceDBError(err error) error {
 	return err
 }
 
-const intelligencePlanColumns = `id,name,source_type,endpoint,api_key_encrypted,upstream_target_id,group_id,local_api_key_id,local_key_owner_id,supplier_note,group_note,rate_note,notes,api_mode,enabled,interval_seconds,timeout_seconds,created_by,last_run_at,next_run_at,created_at,updated_at,account_id,fingerprint_enabled,fingerprint_interval_seconds,fingerprint_last_run_at,fingerprint_next_run_at,local_api_key_borrowed,model,custom_prompt,channel_prompts,reasoning_effort`
+const intelligencePlanColumns = `id,name,source_type,endpoint,api_key_encrypted,upstream_target_id,group_id,local_api_key_id,local_key_owner_id,supplier_note,group_note,rate_note,notes,api_mode,enabled,interval_seconds,timeout_seconds,created_by,last_run_at,next_run_at,created_at,updated_at,account_id,fingerprint_enabled,fingerprint_interval_seconds,fingerprint_last_run_at,fingerprint_next_run_at,local_api_key_borrowed,model,custom_prompt,channel_prompts,reasoning_effort,pelican_enabled`
 
 func scanIntelligencePlan(row upstreamScanner) (*service.IntelligenceMonitorPlan, error) {
 	p := new(service.IntelligenceMonitorPlan)
 	var channels []byte
-	err := row.Scan(&p.ID, &p.Name, &p.SourceType, &p.Endpoint, &p.APIKeyEncrypted, &p.UpstreamTargetID, &p.GroupID, &p.LocalAPIKeyID, &p.LocalKeyOwnerID, &p.SupplierNote, &p.GroupNote, &p.RateNote, &p.Notes, &p.APIMode, &p.Enabled, &p.IntervalSeconds, &p.TimeoutSeconds, &p.CreatedBy, &p.LastRunAt, &p.NextRunAt, &p.CreatedAt, &p.UpdatedAt, &p.AccountID, &p.FingerprintEnabled, &p.FingerprintIntervalSeconds, &p.FingerprintLastRunAt, &p.FingerprintNextRunAt, &p.LocalAPIKeyBorrowed, &p.Model, &p.CustomPrompt, &channels, &p.ReasoningEffort)
+	err := row.Scan(&p.ID, &p.Name, &p.SourceType, &p.Endpoint, &p.APIKeyEncrypted, &p.UpstreamTargetID, &p.GroupID, &p.LocalAPIKeyID, &p.LocalKeyOwnerID, &p.SupplierNote, &p.GroupNote, &p.RateNote, &p.Notes, &p.APIMode, &p.Enabled, &p.IntervalSeconds, &p.TimeoutSeconds, &p.CreatedBy, &p.LastRunAt, &p.NextRunAt, &p.CreatedAt, &p.UpdatedAt, &p.AccountID, &p.FingerprintEnabled, &p.FingerprintIntervalSeconds, &p.FingerprintLastRunAt, &p.FingerprintNextRunAt, &p.LocalAPIKeyBorrowed, &p.Model, &p.CustomPrompt, &channels, &p.ReasoningEffort, &p.PelicanEnabled)
 	if err != nil {
 		return nil, intelligenceDBError(err)
 	}
@@ -84,6 +84,9 @@ func (r *intelligenceMonitorRepository) GetPlan(ctx context.Context, id int64) (
 }
 
 func (r *intelligenceMonitorRepository) SavePlan(ctx context.Context, p *service.IntelligenceMonitorPlan) error {
+	if !p.PelicanEnabled && !p.FingerprintEnabled {
+		return service.ErrIntelligenceInvalid
+	}
 	if p.Model == "" {
 		p.Model = service.IntelligenceMonitorModel
 	}
@@ -125,15 +128,15 @@ func (r *intelligenceMonitorRepository) SavePlan(ctx context.Context, p *service
 	if p.ID > 0 {
 		var busy bool
 		var oldKeyID *int64
-		var oldBorrowed bool
-		err = tx.QueryRowContext(ctx, `SELECT local_api_key_id,source_type,upstream_target_id,local_api_key_borrowed,account_id,model,group_id FROM intelligence_monitor_plans WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, p.ID).Scan(&oldKeyID, &oldSource, &oldTargetID, &oldBorrowed, &oldAccountID, &oldModel, &oldGroupID)
+		var oldBorrowed, oldPelican, oldFingerprint bool
+		err = tx.QueryRowContext(ctx, `SELECT local_api_key_id,source_type,upstream_target_id,local_api_key_borrowed,account_id,model,group_id,pelican_enabled,fingerprint_enabled FROM intelligence_monitor_plans WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, p.ID).Scan(&oldKeyID, &oldSource, &oldTargetID, &oldBorrowed, &oldAccountID, &oldModel, &oldGroupID, &oldPelican, &oldFingerprint)
 		if err != nil {
 			return intelligenceDBError(err)
 		}
 		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM intelligence_monitor_runs WHERE plan_id=$1 AND status IN ('pending','running'))`, p.ID).Scan(&busy); err != nil {
 			return err
 		}
-		if busy && !p.AllowWhileBusy {
+		if busy && (!p.AllowWhileBusy || oldPelican != p.PelicanEnabled || oldFingerprint != p.FingerprintEnabled) {
 			return service.ErrIntelligenceBusy
 		}
 		if !oldBorrowed && oldKeyID != nil && (p.LocalAPIKeyID == nil || *oldKeyID != *p.LocalAPIKeyID) {
@@ -180,14 +183,14 @@ func (r *intelligenceMonitorRepository) SavePlan(ctx context.Context, p *service
 	}
 	args := []any{p.Name, p.SourceType, p.Endpoint, p.APIKeyEncrypted, p.UpstreamTargetID, p.GroupID, p.LocalAPIKeyID, p.LocalKeyOwnerID, p.SupplierNote, p.GroupNote, p.RateNote, p.Notes, p.APIMode, p.Enabled, p.IntervalSeconds, p.TimeoutSeconds, p.CreatedBy}
 	if p.ID == 0 {
-		args = append(args, p.AccountID, p.FingerprintEnabled, p.FingerprintIntervalSeconds, p.LocalAPIKeyBorrowed, p.Model, p.CustomPrompt, string(channelPrompts), p.ReasoningEffort)
-		err = tx.QueryRowContext(ctx, `INSERT INTO intelligence_monitor_plans(name,source_type,endpoint,api_key_encrypted,upstream_target_id,group_id,local_api_key_id,local_key_owner_id,supplier_note,group_note,rate_note,notes,api_mode,enabled,interval_seconds,timeout_seconds,created_by,account_id,fingerprint_enabled,fingerprint_interval_seconds,local_api_key_borrowed,model,custom_prompt,channel_prompts,reasoning_effort,next_run_at,fingerprint_next_run_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::jsonb,$25,CASE WHEN $14 THEN NOW() ELSE NULL END,CASE WHEN $14 AND $19 THEN NOW() ELSE NULL END) RETURNING id,created_at,updated_at,next_run_at,fingerprint_next_run_at`, args...).Scan(&p.ID, &p.CreatedAt, &p.UpdatedAt, &p.NextRunAt, &p.FingerprintNextRunAt)
+		args = append(args, p.AccountID, p.FingerprintEnabled, p.FingerprintIntervalSeconds, p.LocalAPIKeyBorrowed, p.Model, p.CustomPrompt, string(channelPrompts), p.ReasoningEffort, p.PelicanEnabled)
+		err = tx.QueryRowContext(ctx, `INSERT INTO intelligence_monitor_plans(name,source_type,endpoint,api_key_encrypted,upstream_target_id,group_id,local_api_key_id,local_key_owner_id,supplier_note,group_note,rate_note,notes,api_mode,enabled,interval_seconds,timeout_seconds,created_by,account_id,fingerprint_enabled,fingerprint_interval_seconds,local_api_key_borrowed,model,custom_prompt,channel_prompts,reasoning_effort,pelican_enabled,next_run_at,fingerprint_next_run_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::jsonb,$25,$26,CASE WHEN $14 AND $26 THEN NOW() ELSE NULL END,CASE WHEN $14 AND $19 THEN NOW() ELSE NULL END) RETURNING id,created_at,updated_at,next_run_at,fingerprint_next_run_at`, args...).Scan(&p.ID, &p.CreatedAt, &p.UpdatedAt, &p.NextRunAt, &p.FingerprintNextRunAt)
 	} else {
 		// created_by is immutable and therefore is not an UPDATE argument. Keep
 		// placeholders contiguous: PostgreSQL cannot infer an unused $17 type.
-		args = append(args[:16], p.AccountID, p.FingerprintEnabled, p.FingerprintIntervalSeconds, p.LocalAPIKeyBorrowed, p.ID, p.UpdatedAt, p.Model, p.CustomPrompt, string(channelPrompts), p.ReasoningEffort)
-		err = tx.QueryRowContext(ctx, `UPDATE intelligence_monitor_plans p SET name=$1,source_type=$2,endpoint=$3,api_key_encrypted=$4,upstream_target_id=$5,group_id=$6,local_api_key_id=$7,local_key_owner_id=$8,supplier_note=$9,group_note=$10,rate_note=$11,notes=$12,api_mode=$13,enabled=$14,interval_seconds=$15,timeout_seconds=$16,account_id=$17,fingerprint_enabled=$18,fingerprint_interval_seconds=$19,local_api_key_borrowed=$20,model=$23,custom_prompt=$24,channel_prompts=$25::jsonb,reasoning_effort=$26,
-next_run_at=CASE WHEN NOT $14 OR EXISTS(SELECT 1 FROM intelligence_monitor_runs r WHERE r.plan_id=p.id AND r.test_kind='pelican' AND r.status IN ('pending','running')) THEN NULL WHEN NOT enabled THEN NOW() WHEN interval_seconds<>$15 THEN NOW()+make_interval(secs=>$15) ELSE COALESCE(next_run_at,NOW()) END,
+		args = append(args[:16], p.AccountID, p.FingerprintEnabled, p.FingerprintIntervalSeconds, p.LocalAPIKeyBorrowed, p.ID, p.UpdatedAt, p.Model, p.CustomPrompt, string(channelPrompts), p.ReasoningEffort, p.PelicanEnabled)
+		err = tx.QueryRowContext(ctx, `UPDATE intelligence_monitor_plans p SET name=$1,source_type=$2,endpoint=$3,api_key_encrypted=$4,upstream_target_id=$5,group_id=$6,local_api_key_id=$7,local_key_owner_id=$8,supplier_note=$9,group_note=$10,rate_note=$11,notes=$12,api_mode=$13,enabled=$14,interval_seconds=$15,timeout_seconds=$16,account_id=$17,fingerprint_enabled=$18,fingerprint_interval_seconds=$19,local_api_key_borrowed=$20,model=$23,custom_prompt=$24,channel_prompts=$25::jsonb,reasoning_effort=$26,pelican_enabled=$27,
+next_run_at=CASE WHEN NOT $14 OR NOT $27 OR EXISTS(SELECT 1 FROM intelligence_monitor_runs r WHERE r.plan_id=p.id AND r.test_kind='pelican' AND r.status IN ('pending','running')) THEN NULL WHEN NOT enabled OR NOT pelican_enabled THEN NOW() WHEN interval_seconds<>$15 THEN NOW()+make_interval(secs=>$15) ELSE COALESCE(next_run_at,NOW()) END,
 fingerprint_next_run_at=CASE WHEN NOT $14 OR NOT $18 OR EXISTS(SELECT 1 FROM intelligence_monitor_runs r WHERE r.plan_id=p.id AND r.test_kind='fingerprint' AND r.status IN ('pending','running')) THEN NULL WHEN NOT enabled OR NOT fingerprint_enabled THEN NOW() WHEN fingerprint_interval_seconds<>$19 THEN NOW()+make_interval(secs=>$19) ELSE COALESCE(fingerprint_next_run_at,NOW()) END,
 sort_order=CASE WHEN (source_type='openai_oauth') IS DISTINCT FROM ($2::varchar='openai_oauth') THEN NULL ELSE sort_order END,updated_at=clock_timestamp() WHERE id=$21 AND updated_at=$22 AND deleted_at IS NULL RETURNING updated_at,next_run_at,fingerprint_next_run_at`, args...).Scan(&p.UpdatedAt, &p.NextRunAt, &p.FingerprintNextRunAt)
 	}
@@ -311,11 +314,11 @@ func (r *intelligenceMonitorRepository) Enqueue(ctx context.Context, run *servic
 	}
 	defer func() { _ = tx.Rollback() }()
 	var found int64
-	var fingerprintEnabled bool
-	if err = tx.QueryRowContext(ctx, `SELECT id,fingerprint_enabled FROM intelligence_monitor_plans WHERE id=$1 AND updated_at=$3 AND deleted_at IS NULL AND (NOT $2 OR (enabled AND CASE WHEN $4='fingerprint' THEN fingerprint_enabled AND fingerprint_next_run_at<=NOW() ELSE next_run_at<=NOW() END)) FOR UPDATE`, run.PlanID, scheduled, run.PlanUpdatedAt, kind).Scan(&found, &fingerprintEnabled); err != nil {
+	var testEnabled bool
+	if err = tx.QueryRowContext(ctx, `SELECT id,CASE WHEN $4='fingerprint' THEN fingerprint_enabled ELSE pelican_enabled END FROM intelligence_monitor_plans WHERE id=$1 AND updated_at=$3 AND deleted_at IS NULL AND (NOT $2 OR (enabled AND CASE WHEN $4='fingerprint' THEN fingerprint_enabled AND fingerprint_next_run_at<=NOW() ELSE pelican_enabled AND next_run_at<=NOW() END)) FOR UPDATE`, run.PlanID, scheduled, run.PlanUpdatedAt, kind).Scan(&found, &testEnabled); err != nil {
 		return intelligenceDBError(err)
 	}
-	if kind == service.IntelligenceMonitorTestFingerprint && !fingerprintEnabled {
+	if !testEnabled {
 		return service.ErrIntelligenceInvalid
 	}
 	if scheduled {
@@ -357,7 +360,7 @@ func (r *intelligenceMonitorRepository) DueFingerprintPlanIDs(ctx context.Contex
 }
 func (r *intelligenceMonitorRepository) duePlanIDs(ctx context.Context, limit int, kind string) ([]int64, error) {
 	schedule := "next_run_at"
-	where := ""
+	where := " AND pelican_enabled"
 	if kind == service.IntelligenceMonitorTestFingerprint {
 		schedule, where = "fingerprint_next_run_at", " AND fingerprint_enabled"
 	}

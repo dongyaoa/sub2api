@@ -189,7 +189,7 @@ func TestIntelligencePromptsNonLocalValidationAndFallback(t *testing.T) {
 	svc := &IntelligenceMonitorService{}
 	for _, source := range []string{"upstream", "external"} {
 		for _, prompt := range []string{strings.Repeat("鹈", 8001), "draw\x00pelican", string([]byte{0xff})} {
-			plan := &IntelligenceMonitorPlan{SourceType: source}
+			plan := &IntelligenceMonitorPlan{PelicanEnabled: true, SourceType: source}
 			err := svc.configureIntelligencePrompts(context.Background(), plan, nil, IntelligenceMonitorInput{CustomPrompt: &prompt})
 			require.ErrorIs(t, err, ErrIntelligenceInvalid)
 			_, _, valid := intelligenceTestRequestDefinition(&IntelligenceMonitorRun{SourceType: source, Prompt: prompt})

@@ -15,7 +15,7 @@ vi.mock('@/stores/app', () => ({ useAppStore: () => mocks }))
 vi.mock('@/api/admin/intelligenceMonitor', () => ({ intelligenceMonitorAPI: mocks, PELICAN_MODEL: 'gpt-6-astra', PELICAN_REASONING: 'high' }))
 vi.mock('@/api/admin/upstreamCenter', () => ({ upstreamCenterAPI: { purge: mocks.purge } }))
 vi.mock('./IntelligencePlanCard.vue', () => ({ default: {
-  name: 'IntelligencePlanCard', props: ['plan', 'overview', 'busy', 'visible', 'compact', 'previewLimit'], emits: ['run', 'fingerprintRun', 'fingerprintSelect', 'toggle', 'edit', 'history', 'archive'],
+  name: 'IntelligencePlanCard', props: ['plan', 'overview', 'busy', 'visible', 'compact', 'previewLimit', 'fingerprintTile'], emits: ['run', 'fingerprintRun', 'fingerprintSelect', 'toggle', 'edit', 'history', 'archive'],
   setup(props: { visible: boolean }) {
     const panelActive = inject(intelligencePanelActiveKey, ref(true))
     const active = computed(() => panelActive.value && props.visible)
@@ -69,6 +69,20 @@ beforeEach(() => {
 })
 
 describe('embedded account upstream intelligence monitor', () => {
+  it.each([true, false])('protects a fingerprint-only target in the account and group dialogs (embedded %s)', async embedded => {
+    mocks.plans.mockResolvedValue({ items: [plan(1, { pelican_enabled: false, fingerprint_enabled: true })] })
+    mocks.runFingerprint.mockResolvedValueOnce({ id: 1, test_kind: 'fingerprint', status: 'pending' })
+    const view = render({ embedded }); await flushPromises()
+    expect(view.text()).not.toContain('intelligenceMonitor.local.pelican')
+    expect(view.text()).not.toContain('intelligenceMonitor.dialogPreviewHint')
+    const card = cards(view)[0]!
+    card.vm.$emit('run'); card.vm.$emit('history'); await flushPromises()
+    expect(mocks.run).not.toHaveBeenCalled()
+    expect(view.find('[data-testid="plan-history"]').exists()).toBe(false)
+    card.vm.$emit('fingerprintRun'); await flushPromises()
+    expect(mocks.runFingerprint).toHaveBeenCalledWith(1)
+  })
+
   it('keeps both account-embedded model plans at their normal card size', async () => {
     mocks.plans.mockResolvedValue({ items: [plan(1, { model: 'gpt-6-astra' }), plan(2, { model: 'gpt-6.1-sol' })] })
     const view = render({ embedded: true }); await flushPromises()
@@ -76,6 +90,14 @@ describe('embedded account upstream intelligence monitor', () => {
     expect(cards(view).every(card => card.props('compact') === false)).toBe(true)
     expect(cards(view).map(card => card.props('previewLimit'))).toEqual([5, 5])
     expect(view.findComponent({ name: 'BaseDialog' }).exists()).toBe(false)
+  })
+
+  it('leaves scrolling and card layout to the account dialog for embedded fingerprint plans', async () => {
+    const items = [1, 2].map(id => plan(id, { pelican_enabled: false, fingerprint_enabled: true }))
+    mocks.plans.mockResolvedValue({ items })
+    const view = render({ embedded: true }); await flushPromises()
+    expect(cards(view).map(card => card.props('fingerprintTile'))).toEqual([false, false])
+    expect(view.get('[data-testid="group-intelligence-viewport"]').classes()).not.toContain('overflow-y-auto')
   })
 
   it('uses the existing target plan data in a section without another modal or duplicate refresh control', async () => {
@@ -205,7 +227,7 @@ describe('upstream group intelligence dialog', () => {
     expect(cards(view)[0]!.element).toBe(originalCards[0])
   })
 
-  it('expands for three or more tasks and preserves artwork when the count changes', async () => {
+  it('keeps the original dialog width and preserves artwork when the plan count changes', async () => {
     const items = [plan(1), plan(2), plan(3), plan(4)]
     mocks.plans.mockResolvedValue({ items: items.slice(0, 2) })
     const view = render(); await flushPromises()
@@ -214,7 +236,7 @@ describe('upstream group intelligence dialog', () => {
       mocks.plans.mockResolvedValue({ items: items.slice(0, count) })
       await refresh(view); await flushPromises()
       expect(cards(view)).toHaveLength(count)
-      expect(view.getComponent({ name: 'BaseDialog' }).props('width')).toBe(count > 2 ? 'full' : 'extra-wide')
+      expect(view.getComponent({ name: 'BaseDialog' }).props('width')).toBe('extra-wide')
       expect(cards(view).every(card => card.props('compact'))).toBe(true)
       expect(cards(view)[0]!.element).toBe(first)
     }
@@ -279,27 +301,33 @@ describe('upstream group intelligence dialog', () => {
     expect(mocks.run).not.toHaveBeenCalled()
   })
 
-  it('offers the remaining GPT models until each has a plan', async () => {
-    mocks.plans.mockResolvedValue({ items: [plan(1, { model: 'gpt-6-astra' })] })
+  it.each([true, false])('keeps the dialog width and tiles only multiple fingerprint-only plans (first plan includes artwork: %s)', async pelican => {
+    const items = [plan(1, { model: 'gpt-6-astra', pelican_enabled: pelican, fingerprint_enabled: true })]
+    mocks.plans.mockResolvedValue({ items: [...items] })
     const view = render(); await flushPromises()
     expect(cards(view)[0]!.props('compact')).toBe(false)
-    await view.get('[data-testid="group-intelligence-add-model"]').trigger('click')
-    const editor = view.getComponent({ name: 'IntelligencePlanDialog' })
-    expect(editor.props('initialModel')).toBe('gpt-6.1-sol')
-    expect(editor.props('monitoredPlans')).toHaveLength(1)
-    mocks.plans.mockResolvedValue({ items: [plan(1, { model: 'gpt-6-astra' }), plan(2, { model: 'gpt-6.1-sol' })] })
-    editor.vm.$emit('saved', plan(2, { model: 'gpt-6.1-sol' })); await flushPromises()
-    expect(cards(view)).toHaveLength(2)
-    expect(cards(view).map(card => card.props('compact'))).toEqual([true, true])
-    const items = [plan(1, { model: 'gpt-6-astra' }), plan(2, { model: 'gpt-6.1-sol' })]
-    for (const model of ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra']) {
+    expect(cards(view)[0]!.props('fingerprintTile')).toBe(false)
+    const viewport = view.get('[data-testid="group-intelligence-viewport"]')
+    expect(viewport.classes()).toEqual(expect.arrayContaining(['flex-auto', 'overflow-y-auto']))
+    expect(view.getComponent({ name: 'BaseDialog' }).props('width')).toBe('extra-wide')
+    for (const model of ['gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra']) {
+      const retained = cards(view).map(card => card.element)
       await view.get('[data-testid="group-intelligence-add-model"]').trigger('click')
       const nextEditor = view.getComponent({ name: 'IntelligencePlanDialog' })
       expect(nextEditor.props('initialModel')).toBe(model)
-      const nextPlan = plan(items.length + 1, { model })
+      expect(nextEditor.props('monitoredPlans')).toHaveLength(items.length)
+      const nextPlan = plan(items.length + 1, { model, pelican_enabled: false, fingerprint_enabled: true })
       items.push(nextPlan)
       mocks.plans.mockResolvedValue({ items: [...items] })
       nextEditor.vm.$emit('saved', nextPlan); await flushPromises()
+      expect(view.getComponent({ name: 'BaseDialog' }).props('width')).toBe('extra-wide')
+      expect(view.get('[data-testid="group-intelligence-viewport"]').element).toBe(viewport.element)
+      const current = cards(view)
+      expect(current.map(card => card.props('plan').id)).toEqual(items.map(item => item.id))
+      retained.forEach((element, index) => expect(current[index]!.element).toBe(element))
+      const multiple = pelican ? items.length >= 3 : items.length >= 2
+      expect(current.map(card => card.props('fingerprintTile'))).toEqual(items.map(item => multiple && !item.pelican_enabled))
+      expect(current.every(card => card.props('compact'))).toBe(true)
     }
     expect(view.find('[data-testid="group-intelligence-add-model"]').exists()).toBe(false)
   })

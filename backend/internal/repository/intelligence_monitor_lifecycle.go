@@ -80,7 +80,7 @@ func (r *intelligenceMonitorRepository) SetPlansEnabled(ctx context.Context, ena
 	// scheduler rechecks source validity and weekly quota before enqueue.
 	result, err := tx.ExecContext(ctx, `WITH locked AS MATERIALIZED (SELECT id FROM intelligence_monitor_plans WHERE deleted_at IS NULL ORDER BY id FOR UPDATE)
 UPDATE intelligence_monitor_plans p SET enabled=$1,
-next_run_at=CASE WHEN NOT $1 OR EXISTS(SELECT 1 FROM intelligence_monitor_runs r WHERE r.plan_id=p.id AND r.test_kind='pelican' AND r.status IN ('pending','running')) THEN NULL ELSE COALESCE(p.next_run_at,NOW()) END,
+next_run_at=CASE WHEN NOT $1 OR NOT p.pelican_enabled OR EXISTS(SELECT 1 FROM intelligence_monitor_runs r WHERE r.plan_id=p.id AND r.test_kind='pelican' AND r.status IN ('pending','running')) THEN NULL ELSE COALESCE(p.next_run_at,NOW()) END,
 fingerprint_next_run_at=CASE WHEN NOT $1 OR NOT p.fingerprint_enabled OR EXISTS(SELECT 1 FROM intelligence_monitor_runs r WHERE r.plan_id=p.id AND r.test_kind='fingerprint' AND r.status IN ('pending','running')) THEN NULL ELSE COALESCE(p.fingerprint_next_run_at,NOW()) END,
 updated_at=clock_timestamp() WHERE p.id IN (SELECT id FROM locked) AND p.enabled IS DISTINCT FROM $1`, enabled)
 	if err != nil {

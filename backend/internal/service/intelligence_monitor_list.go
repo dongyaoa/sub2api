@@ -17,11 +17,13 @@ func (s *IntelligenceMonitorService) loadPlanListData(ctx context.Context, plans
 	// Compatibility for repository decorators and in-memory test stores. The SQL
 	// repository implements the batched path, so normal polling never uses this.
 	for _, p := range plans {
-		page, err := s.repo.ListRuns(ctx, IntelligenceMonitorRunQuery{PlanID: &p.ID, Page: 1, PageSize: IntelligenceMonitorRetainedRuns + 1})
-		if err != nil {
-			return nil, err
+		if p.PelicanEnabled {
+			page, err := s.repo.ListRuns(ctx, IntelligenceMonitorRunQuery{PlanID: &p.ID, Page: 1, PageSize: IntelligenceMonitorRetainedRuns + 1})
+			if err != nil {
+				return nil, err
+			}
+			data.Runs[p.ID] = page.Items
 		}
-		data.Runs[p.ID] = page.Items
 		if p.FingerprintEnabled {
 			fingerprint, err := s.repo.ListRuns(ctx, IntelligenceMonitorRunQuery{PlanID: &p.ID, TestKind: IntelligenceMonitorTestFingerprint, Page: 1, PageSize: IntelligenceMonitorFingerprintRetainedRuns + 1})
 			if err != nil {

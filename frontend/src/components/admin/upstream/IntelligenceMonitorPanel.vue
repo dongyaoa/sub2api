@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-4">
-    <div v-if="!localOnly" class="flex flex-wrap items-center justify-between gap-3"><div class="flex flex-wrap items-center gap-2 text-[11px]"><span class="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 font-mono font-semibold text-gray-700 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-200"><Icon name="lightbulb" size="xs" class="text-primary-500"/>{{ oauthOnly ? PELICAN_MODELS.map(model => model.label).join(' · ') : 'OpenAI · Anthropic' }}</span><details class="relative"><summary class="cursor-pointer list-none rounded-lg px-2 py-1.5 text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-700">{{ t('intelligenceMonitor.prompt') }}</summary><div class="absolute left-0 top-9 z-20 w-72 rounded-xl border border-gray-200 bg-white p-4 text-xs leading-6 text-gray-600 shadow-lg dark:border-dark-700 dark:bg-dark-800 dark:text-gray-300">{{ PELICAN_PROMPT }}</div></details></div><button type="button" class="btn btn-primary btn-sm" @click="openEditor()"><Icon name="plus" size="sm" class="mr-1.5"/>{{ t(addLabel) }}</button></div>
+    <div v-if="!localOnly" class="flex flex-wrap items-center justify-between gap-3"><div class="flex flex-wrap items-center gap-2 text-[11px]"><span class="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 font-mono font-semibold text-gray-700 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-200"><Icon name="lightbulb" size="xs" class="text-primary-500"/>{{ oauthOnly ? PELICAN_MODELS.map(model => model.label).join(' · ') : 'OpenAI · Anthropic' }}</span><details v-if="!fingerprintOnly" class="relative"><summary class="cursor-pointer list-none rounded-lg px-2 py-1.5 text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-700">{{ t('intelligenceMonitor.prompt') }}</summary><div class="absolute left-0 top-9 z-20 w-72 rounded-xl border border-gray-200 bg-white p-4 text-xs leading-6 text-gray-600 shadow-lg dark:border-dark-700 dark:bg-dark-800 dark:text-gray-300">{{ PELICAN_PROMPT }}</div></details></div><button type="button" class="btn btn-primary btn-sm" @click="openEditor()"><Icon name="plus" size="sm" class="mr-1.5"/>{{ t(addLabel) }}</button></div>
     <div v-if="!oauthOnly && !localOnly && scopePlans.length" class="rounded-xl border border-gray-200/80 bg-white p-1.5 dark:border-dark-700 dark:bg-dark-800">
       <div role="tablist" :aria-label="t('intelligenceMonitor.quickSwitch')" class="flex min-w-0 flex-wrap items-center gap-1" data-testid="intelligence-site-tabs" @keydown="navigateSiteTabs">
         <button v-for="site in siteTabs" :id="siteTabID(site.key)" :key="site.key" type="button" role="tab" :aria-selected="selectedSite === site.key" :tabindex="selectedSite === site.key ? 0 : -1" aria-controls="intelligence-site-results" :title="site.name" :data-site="site.key" class="flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500" :class="selectedSite === site.key ? 'bg-primary-50 font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300' : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900 dark:text-dark-300 dark:hover:bg-dark-700 dark:hover:text-white'" @click="selectedSite = site.key">
@@ -32,7 +32,7 @@
       </div>
       <div v-if="(!loading || loaded) && !visiblePlans.length" class="flex min-h-[330px] flex-col items-center justify-center rounded-2xl border border-dashed border-gray-200 bg-white px-6 text-center dark:border-dark-700 dark:bg-dark-800/30"><div class="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-50 text-primary-500 dark:bg-primary-500/10"><Icon name="lightbulb" size="xl"/></div><h3 class="text-base font-semibold text-gray-800 dark:text-gray-200">{{ t(search||sourceFilter||selectedSite!=='all'?'intelligenceMonitor.noMatches':oauthOnly?'intelligenceMonitor.oauth.emptyTitle':localOnly?'intelligenceMonitor.local.emptyTitle':'intelligenceMonitor.emptyTitle') }}</h3><p v-if="!search&&!sourceFilter&&selectedSite==='all'" class="mt-2 max-w-lg text-xs leading-6 text-gray-500">{{ t(oauthOnly ? 'intelligenceMonitor.oauth.emptyHint' : localOnly ? 'intelligenceMonitor.local.emptyHint' : 'intelligenceMonitor.emptyHint') }}</p><button v-if="!search&&!sourceFilter&&selectedSite==='all'" class="btn btn-primary btn-sm mt-5" @click="openEditor()"><Icon name="plus" size="sm" class="mr-1.5"/>{{ t(addLabel) }}</button></div>
     </div>
-    <p class="text-[10px] text-gray-400 dark:text-dark-500">{{ t('intelligenceMonitor.retention') }}</p>
+    <p class="text-[10px] text-gray-400 dark:text-dark-500">{{ t(fingerprintOnly ? 'intelligenceMonitor.fingerprint.retention' : 'intelligenceMonitor.retention') }}</p>
     <IntelligencePlanDialog :show="editor" :plan="editing" :overview="overview" :oauth-only="oauthOnly" :local-only="localOnly" :managed-key-ids="managedKeyIDs" :monitored-plans="plans" :initial-local-group-id="initialLocalGroupId" @close="editor=false" @saved="saved" @batch-progress="load"/>
     <IntelligenceHistoryDialog :show="history" :plan="selectedPlan" :initial-run-id="selectedRunID" @close="history=false" @deleted="load"/>
     <IntelligenceFingerprintDetailDialog v-if="selectedFingerprintRun" :run="selectedFingerprintRun" @close="selectedFingerprint = null" />
@@ -102,7 +102,7 @@ const planSites = computed(() => {
     const supplier = plan.source_type === 'upstream' && plan.upstream_target_id ? suppliersByTarget.get(plan.upstream_target_id) : undefined
     if (supplier) return [plan.id, { key: `upstream:${supplier.id}`, name: supplier.name }] as const
     if (plan.source_type === 'local_group') return [plan.id, { key: 'local', name: t('intelligenceMonitor.source.local_group') }] as const
-    const origin = safeWebsite(plan.endpoint || plan.latest_run?.source_endpoint)
+    const origin = safeWebsite(plan.endpoint || plan.fingerprint_latest_run?.source_endpoint || plan.latest_run?.source_endpoint)
     const note = plan.supplier_note.trim()
     const name = note || (origin ? new URL(origin).host : plan.source_name || plan.name)
     const identity = note ? `note:${note}` : origin || `plan:${plan.id}`
@@ -150,6 +150,10 @@ const localCards = computed(() => {
       canAdd: group.groupId !== null && PELICAN_MODELS.some(model => !occupied.has(model.value)) }
   })
 })
+const fingerprintOnly = computed(() => {
+  const shown = props.localOnly ? localCards.value.filter(group => group.visible).map(group => group.plan) : visiblePlans.value
+  return shown.length > 0 && shown.every(plan => plan.pelican_enabled === false)
+})
 let disposed=false
 const {loading,refresh:refreshPlans}=useMonitorRefresh({
   active:()=>props.active,
@@ -170,8 +174,22 @@ function openEditor(plan: IntelligencePlan | null = null, groupId: number | null
   editing.value = plan
   editor.value = true
 }
-function openHistory(plan:IntelligencePlan,runID?:number){selectedID.value=plan.id;selectedRunID.value=runID||null;history.value=true}
-function saved(){app.showSuccess(t('intelligenceMonitor.saved'));void load()}
+function openHistory(plan: IntelligencePlan, runID?: number) {
+  if (plan.pelican_enabled === false) return
+  selectedID.value = plan.id
+  selectedRunID.value = runID || null
+  history.value = true
+}
+watch(selectedPlan, plan => { if (plan?.pelican_enabled === false) history.value = false })
+function saved(plan?: IntelligencePlan) {
+  // Show the saved model even when another check in this group was selected.
+  if (props.localOnly && plan?.group_id) {
+    localSelections.value[`group:${plan.group_id}`] = plan.id
+    if (editing.value && (editing.value.pelican_enabled !== false) !== (plan.pelican_enabled !== false)) refreshPublicDisplay()
+  }
+  app.showSuccess(t('intelligenceMonitor.saved'))
+  void load()
+}
 function savedOrder(){orderDialog.value=false;void load()}
 async function action(id: number, callback: () => Promise<unknown>) {
   if (disposed || !props.active || busy.value.has(id)) return
@@ -190,7 +208,16 @@ async function action(id: number, callback: () => Promise<unknown>) {
     const ids = new Set(busy.value); ids.delete(id); busy.value = ids
   }
 }
-function run(plan:IntelligencePlan){const current=plans.value.find(item=>item.id===plan.id)||plan;if(current.oauth_account_status?.monitoring_paused||isIntelligenceRunActive(current.latest_run))return;void action(plan.id,async()=>{const queued=await intelligenceMonitorAPI.run(plan.id);if(disposed||!props.active)return;plans.value=plans.value.map(item=>item.id===plan.id?{...item,latest_run:queued}:item);app.showSuccess(t('intelligenceMonitor.queued'))})}
+function run(plan: IntelligencePlan) {
+  const current = plans.value.find(item => item.id === plan.id)
+  if (!current || current.pelican_enabled === false || current.oauth_account_status?.monitoring_paused || isIntelligenceRunActive(current.latest_run)) return
+  void action(plan.id, async () => {
+    const queued = await intelligenceMonitorAPI.run(plan.id)
+    if (disposed || !props.active) return
+    plans.value = plans.value.map(item => item.id === plan.id ? { ...item, latest_run: queued } : item)
+    app.showSuccess(t('intelligenceMonitor.queued'))
+  })
+}
 function runFingerprint(plan: IntelligencePlan) {
   const current = plans.value.find(item => item.id === plan.id)
   if (!current?.fingerprint_enabled || current.oauth_account_status?.monitoring_paused || isIntelligenceRunActive(current.fingerprint_latest_run)) return

@@ -13,7 +13,7 @@ import (
 )
 
 func TestIntelligenceFingerprintIsOptInAndQueuesWithoutGenerating(t *testing.T) {
-	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "Plan", SourceType: "external", Endpoint: "https://8.8.8.8", APIKeyEncrypted: "encrypted:secret", APIMode: MonitorAPIModeResponses, TimeoutSeconds: 600}}
+	repo := &intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "Plan", SourceType: "external", Endpoint: "https://8.8.8.8", APIKeyEncrypted: "encrypted:secret", APIMode: MonitorAPIModeResponses, TimeoutSeconds: 600}}
 	svc := NewIntelligenceMonitorService(repo, upstreamTestEncryptor{}, nil, nil, nil, nil, nil)
 	svc.externalClient = &http.Client{Transport: upstreamModelsTransport(func(*http.Request) (*http.Response, error) { t.Fatal("enqueue cannot generate"); return nil, nil })}
 	_, err := svc.EnqueueFingerprint(context.Background(), 3)
@@ -79,7 +79,7 @@ func (r *fingerprintBatchedRepository) ListRuns(_ context.Context, q Intelligenc
 	return &IntelligenceMonitorRunPage{Items: []*IntelligenceMonitorRun{}}, nil
 }
 func TestIntelligenceFingerprintGalleryRemainsSeparateAndBounded(t *testing.T) {
-	repo := &fingerprintBatchedRepository{intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "Test", SourceType: "external", FingerprintEnabled: true}}, data: &IntelligenceMonitorPlanListData{Runs: map[int64][]*IntelligenceMonitorRun{3: {{ID: 8, Status: "succeeded", TestKind: IntelligenceMonitorTestPelican}}}, FingerprintRuns: map[int64][]*IntelligenceMonitorRun{3: {{ID: 70, Status: "running", TestKind: IntelligenceMonitorTestFingerprint}}}}}
+	repo := &fingerprintBatchedRepository{intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "Test", SourceType: "external", FingerprintEnabled: true}}, data: &IntelligenceMonitorPlanListData{Runs: map[int64][]*IntelligenceMonitorRun{3: {{ID: 8, Status: "succeeded", TestKind: IntelligenceMonitorTestPelican}}}, FingerprintRuns: map[int64][]*IntelligenceMonitorRun{3: {{ID: 70, Status: "running", TestKind: IntelligenceMonitorTestFingerprint}}}}}
 	for id := int64(69); id > 0; id-- {
 		repo.data.FingerprintRuns[3] = append(repo.data.FingerprintRuns[3], &IntelligenceMonitorRun{ID: id, Status: "succeeded", TestKind: IntelligenceMonitorTestFingerprint, Fingerprint: &IntelligenceFingerprint{Verdict: "match"}})
 	}
@@ -131,7 +131,7 @@ func TestIntelligenceFingerprintPlanSummaryUsesNewerRunWithoutChangingArtwork(t 
 			artwork := &IntelligenceMonitorRun{ID: tc.pelicanID, PlanID: 3, TestKind: IntelligenceMonitorTestPelican, Status: "succeeded", CreatedAt: tc.pelicanTime, SourceName: "Artwork group", RateSnapshot: pelicanRate}
 			fingerprint := &IntelligenceMonitorRun{ID: tc.fingerprintID, PlanID: 3, TestKind: IntelligenceMonitorTestFingerprint, Status: "succeeded", CreatedAt: tc.fingerprintTime, SourceName: tc.fingerprintSource, RateSnapshot: tc.fingerprintRate}
 			repo := &fingerprintBatchedRepository{
-				intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, Name: "Comparison", SourceType: "local_group", FingerprintEnabled: true}},
+				intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, Name: "Comparison", SourceType: "local_group", FingerprintEnabled: true}},
 				data: &IntelligenceMonitorPlanListData{
 					Runs:            map[int64][]*IntelligenceMonitorRun{3: {artwork}},
 					FingerprintRuns: map[int64][]*IntelligenceMonitorRun{3: {fingerprint}},

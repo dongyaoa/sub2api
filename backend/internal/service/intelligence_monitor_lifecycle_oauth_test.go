@@ -29,7 +29,7 @@ func TestIntelligenceLifecycleBulkEnablePreservesWeeklyCooldown(t *testing.T) {
 			accountID := accounts.account.ID
 			repo := &intelligenceBulkOAuthTestRepo{intelligenceOAuthStatusRepository: &intelligenceOAuthStatusRepository{
 				intelligenceIndependentScheduleRepository: intelligenceIndependentScheduleRepository{
-					intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{ID: 3, SourceType: "openai_oauth", Model: model, AccountID: &accountID, Enabled: false, FingerprintEnabled: true, IntervalSeconds: 300, FingerprintIntervalSeconds: 180}},
+					intelligenceTestRepository: intelligenceTestRepository{plan: &IntelligenceMonitorPlan{PelicanEnabled: true, ID: 3, SourceType: "openai_oauth", Model: model, AccountID: &accountID, Enabled: false, FingerprintEnabled: true, IntervalSeconds: 300, FingerprintIntervalSeconds: 180}},
 					artworkDue:                 []int64{3}, fingerprintDue: []int64{3},
 				},
 			}}

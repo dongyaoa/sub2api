@@ -27,12 +27,17 @@ INSERT INTO intelligence_monitor_runs(id,plan_id,plan_name,status,trigger,model,
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, string(body))
 	require.NoError(t, err)
+	pelican, err := migrations.FS.ReadFile("295_intelligence_monitor_pelican_enabled.sql")
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, string(pelican))
+	require.NoError(t, err)
 
 	repo := &intelligenceMonitorRepository{db: db}
 	for id, interval := range map[int64]int{1: 600, 2: 300, 3: 180} {
 		p, err := repo.GetPlan(ctx, id)
 		require.NoError(t, err)
 		require.Equal(t, id != 3, p.Enabled)
+		require.True(t, p.PelicanEnabled, "all pre-existing plans included the artwork test")
 		require.False(t, p.FingerprintEnabled)
 		require.Equal(t, interval, p.FingerprintIntervalSeconds)
 		require.Nil(t, p.FingerprintLastRunAt)

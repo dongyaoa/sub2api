@@ -157,6 +157,22 @@ describe('intelligence monitoring site tabs', () => {
     first.vm.$emit('addModel'); await flushPromises()
     expect(view.getComponent({ name: 'IntelligencePlanDialog' }).props('initialLocalGroupId')).toBe(5)
   })
+  it('selects the saved standalone model even when its local group already has a pelican plan', async () => {
+    const existing = { ...plan(31, 'First model', 'local_group'), group_id: 5 }
+    const added = { ...existing, id: 32, model: 'gpt-6.2-sol', pelican_enabled: false, fingerprint_enabled: true }
+    mocks.plans.mockResolvedValue({ items: [existing] })
+    const view = render(false, true); await flushPromises()
+    const card = view.getComponent({ name: 'IntelligenceLocalCard' })
+    card.vm.$emit('addModel'); await flushPromises()
+    mocks.plans.mockResolvedValue({ items: [existing, added] })
+    view.getComponent({ name: 'IntelligencePlanDialog' }).vm.$emit('saved', added); await flushPromises()
+    expect(cardIDs(view)).toEqual([32])
+    expect(view.text()).toContain('intelligenceMonitor.fingerprint.retention')
+    card.vm.$emit('run'); await flushPromises()
+    expect(mocks.run).not.toHaveBeenCalled()
+    card.vm.$emit('chooseModel', 31); await flushPromises()
+    expect(view.text()).toContain('intelligenceMonitor.retention')
+  })
   const items = () => [
     { ...plan(1, 'Alpha premium', 'upstream'), upstream_target_id: 11 },
     { ...plan(2, 'Alpha standard', 'upstream'), upstream_target_id: 12 },
@@ -249,6 +265,22 @@ describe('intelligence monitoring site tabs', () => {
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('intelligence monitoring manual order', () => {
+  it.each(['openai_oauth', 'local_group', 'upstream', 'external'] as const)('rejects stale artwork events for %s fingerprint-only plans', async source => {
+    const item = { ...plan(1, 'Standalone', source), pelican_enabled: false, fingerprint_enabled: true }
+    mocks.plans.mockResolvedValue({ items: [item] })
+    mocks.runFingerprint.mockResolvedValueOnce({ id: 7, plan_id: 1, test_kind: 'fingerprint', status: 'pending' })
+    const view = render(source === 'openai_oauth', source === 'local_group'); await flushPromises()
+    const card = view.getComponent({ name: source === 'local_group' ? 'IntelligenceLocalCard' : 'IntelligencePlanCard' })
+    expect(view.text()).not.toContain('Pelican animation')
+    expect(view.text()).toContain('intelligenceMonitor.fingerprint.retention')
+    card.vm.$emit('run'); card.vm.$emit('history', 10); await flushPromises()
+    expect(mocks.run).not.toHaveBeenCalled()
+    expect(mocks.runFingerprint).not.toHaveBeenCalled()
+    expect(card.props('visible')).toBe(true)
+    card.vm.$emit('fingerprintRun'); await flushPromises()
+    expect(mocks.runFingerprint).toHaveBeenCalledWith(1)
+  })
+
   it.each([false, true])('runs fingerprint only on explicit action in the matching panel and blocks duplicate generation (OAuth: %s)', async oauthOnly => {
     const item = { ...plan(1, 'Fingerprint plan', oauthOnly ? 'openai_oauth' : 'upstream'), fingerprint_enabled: true }
     mocks.plans.mockResolvedValue({ items: [item] })

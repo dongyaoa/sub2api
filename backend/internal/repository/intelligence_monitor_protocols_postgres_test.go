@@ -17,7 +17,7 @@ func TestIntelligenceModelsPostgresNewProtocolAndPublicArtwork(t *testing.T) {
 	_, err = db.ExecContext(ctx, string(migration))
 	require.NoError(t, err)
 	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-sonnet-5-5-20261112"} {
-		p := &service.IntelligenceMonitorPlan{Name: model, Model: model, SourceType: "external", APIMode: "messages", Endpoint: "https://example.test", CreatedBy: 1, IntervalSeconds: 300, TimeoutSeconds: 600}
+		p := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: model, Model: model, SourceType: "external", APIMode: "messages", Endpoint: "https://example.test", CreatedBy: 1, IntervalSeconds: 300, TimeoutSeconds: 600}
 		require.NoError(t, repo.SavePlan(ctx, p))
 		actual, err := repo.GetPlan(ctx, p.ID)
 		require.NoError(t, err)
@@ -32,7 +32,7 @@ func TestIntelligenceModelsPostgresNewProtocolAndPublicArtwork(t *testing.T) {
 	runs := map[string]int64{service.IntelligenceMonitorModel: legacy}
 	models := []string{service.IntelligenceMonitorAstra62Model, service.IntelligenceMonitorSol62Model, service.IntelligenceMonitorAstra63Model}
 	for _, model := range models {
-		p := &service.IntelligenceMonitorPlan{Name: model, Model: model, SourceType: "local_group", GroupID: &groupID, APIMode: "responses", CreatedBy: 1, IntervalSeconds: 300, TimeoutSeconds: 600}
+		p := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: model, Model: model, SourceType: "local_group", GroupID: &groupID, APIMode: "responses", CreatedBy: 1, IntervalSeconds: 300, TimeoutSeconds: 600}
 		require.NoError(t, repo.SavePlan(ctx, p))
 		runID := publicPelicanInsertRun(t, ctx, db, p.ID, "pelican", "local_group", groupID, "succeeded")
 		_, err = db.ExecContext(ctx, `UPDATE intelligence_monitor_runs SET model=$1 WHERE id=$2`, model, runID)

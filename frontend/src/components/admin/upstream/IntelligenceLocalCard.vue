@@ -1,7 +1,7 @@
 <template>
-  <article class="local-monitor-card" data-testid="local-plan-card">
+  <article class="local-monitor-card" :class="{ 'fingerprint-only': !pelican }" data-testid="local-plan-card">
     <aside class="local-identity">
-      <div class="flex min-w-0 items-center gap-2.5">
+      <div class="local-group flex min-w-0 items-center gap-2.5">
         <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-300"><Icon name="grid" size="sm" /></span>
         <div class="min-w-0 flex-1">
           <h3 class="line-clamp-2 break-words text-sm font-semibold leading-5 text-gray-900 dark:text-gray-100" :title="groupName">{{ groupName }}</h3>
@@ -10,9 +10,9 @@
         <span class="shrink-0 rounded-md bg-emerald-50 px-2 py-1 text-xs font-semibold tabular-nums text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" :title="t('intelligenceMonitor.local.groupRate')" data-testid="local-group-rate">{{ rate }}</span>
       </div>
 
-      <IntelligenceModelInfo :model="plan.model" :effort="plan.reasoning_effort" class="mt-2.5" data-testid="local-plan-model" />
-      <span v-if="plan.custom_prompt?.trim() || plan.channel_prompts?.some(item => item.prompt.trim())" class="mt-2 text-[10px] text-primary-600 dark:text-primary-300" data-testid="local-custom-prompt">{{ t('intelligenceMonitor.promptSettings.configured') }}</span>
-      <div class="my-3 min-w-0 rounded-lg bg-gray-50 px-2.5 py-2 dark:bg-dark-900/40">
+      <IntelligenceModelInfo :model="plan.model" :effort="plan.reasoning_effort" class="local-model mt-2.5" data-testid="local-plan-model" />
+      <span v-if="pelican && (plan.custom_prompt?.trim() || plan.channel_prompts?.some(item => item.prompt.trim()))" class="mt-2 text-[10px] text-primary-600 dark:text-primary-300" data-testid="local-custom-prompt">{{ t('intelligenceMonitor.promptSettings.configured') }}</span>
+      <div class="local-key my-3 min-w-0 rounded-lg bg-gray-50 px-2.5 py-2 dark:bg-dark-900/40">
         <div class="flex min-w-0 items-center justify-between gap-2 text-[10px]">
           <span class="inline-flex shrink-0 items-center gap-1 text-gray-500 dark:text-dark-300"><Icon name="key" size="xs" />{{ t(plan.local_api_key_managed !== false ? 'intelligenceMonitor.local.managedBadge' : 'intelligenceMonitor.local.ownBadge') }}</span>
           <span class="truncate font-mono text-gray-400">{{ plan.api_key_masked || '••••' }}</span>
@@ -20,7 +20,7 @@
         <p v-if="plan.local_api_key_name" class="mt-1 truncate text-[11px] font-medium text-gray-600 dark:text-gray-300" :title="plan.local_api_key_name">{{ plan.local_api_key_name }}</p>
       </div>
 
-      <div class="space-y-2 text-[11px]">
+      <div v-if="pelican" class="space-y-2 text-[11px]">
         <div class="flex items-center justify-between gap-2">
           <span class="inline-flex items-center gap-1.5 text-gray-400"><Icon name="clock" size="xs" />{{ t('intelligenceMonitor.local.pelican') }}</span>
           <span class="font-medium" :class="plan.enabled ? 'text-gray-700 dark:text-gray-200' : 'text-gray-400'">{{ intervalLabel }}</span>
@@ -35,8 +35,8 @@
       <p v-if="plan.local_group_status && plan.local_group_status !== 'active'" class="mt-2 text-[10px] text-amber-600 dark:text-amber-300">{{ t('intelligenceMonitor.sourceMissing') }}</p>
       <p v-if="plan.notes" class="mt-2 truncate text-[10px] text-gray-400" :title="plan.notes">{{ plan.notes }}</p>
 
-      <div class="mt-auto flex items-center justify-between gap-2 pt-3.5">
-        <button type="button" class="local-run" :disabled="busy || pelicanActive" data-testid="local-pelican-run" @click="emit('run')"><Icon :name="pelicanActive ? 'clock' : 'play'" size="xs" />{{ t('intelligenceMonitor.run') }}</button>
+      <div class="local-actions mt-auto flex items-center justify-between gap-2 pt-3.5">
+        <button v-if="pelican" type="button" class="local-run" :disabled="busy || pelicanActive" data-testid="local-pelican-run" @click="emit('run')"><Icon :name="pelicanActive ? 'clock' : 'play'" size="xs" />{{ t('intelligenceMonitor.run') }}</button>
         <div class="flex items-center gap-0.5">
           <button type="button" class="local-action" :disabled="busy" :aria-label="t(plan.enabled ? 'intelligenceMonitor.pause' : 'intelligenceMonitor.resume')" :title="t(plan.enabled ? 'intelligenceMonitor.pause' : 'intelligenceMonitor.resume')" @click="emit('toggle')"><Icon :name="plan.enabled ? 'clock' : 'play'" size="sm" /></button>
           <button type="button" class="local-action" :disabled="busy || active" :aria-label="t('intelligenceMonitor.edit')" :title="t('intelligenceMonitor.edit')" @click="emit('edit')"><Icon name="edit" size="sm" /></button>
@@ -61,12 +61,12 @@
           <Icon name="plus" size="xs" class="mr-1" />{{ t('intelligenceMonitor.addModel') }}
         </button>
       </div>
-      <IntelligenceFingerprintBar v-if="plan.fingerprint_enabled" :plan="plan" :busy="busy" @run="emit('fingerprintRun')" @select="emit('fingerprintSelect', $event)" />
-      <div class="mb-2.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
+      <IntelligenceFingerprintBar v-if="plan.fingerprint_enabled" class="local-fingerprint" :plan="plan" :busy="busy" @run="emit('fingerprintRun')" @select="emit('fingerprintSelect', $event)" />
+      <div v-if="pelican" class="mb-2.5 flex min-h-6 flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2"><span class="text-xs font-semibold text-gray-700 dark:text-gray-200">{{ t('intelligenceMonitor.recentWorks') }}</span><span class="text-[10px] text-gray-400">{{ t('intelligenceMonitor.newestFirst') }}</span></div>
         <button type="button" class="inline-flex items-center gap-1 text-[11px] text-gray-500 transition-colors hover:text-primary-600 dark:text-dark-300 dark:hover:text-primary-300" @click="emit('history')">{{ t('intelligenceMonitor.history') }}<span class="ml-0.5 tabular-nums text-gray-400">{{ completed.length }}/{{ PELICAN_ARTWORK_LIMIT }}</span><Icon name="chevronRight" size="xs" /></button>
       </div>
-      <div v-if="works.length" ref="worksScroller" class="local-artwork-strip" :aria-label="t('intelligenceMonitor.recentWorks')" data-testid="local-artwork-strip">
+      <div v-if="pelican && works.length" ref="worksScroller" class="local-artwork-strip" :aria-label="t('intelligenceMonitor.recentWorks')" data-testid="local-artwork-strip">
         <div v-for="(work, index) in works" :key="work.id" class="local-artwork" :class="index === 0 && 'local-artwork-latest'" :data-run-id="work.id">
           <IntelligenceArtifactPreview :run="work" class="local-artwork-preview !min-h-0 !flex-none !aspect-auto" @open="emit('history', work.id)" />
           <button type="button" class="local-artwork-caption" @click="emit('history', work.id)">
@@ -81,7 +81,7 @@
           </button>
         </div>
       </div>
-      <div v-else class="local-artwork-empty" data-testid="local-artwork-empty"><Icon name="lightbulb" size="md" class="text-gray-300 dark:text-dark-500" /><span>{{ t('intelligenceMonitor.waiting') }}</span></div>
+      <div v-else-if="pelican" class="local-artwork-empty" data-testid="local-artwork-empty"><Icon name="lightbulb" size="md" class="text-gray-300 dark:text-dark-500" /><span>{{ t('intelligenceMonitor.waiting') }}</span></div>
     </section>
   </article>
 </template>
@@ -109,12 +109,13 @@ const { t, locale } = useI18n()
 const parentActive = inject(intelligencePanelActiveKey, ref(true))
 const visible = computed(() => parentActive.value && props.visible)
 provide(intelligencePanelActiveKey, visible)
+const pelican = computed(() => props.plan.pelican_enabled !== false)
 const active = computed(() => isIntelligencePlanActive(props.plan))
 const pelicanActive = computed(() => isIntelligenceRunActive(props.plan.latest_run))
 const groupName = computed(() => props.plan.local_group_name || props.plan.source_name || props.plan.name)
 const rate = computed(() => typeof props.plan.local_group_rate_multiplier === 'number' && Number.isFinite(props.plan.local_group_rate_multiplier) ? `${props.plan.local_group_rate_multiplier}×` : '—')
 const intervalLabel = computed(() => !props.plan.enabled ? t('intelligenceMonitor.manual') : props.plan.interval_seconds % 60 === 0 ? t('intelligenceMonitor.minutes', { count: props.plan.interval_seconds / 60 }) : t('intelligenceMonitor.seconds', { count: props.plan.interval_seconds }))
-const { remaining, label: countdown } = useIntelligenceCountdown(() => props.plan.next_run_at, () => visible.value && props.plan.enabled && !pelicanActive.value)
+const { remaining, label: countdown } = useIntelligenceCountdown(() => props.plan.next_run_at, () => pelican.value && visible.value && props.plan.enabled && !pelicanActive.value)
 const timeFormatter = computed(() => new Intl.DateTimeFormat(locale?.value || 'zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }))
 function compactTime(value: string) { const date = new Date(value); return Number.isFinite(date.getTime()) ? timeFormatter.value.format(date) : '—' }
 const completed = computed(() => retainedPelicanArtworks(props.plan))
@@ -149,6 +150,16 @@ function statusClass(run: IntelligenceRun) {
   .local-monitor-card { grid-template-columns: 260px minmax(0, 1fr); }
   .local-artwork { width: 200px; }
   .local-artwork-preview { height: 164px; }
+}
+.fingerprint-only { grid-template-columns: minmax(0, 1fr); }
+.fingerprint-only .local-identity { @apply flex-row flex-wrap items-center gap-x-5 gap-y-2 border-0 pb-0; }
+.fingerprint-only .local-group, .fingerprint-only .local-key, .fingerprint-only .local-model { flex: 1 1 185px; margin: 0; }
+.fingerprint-only .local-actions { @apply ml-auto mt-0 shrink-0 pt-0; }
+.fingerprint-only .local-identity > p { order: 1; flex-basis: 100%; margin: 0; }
+.fingerprint-only .local-fingerprint { margin-bottom: 0; }
+@media (max-width: 639px) {
+  .fingerprint-only .local-actions { order: -1; }
+  .fingerprint-only .local-group { order: -2; }
 }
 :global(.dark) .local-artwork-strip { scrollbar-color: #475569 transparent; }
 </style>

@@ -20,8 +20,12 @@ func TestIntelligenceRepositoryListAddsOneBatchOnlyForEnabledFingerprintPlans(t 
 			require.NoError(t, err)
 			defer func() { _ = db.Close() }()
 			repo := &intelligenceMonitorRepository{db: db}
-			mock.ExpectQuery(regexp.QuoteMeta(intelligencePlanSourceNamesSQL)).WithArgs(pq.Array([]int64{3, 4})).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "fingerprint_enabled"}).AddRow(3, "Current source", enabled).AddRow(4, nil, false))
-			mock.ExpectQuery(regexp.QuoteMeta(intelligencePlanRecentRunsSQL)).WithArgs(pq.Array([]int64{3, 4}), service.IntelligenceMonitorRetainedRuns, service.IntelligenceMonitorTestPelican).WillReturnRows(sqlmock.NewRows(strings.Split(intelligenceRunColumns, ",")))
+			mock.ExpectQuery(regexp.QuoteMeta(intelligencePlanSourceNamesSQL)).WithArgs(pq.Array([]int64{3, 4})).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "pelican_enabled", "fingerprint_enabled"}).AddRow(3, "Current source", !enabled, enabled).AddRow(4, nil, true, false))
+			pelicanIDs := []int64{3, 4}
+			if enabled {
+				pelicanIDs = []int64{4}
+			}
+			mock.ExpectQuery(regexp.QuoteMeta(intelligencePlanRecentRunsSQL)).WithArgs(pq.Array(pelicanIDs), service.IntelligenceMonitorRetainedRuns, service.IntelligenceMonitorTestPelican).WillReturnRows(sqlmock.NewRows(strings.Split(intelligenceRunColumns, ",")))
 			if enabled {
 				require.NotContains(t, intelligencePlanRecentRunsSQL, "fingerprint_detail")
 				summaries := sqlmock.NewRows(strings.Split(intelligenceRunColumns, ","))

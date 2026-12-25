@@ -1,13 +1,15 @@
 import type { IntelligencePlan, IntelligenceRun } from '@/api/admin/intelligenceMonitor'
 
 export const isIntelligenceRunActive = (run?: IntelligenceRun | null) => !!run && (run.status === 'pending' || run.status === 'running')
-export const isIntelligencePlanActive = (plan: IntelligencePlan) => isIntelligenceRunActive(plan.latest_run) || isIntelligenceRunActive(plan.fingerprint_latest_run)
+export const isIntelligencePlanActive = (plan: IntelligencePlan) =>
+  (plan.pelican_enabled !== false && isIntelligenceRunActive(plan.latest_run)) ||
+  (plan.fingerprint_enabled !== false && isIntelligenceRunActive(plan.fingerprint_latest_run))
 // One poll per visible panel, independent of its card count. Speed up while
 // either test is running or is about to become due; keep idle reads lightweight.
 export function intelligenceRefreshInterval(plans: IntelligencePlan[], now = Date.now()) {
   const imminent = (value?: string | null) => !!value && Date.parse(value) <= now + 5000
   return plans.some(plan => isIntelligencePlanActive(plan) || (plan.enabled && !plan.oauth_account_status?.monitoring_paused && (
-    imminent(plan.next_run_at) || (plan.fingerprint_enabled && imminent(plan.fingerprint_next_run_at))
+    (plan.pelican_enabled !== false && imminent(plan.next_run_at)) || (plan.fingerprint_enabled && imminent(plan.fingerprint_next_run_at))
   ))) ? 1000 : 5000
 }
 

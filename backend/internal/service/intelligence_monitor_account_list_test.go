@@ -24,7 +24,7 @@ func (r *intelligenceAccountListStub) ListPlansForAccount(_ context.Context, acc
 	if r.empty || r.err != nil {
 		return nil, r.err
 	}
-	return []*IntelligenceMonitorPlan{{ID: 9, Name: "Old account name", SourceType: "openai_oauth", AccountID: &accountID, Enabled: false, FingerprintEnabled: true}}, nil
+	return []*IntelligenceMonitorPlan{{PelicanEnabled: true, ID: 9, Name: "Old account name", SourceType: "openai_oauth", AccountID: &accountID, Enabled: false, FingerprintEnabled: true}}, nil
 }
 
 func (r *intelligenceAccountListStub) LoadPlanListData(_ context.Context, ids []int64) (*IntelligenceMonitorPlanListData, error) {

@@ -33,7 +33,7 @@ type intelligenceSchedulerRepository struct {
 
 func (r *intelligenceSchedulerRepository) GetPlan(_ context.Context, id int64) (*IntelligenceMonitorPlan, error) {
 	return &IntelligenceMonitorPlan{
-		ID: id, Name: fmt.Sprintf("Plan %d", id), SourceType: "external",
+		PelicanEnabled: true, ID: id, Name: fmt.Sprintf("Plan %d", id), SourceType: "external",
 		Endpoint: "https://8.8.8.8", APIKeyEncrypted: "encrypted:fixture-secret",
 		APIMode: MonitorAPIModeResponses, TimeoutSeconds: 600, FingerprintEnabled: true,
 	}, nil

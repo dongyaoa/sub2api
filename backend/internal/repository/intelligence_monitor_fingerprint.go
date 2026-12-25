@@ -24,7 +24,7 @@ func scheduleCompletedIntelligencePlans(ctx context.Context, tx *sql.Tx, ids []i
 	if len(ids) == 0 {
 		return nil
 	}
-	last, next, interval, enabled := "last_run_at", "next_run_at", "interval_seconds", "enabled"
+	last, next, interval, enabled := "last_run_at", "next_run_at", "interval_seconds", "enabled AND pelican_enabled"
 	if kind == service.IntelligenceMonitorTestFingerprint {
 		last, next, interval, enabled = "fingerprint_last_run_at", "fingerprint_next_run_at", "fingerprint_interval_seconds", "enabled AND fingerprint_enabled"
 	}

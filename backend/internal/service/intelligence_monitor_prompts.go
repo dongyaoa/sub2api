@@ -69,6 +69,11 @@ func (s *IntelligenceMonitorService) configureIntelligencePrompts(ctx context.Co
 	if old != nil && (old.SourceType != p.SourceType || (p.SourceType == "local_group" && !sameUpstreamSupplier(old.GroupID, p.GroupID))) {
 		p.CustomPrompt, p.ChannelPrompts = "", nil
 	}
+	// Keep dormant artwork settings for this source without requiring access
+	// to its channel list. Validate them again when drawing is re-enabled.
+	if !p.PelicanEnabled {
+		return nil
+	}
 	if in.CustomPrompt != nil {
 		p.CustomPrompt = strings.TrimSpace(*in.CustomPrompt)
 	}

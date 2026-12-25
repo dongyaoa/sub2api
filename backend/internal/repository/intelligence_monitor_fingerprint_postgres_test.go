@@ -14,7 +14,7 @@ import (
 
 func fingerprintRepositoryPlan(t *testing.T, ctx context.Context, repo *intelligenceMonitorRepository, name string, enabled, fingerprint bool) *service.IntelligenceMonitorPlan {
 	t.Helper()
-	plan := &service.IntelligenceMonitorPlan{Name: name, SourceType: "external", Endpoint: "https://example.test", APIKeyEncrypted: "cipher:test-only", APIMode: "responses", Enabled: enabled, FingerprintEnabled: fingerprint, IntervalSeconds: 97, TimeoutSeconds: 600, CreatedBy: 1}
+	plan := &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: name, SourceType: "external", Endpoint: "https://example.test", APIKeyEncrypted: "cipher:test-only", APIMode: "responses", Enabled: enabled, FingerprintEnabled: fingerprint, IntervalSeconds: 97, TimeoutSeconds: 600, CreatedBy: 1}
 	require.NoError(t, repo.SavePlan(ctx, plan))
 	return plan
 }

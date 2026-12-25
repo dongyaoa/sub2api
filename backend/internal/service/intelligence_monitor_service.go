@@ -117,6 +117,9 @@ func (s *IntelligenceMonitorService) populatePlanList(ctx context.Context, plans
 		s.decoratePlan(p)
 		p.LatestRun, p.RateSnapshot, p.SourceName = nil, nil, ""
 		runs := data.Runs[p.ID]
+		if !p.PelicanEnabled {
+			runs = nil
+		}
 		if len(runs) > 0 {
 			p.LatestRun = runs[0]
 			// An active run remains visible even if its creation timestamp is
@@ -184,7 +187,12 @@ func (s *IntelligenceMonitorService) decoratePlan(p *IntelligenceMonitorPlan) {
 	if p.ReasoningEffort == "" {
 		p.ReasoningEffort = IntelligenceMonitorReasoning
 	}
-	p.Prompt = intelligencePlanPrompt(p)
+	p.Prompt = ""
+	if p.PelicanEnabled {
+		p.Prompt = intelligencePlanPrompt(p)
+	} else {
+		p.NextRunAt = nil
+	}
 	if p.ChannelPrompts == nil {
 		p.ChannelPrompts = []IntelligenceChannelPrompt{}
 	}
@@ -202,7 +210,14 @@ func (s *IntelligenceMonitorService) SavePlan(ctx context.Context, id, actorID i
 	if actorID <= 0 {
 		return nil, ErrIntelligenceInvalid
 	}
-	p := &IntelligenceMonitorPlan{SourceType: "external", APIMode: MonitorAPIModeResponses, IntervalSeconds: IntelligenceMonitorDefaultIntervalSeconds, FingerprintIntervalSeconds: IntelligenceMonitorFingerprintDefaultIntervalSeconds, TimeoutSeconds: IntelligenceMonitorDefaultTimeoutSeconds, CreatedBy: actorID}
+	// Existing clients omit pelican_enabled. Default it on only for new plans,
+	// and never infer a plan's selected tests from the scheduling switch.
+	p := &IntelligenceMonitorPlan{
+		SourceType: "external", APIMode: MonitorAPIModeResponses, CreatedBy: actorID,
+		PelicanEnabled: true, IntervalSeconds: IntelligenceMonitorDefaultIntervalSeconds,
+		FingerprintIntervalSeconds: IntelligenceMonitorFingerprintDefaultIntervalSeconds,
+		TimeoutSeconds:             IntelligenceMonitorDefaultTimeoutSeconds,
+	}
 	var old *IntelligenceMonitorPlan
 	if id > 0 {
 		var err error
@@ -267,13 +282,19 @@ func (s *IntelligenceMonitorService) SavePlan(ctx context.Context, id, actorID i
 	if in.Enabled != nil {
 		p.Enabled = *in.Enabled
 	}
+	if in.PelicanEnabled != nil {
+		p.PelicanEnabled = *in.PelicanEnabled
+	}
 	if in.FingerprintEnabled != nil {
 		p.FingerprintEnabled = *in.FingerprintEnabled
+	}
+	if !p.PelicanEnabled && !p.FingerprintEnabled {
+		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "pelican_enabled", "detail": "select pelican drawing, model fingerprint monitoring or both"})
 	}
 	if in.FingerprintIntervalSeconds != nil {
 		p.FingerprintIntervalSeconds = *in.FingerprintIntervalSeconds
 	}
-	if in.IntervalSeconds != nil {
+	if p.PelicanEnabled && in.IntervalSeconds != nil {
 		p.IntervalSeconds = *in.IntervalSeconds
 	}
 	if in.TimeoutSeconds != nil {
@@ -453,7 +474,12 @@ func (s *IntelligenceMonitorService) cleanupKey(id, owner int64) {
 	}
 }
 func intelligenceEnabledOnly(in IntelligenceMonitorInput) bool {
-	return in.Enabled != nil && in.CustomPrompt == nil && in.ChannelPrompts == nil && in.Model == nil && in.ReasoningEffort == nil && in.FingerprintEnabled == nil && in.FingerprintIntervalSeconds == nil && len(in.LocalAPIKeyID) == 0 && in.Name == nil && in.SourceType == nil && in.Endpoint == nil && in.APIKey == nil && len(in.UpstreamTargetID) == 0 && len(in.GroupID) == 0 && len(in.AccountID) == 0 && in.SupplierNote == nil && in.GroupNote == nil && in.RateNote == nil && in.Notes == nil && in.APIMode == nil && in.IntervalSeconds == nil && in.TimeoutSeconds == nil
+	return in.Enabled != nil && in.PelicanEnabled == nil && in.FingerprintEnabled == nil &&
+		in.CustomPrompt == nil && in.ChannelPrompts == nil && in.Model == nil && in.ReasoningEffort == nil &&
+		in.FingerprintIntervalSeconds == nil && len(in.LocalAPIKeyID) == 0 && in.Name == nil && in.SourceType == nil &&
+		in.Endpoint == nil && in.APIKey == nil && len(in.UpstreamTargetID) == 0 && len(in.GroupID) == 0 && len(in.AccountID) == 0 &&
+		in.SupplierNote == nil && in.GroupNote == nil && in.RateNote == nil && in.Notes == nil && in.APIMode == nil &&
+		in.IntervalSeconds == nil && in.TimeoutSeconds == nil
 }
 func (s *IntelligenceMonitorService) DeletePlan(ctx context.Context, id int64) error {
 	plan, err := s.repo.GetPlan(ctx, id)
@@ -488,6 +514,13 @@ func (s *IntelligenceMonitorService) enqueueTest(ctx context.Context, id int64, 
 	p, err := s.repo.GetPlan(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if kind == IntelligenceMonitorTestPelican && !p.PelicanEnabled {
+		if scheduled {
+			// A scheduled item may have been disabled after the due query.
+			return nil, ErrIntelligenceNotFound
+		}
+		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "pelican_enabled", "detail": "enable pelican drawing for this plan before running it"})
 	}
 	if kind == IntelligenceMonitorTestFingerprint && !p.FingerprintEnabled {
 		return nil, ErrIntelligenceInvalid.WithMetadata(map[string]string{"field": "fingerprint_enabled", "detail": "enable fingerprint monitoring for this plan before running a check"})

@@ -16,8 +16,8 @@ type intelligenceBatchedListRepository struct {
 
 func (r *intelligenceBatchedListRepository) ListPlans(context.Context) ([]*IntelligenceMonitorPlan, error) {
 	return []*IntelligenceMonitorPlan{
-		{ID: 41, Name: "stored OAuth name", SourceType: "openai_oauth", AccountID: listPtrInt64(7)},
-		{ID: 42, Name: "external", SourceType: "external"},
+		{PelicanEnabled: true, ID: 41, Name: "stored OAuth name", SourceType: "openai_oauth", AccountID: listPtrInt64(7)},
+		{PelicanEnabled: true, ID: 42, Name: "external", SourceType: "external"},
 	}, nil
 }
 

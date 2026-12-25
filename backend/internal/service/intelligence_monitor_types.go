@@ -65,6 +65,7 @@ type IntelligenceMonitorPlan struct {
 	Notes                      string                          `json:"notes"`
 	APIMode                    string                          `json:"api_mode"`
 	Enabled                    bool                            `json:"enabled"`
+	PelicanEnabled             bool                            `json:"pelican_enabled"`
 	FingerprintEnabled         bool                            `json:"fingerprint_enabled"`
 	FingerprintIntervalSeconds int                             `json:"fingerprint_interval_seconds"`
 	FingerprintLastRunAt       *time.Time                      `json:"fingerprint_last_run_at"`
@@ -108,6 +109,7 @@ type IntelligenceMonitorInput struct {
 	Notes                      *string                      `json:"notes"`
 	APIMode                    *string                      `json:"api_mode"`
 	Enabled                    *bool                        `json:"enabled"`
+	PelicanEnabled             *bool                        `json:"pelican_enabled"`
 	FingerprintEnabled         *bool                        `json:"fingerprint_enabled"`
 	FingerprintIntervalSeconds *int                         `json:"fingerprint_interval_seconds"`
 	IntervalSeconds            *int                         `json:"interval_seconds"`

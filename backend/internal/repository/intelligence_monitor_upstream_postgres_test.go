@@ -85,7 +85,7 @@ func TestIntelligenceUpstreamPlansPostgresConcurrentCreation(t *testing.T) {
 	firstRepo, secondRepo := &intelligenceMonitorRepository{db: firstDB}, &intelligenceMonitorRepository{db: secondDB}
 	targetID := int64(20)
 	newPlan := func(name string) *service.IntelligenceMonitorPlan {
-		return &service.IntelligenceMonitorPlan{Name: name, SourceType: "upstream", UpstreamTargetID: &targetID, APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 1}
+		return &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: name, SourceType: "upstream", UpstreamTargetID: &targetID, APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 1}
 	}
 	// Block both independent connections at the existing membership lock, then
 	// release together. Exactly one insert can commit; the other observes it.

@@ -598,7 +598,6 @@ export default {
       responseLatency: '响应延迟',
       endpointLatency: '端点延迟',
       cacheRate: '缓存率',
-      cacheAdjustment: '缓存率默认统计最近 90 分钟，样本不足的分组统计最近 24 小时。实际缓存率低于 90% 时，页面显示值上调 1.8 个百分点。',
       uptime: '可用率',
       awaiting: '待检测',
       availability: '{days}天可用率',

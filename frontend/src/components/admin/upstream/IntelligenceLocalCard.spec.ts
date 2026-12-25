@@ -13,6 +13,26 @@ let view: VueWrapper | undefined
 function render(value = plan(), panelActive = ref(true)) { view = mount(IntelligenceLocalCard, { props: { plan: value, busy: false }, global: { stubs: { Icon: true, IntelligenceArtifactPreview: preview }, provide: { [intelligencePanelActiveKey as symbol]: panelActive } } }); return view }
 afterEach(() => { view?.unmount(); view = undefined; vi.useRealTimers() })
 describe('local monitor horizontal row', () => {
+  it('switches local models between an artwork plan and a fingerprint-only plan without keeping artwork actions', async () => {
+    const artwork = plan({ latest_run: run(4), recent_runs: [run(4)] })
+    const solo = plan({ id: 2, model: 'gpt-6.1-sol', pelican_enabled: false, fingerprint_enabled: true, custom_prompt: 'old prompt' })
+    const wrapper = render(artwork)
+    await wrapper.setProps({ models: [artwork, solo], canAddModel: true })
+    await wrapper.get('[data-plan-model="2"]').trigger('click')
+    expect(wrapper.emitted('chooseModel')).toEqual([[2]])
+    await wrapper.setProps({ plan: solo })
+    expect(wrapper.find('[data-testid="local-pelican-run"], [data-testid="local-artwork-strip"], [data-testid="local-artwork-empty"], [data-testid="local-custom-prompt"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('intelligenceMonitor.local.pelican')
+    expect(wrapper.text()).not.toContain('intelligenceMonitor.history')
+    expect(wrapper.text()).toContain('intelligenceMonitor.fingerprint.only')
+    expect(wrapper.text()).toContain('My API Key')
+    await wrapper.get('[data-testid="fingerprint-run"]').trigger('click')
+    await wrapper.get('[data-testid="local-add-model"]').trigger('click')
+    expect(wrapper.emitted('fingerprintRun')).toEqual([[]])
+    expect(wrapper.emitted('addModel')).toEqual([[]])
+    expect(wrapper.emitted('run')).toBeUndefined()
+  })
+
   it('shows only the current group multiplier and never substitutes an old execution rate', async () => {
     const previous = { ...run(8), rate_snapshot: { effective_rate_multiplier: 0.7 } }
     const wrapper = render(plan({ latest_run: run(9, 'pending'), recent_runs: [previous] }))

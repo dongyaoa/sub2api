@@ -16,7 +16,7 @@ var _ service.IntelligenceMonitorListRepository = (*intelligenceMonitorRepositor
 const intelligenceRunSummaryColumns = `id,plan_id,plan_name,status,trigger,model,reasoning_effort,CASE WHEN test_kind='fingerprint' THEN ''::text ELSE prompt END AS prompt,source_type,source_name,source_endpoint,CASE WHEN test_kind='fingerprint' THEN '{}'::jsonb ELSE source_snapshot - 'channel_prompts' END AS source_snapshot,rate_snapshot,CASE WHEN test_kind='fingerprint' THEN '{}'::jsonb ELSE notes_snapshot END AS notes_snapshot,api_mode,timeout_seconds,''::text AS request_key_encrypted,''::text AS lease_token,started_at,finished_at,duration_ms,http_status,error,created_at,test_kind,fingerprint`
 
 const intelligencePlanSourceNamesSQL = `SELECT p.id,CASE p.source_type
-WHEN 'openai_oauth' THEN a.name WHEN 'upstream' THEN t.name WHEN 'local_group' THEN g.name END,p.fingerprint_enabled
+WHEN 'openai_oauth' THEN a.name WHEN 'upstream' THEN t.name WHEN 'local_group' THEN g.name END,p.pelican_enabled,p.fingerprint_enabled
 FROM intelligence_monitor_plans p
 LEFT JOIN accounts a ON p.source_type='openai_oauth' AND a.id=p.account_id AND a.deleted_at IS NULL
 LEFT JOIN upstream_targets t ON p.source_type='upstream' AND t.id=p.upstream_target_id AND t.deleted_at IS NULL
@@ -61,17 +61,21 @@ func (r *intelligenceMonitorRepository) LoadPlanListData(ctx context.Context, pl
 	if err != nil {
 		return nil, err
 	}
+	pelicanIDs := make([]int64, 0, len(ids))
 	fingerprintIDs := make([]int64, 0, len(ids))
 	for rows.Next() {
 		var id int64
 		var name sql.NullString
-		var fingerprintEnabled bool
-		if err = rows.Scan(&id, &name, &fingerprintEnabled); err != nil {
+		var pelicanEnabled, fingerprintEnabled bool
+		if err = rows.Scan(&id, &name, &pelicanEnabled, &fingerprintEnabled); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
 		if name.Valid {
 			out.SourceNames[id] = name.String
+		}
+		if pelicanEnabled {
+			pelicanIDs = append(pelicanIDs, id)
 		}
 		if fingerprintEnabled {
 			fingerprintIDs = append(fingerprintIDs, id)
@@ -82,8 +86,10 @@ func (r *intelligenceMonitorRepository) LoadPlanListData(ctx context.Context, pl
 	if err != nil {
 		return nil, err
 	}
-	if err = r.loadPlanKindRuns(ctx, ids, service.IntelligenceMonitorTestPelican, service.IntelligenceMonitorRetainedRuns, out.Runs); err != nil {
-		return nil, err
+	if len(pelicanIDs) > 0 {
+		if err = r.loadPlanKindRuns(ctx, pelicanIDs, service.IntelligenceMonitorTestPelican, service.IntelligenceMonitorRetainedRuns, out.Runs); err != nil {
+			return nil, err
+		}
 	}
 	if len(fingerprintIDs) > 0 {
 		if err = r.loadPlanKindRuns(ctx, fingerprintIDs, service.IntelligenceMonitorTestFingerprint, service.IntelligenceMonitorFingerprintRetainedRuns, out.FingerprintRuns); err != nil {

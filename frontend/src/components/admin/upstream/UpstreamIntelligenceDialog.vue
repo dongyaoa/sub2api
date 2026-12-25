@@ -3,28 +3,30 @@
     :is="embedded ? 'section' : BaseDialog"
     v-bind="embedded ? {} : {
       show: !closed, title: t(`${contextMessages}.title`, { name: contextName }),
-      width: manyPlans ? 'full' : 'extra-wide', motion: 'fade', unmountAfterLeave: true,
+      width: 'extra-wide', motion: 'fade', unmountAfterLeave: true,
       closeOnEscape: !childOpen, showCloseButton: true, onClose: close, onAfterLeave: finishClose,
     }"
   >
-    <div class="group-intelligence-content flex min-h-0 flex-col gap-2" :class="{ 'group-intelligence-embedded': embedded }" data-testid="group-intelligence-content">
+    <div class="group-intelligence-content flex min-h-0 flex-col" :class="embedded ? 'group-intelligence-embedded gap-2' : 'gap-1.5'" data-testid="group-intelligence-content">
       <div class="group-intelligence-heading flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-gray-50/70 px-3 py-1.5 dark:border-dark-700 dark:bg-dark-900/40">
         <div v-if="!embedded" class="flex min-w-0 flex-1 items-center gap-2">
           <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/10 dark:text-primary-400"><Icon name="lightbulb" size="sm" /></div>
           <div class="min-w-0"><p class="truncate text-sm font-semibold text-gray-800 dark:text-gray-100">{{ contextName }}</p><p class="truncate text-[10px] text-gray-500 dark:text-dark-400" :title="contextModels">{{ contextModels }}</p></div>
         </div>
-        <h4 v-else class="inline-flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-100"><Icon name="lightbulb" size="sm" class="text-primary-600 dark:text-primary-400" />{{ t('intelligenceMonitor.local.pelican') }}</h4>
+        <h4 v-else class="inline-flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-100"><Icon name="lightbulb" size="sm" class="text-primary-600 dark:text-primary-400" />{{ t('intelligenceMonitor.title') }}</h4>
         <div class="flex max-w-full items-center gap-2">
           <span v-if="embedded" class="hidden min-w-0 truncate text-[11px] text-gray-400 sm:inline" :title="contextModels">{{ contextModels }}</span>
           <button v-if="plans.length && canAddModel" type="button" class="btn btn-secondary btn-sm shrink-0" :disabled="loading || !!error" data-testid="group-intelligence-add-model" @click="openEditor()"><Icon name="plus" size="sm" class="mr-1" />{{ t('intelligenceMonitor.addModel') }}</button>
           <button v-if="!embedded" type="button" class="inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-gray-500 hover:bg-white hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400" :aria-busy="loading" data-testid="group-intelligence-refresh" @click="manualRefresh"><Icon name="refresh" size="sm" :class="loading && 'animate-spin'" />{{ t('intelligenceMonitor.refresh') }}</button>
         </div>
       </div>
-      <div class="group-intelligence-viewport min-h-0" :class="embedded ? '' : 'overflow-y-auto overscroll-contain'" data-testid="group-intelligence-viewport" @scroll.capture.passive="thumbnailQueue.onScroll" :aria-busy="loading && !loaded">
+      <div class="group-intelligence-viewport min-h-0" :class="embedded ? '' : 'flex-auto overflow-y-auto overscroll-contain'" data-testid="group-intelligence-viewport" @scroll.capture.passive="thumbnailQueue.onScroll" :aria-busy="loading && !loaded">
         <p v-if="error" role="alert" class="mb-3 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">{{ error }}</p>
         <div v-if="!loaded && !error" class="min-h-[220px] animate-pulse rounded-2xl border border-gray-100 bg-gray-50 motion-reduce:animate-none dark:border-dark-700 dark:bg-dark-800" data-testid="group-intelligence-loading" />
         <div v-if="plans.length" class="group-intelligence-plans grid min-w-0 grid-cols-1 gap-2">
-          <IntelligencePlanCard v-for="plan in plans" :key="plan.id" :plan="plan" :overview="overview" :busy="busy.has(plan.id)" :visible="!childOpen" :compact="compactCards" :preview-limit="previewLimit" @run="run(plan)" @fingerprint-run="runFingerprint(plan)" @fingerprint-select="openFingerprint" @toggle="toggle(plan)" @edit="openEditor(plan)" @history="runID => openHistory(plan, runID)" @archive="openArchive(plan)" />
+          <IntelligencePlanCard v-for="plan in plans" :key="plan.id" :plan="plan" :overview="overview" :busy="busy.has(plan.id)" :visible="!childOpen"
+            :compact="compactCards" :preview-limit="previewLimit" :fingerprint-tile="!embedded && fingerprintCount >= 2 && plan.pelican_enabled === false"
+            @run="run(plan)" @fingerprint-run="runFingerprint(plan)" @fingerprint-select="openFingerprint" @toggle="toggle(plan)" @edit="openEditor(plan)" @history="runID => openHistory(plan, runID)" @archive="openArchive(plan)" />
         </div>
         <div v-else-if="loaded && !error" class="flex min-h-[220px] flex-col items-center justify-center rounded-2xl border border-dashed border-gray-200 px-6 py-6 text-center dark:border-dark-700" data-testid="group-intelligence-empty">
           <div class="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-50 text-primary-500 dark:bg-primary-500/10"><Icon name="lightbulb" size="xl" /></div>
@@ -33,7 +35,7 @@
           <button type="button" class="btn btn-primary btn-sm mt-4" :disabled="loading" data-testid="group-intelligence-create" @click="openEditor()"><Icon name="plus" size="sm" class="mr-1.5" />{{ t('intelligenceMonitor.groupMonitor.create') }}</button>
         </div>
       </div>
-      <div class="flex shrink-0 flex-wrap justify-between gap-2 text-[10px] leading-5 text-gray-400 dark:text-dark-400"><span>{{ t(`${contextMessages}.sharedHint`) }}</span><span>{{ t('intelligenceMonitor.dialogPreviewHint', { count: previewLimit }) }}</span></div>
+      <div class="flex shrink-0 flex-wrap justify-between gap-2 text-[10px] text-gray-400 dark:text-dark-400" :class="embedded ? 'leading-5' : 'leading-4'"><span>{{ t(`${contextMessages}.sharedHint`) }}</span><span v-if="plans.length">{{ hasPelican ? t('intelligenceMonitor.dialogPreviewHint', { count: previewLimit }) : t('intelligenceMonitor.fingerprint.retention') }}</span></div>
     </div>
   </component>
   <IntelligencePlanDialog v-if="editor" :show="true" :plan="editing" :overview="overview" :upstream-target-id="account ? undefined : target?.id" :oauth-only="!!account" :oauth-account-id="account?.id" :initial-model="creatingModel" :monitored-plans="plans" @close="closeEditor" @saved="saved" />
@@ -74,8 +76,9 @@ const app = useAppStore()
 const previewLimit = 5
 const thumbnailQueue = provideIntelligenceThumbnailQueue()
 const plans = shallowRef<IntelligencePlan[]>([]), loaded = ref(false), error = ref('')
+const fingerprintCount = computed(() => plans.value.filter(plan => plan.pelican_enabled === false).length)
+const hasPelican = computed(() => fingerprintCount.value < plans.value.length)
 const compactCards = computed(() => !props.embedded && plans.value.length >= 2)
-const manyPlans = computed(() => !props.embedded && plans.value.length >= 3)
 const contextMessages = computed(() => props.account ? 'intelligenceMonitor.accountMonitor' : 'intelligenceMonitor.groupMonitor')
 const contextName = computed(() => props.account ? plans.value[0]?.source_name || props.account.name : props.target?.name || '')
 const anthropic = computed(() => props.target?.provider === 'anthropic' && !props.account)
@@ -93,6 +96,7 @@ const selectedFingerprint = ref<IntelligenceRun | null>(null)
 const childOpen = computed(() => editor.value || history.value || !!archiving.value || !!selectedFingerprint.value)
 watch(childOpen, open => emit('childOpen', open), { immediate: true })
 const selectedPlan = computed(() => plans.value.find(plan => plan.id === selectedID.value) || null)
+watch(selectedPlan, plan => { if (plan?.pelican_enabled === false) history.value = false })
 const selectedFingerprintRun = computed(() => {
   const selected = selectedFingerprint.value
   if (!selected) return null
@@ -147,7 +151,7 @@ function closeEditor() {
   void refresh()
 }
 function openHistory(plan: IntelligencePlan, runID?: number) {
-  if (!live() || childOpen.value) return
+  if (!live() || childOpen.value || plan.pelican_enabled === false) return
   selectedID.value = plan.id
   selectedRunID.value = runID ?? null
   history.value = true
@@ -196,8 +200,8 @@ async function action(plan: IntelligencePlan, callback: () => Promise<void>) {
   }
 }
 function run(plan: IntelligencePlan) {
-  const current = plans.value.find(item => item.id === plan.id) || plan
-  if (current.oauth_account_status?.monitoring_paused || isIntelligenceRunActive(current.latest_run)) return
+  const current = plans.value.find(item => item.id === plan.id)
+  if (!current || current.pelican_enabled === false || current.oauth_account_status?.monitoring_paused || isIntelligenceRunActive(current.latest_run)) return
   void action(plan, async () => {
     const queued = await intelligenceMonitorAPI.run(plan.id)
     if (!live()) return
@@ -248,15 +252,21 @@ defineExpose({ refresh: () => { previewRefresh.value++; return refresh() } })
 </script>
 
 <style scoped>
+/* Grow around the plans until the viewport limit; keep the controls visible. */
 .group-intelligence-content:not(.group-intelligence-embedded) {
   max-height: calc(95vh - 96px);
   max-height: calc(95dvh - 96px);
 }
-.group-intelligence-embedded { min-height: 280px; }
 @media (min-width: 640px) {
   .group-intelligence-content:not(.group-intelligence-embedded) {
     max-height: calc(90vh - 104px);
     max-height: calc(90dvh - 104px);
   }
+}
+.group-intelligence-viewport { container: monitor-plans / inline-size; }
+/* Two 20rem cards plus the gap. An odd final card keeps the same width. */
+@container monitor-plans (min-width: 40.5rem) {
+  .group-intelligence-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .group-intelligence-plans > :not(.fingerprint-tile) { grid-column: 1 / -1; }
 }
 </style>

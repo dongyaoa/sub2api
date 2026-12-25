@@ -22,7 +22,7 @@ INSERT INTO intelligence_monitor_plans(id,name,source_type,account_id,created_by
 	repo := &intelligenceMonitorRepository{db: db}
 	accountID := int64(901)
 	newPlan := func() *service.IntelligenceMonitorPlan {
-		return &service.IntelligenceMonitorPlan{Name: "New account monitor", SourceType: "openai_oauth", AccountID: &accountID, APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 1}
+		return &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: "New account monitor", SourceType: "openai_oauth", AccountID: &accountID, APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 1}
 	}
 	require.ErrorIs(t, repo.SavePlan(ctx, newPlan()), service.ErrIntelligenceOAuthPlanExists)
 	// Ordinary edits and pause toggles remain possible for old duplicate plans.
@@ -72,7 +72,7 @@ func TestIntelligenceOAuthPlansPostgresConcurrentCreation(t *testing.T) {
 	secondRepo := &intelligenceMonitorRepository{db: newDB()}
 	accountID := int64(901)
 	newPlan := func(name string) *service.IntelligenceMonitorPlan {
-		return &service.IntelligenceMonitorPlan{Name: name, SourceType: "openai_oauth", AccountID: &accountID, APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 1}
+		return &service.IntelligenceMonitorPlan{PelicanEnabled: true, Name: name, SourceType: "openai_oauth", AccountID: &accountID, APIMode: "responses", IntervalSeconds: 300, TimeoutSeconds: 600, CreatedBy: 1}
 	}
 	// Independent writers block on the same membership lock. Once released,
 	// one commits and the next observes that live account reservation.
