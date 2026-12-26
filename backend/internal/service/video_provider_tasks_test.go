@@ -28,7 +28,11 @@ func TestVideoProviderSharedGroup(t *testing.T) {
 	gw := &GatewayService{accountRepo: &modelsListAccountRepoStub{byGroup: map[int64][]Account{group.ID: accounts}}}
 	models, err := gw.VideoStudioModels(ctx, group)
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"happywan", "happywan-seconds", "seedance-2.5", "seedance-2.6", "pixverse-v7", "kling-4.5", "happywanJM", "minimax-h3", "minimax-h3-30s", "muse-video-2"}, models)
+	require.ElementsMatch(t, []string{
+		"happywan", "happywan-seconds", "seedance-2.5", "seedance-2.6", "pixverse-v7",
+		"muse2", "seedance-2.0-fast", "seedance-2.6-flash",
+		"kling-4.5", "happywanJM", "minimax-h3", "minimax-h3-30s", "muse-video-2",
+	}, models)
 	// Legacy accounts can share names. A generic account and a host with a
 	// look-alike suffix must not receive the current providers' payloads.
 	accounts = append(accounts, account(3, "https://api.yy2img.ai"), account(4, "https://across.fyi.example.org"), account(5, "https://proxy.example.org"))
@@ -115,6 +119,10 @@ func TestVideoProviderSettlement(t *testing.T) {
 		reserve, charge          float64
 	}{
 		{"happywan", "https://haoji.io", `{"model":"happywan","prompt":"waves","size":"1280x720","seconds":15,"metadata":{"client_request_id":"customer-id"},"reference_videos":[{"video_url":"https://cdn.example/a.mp4"}]}`, `{"id":"job","status":"completed","usage":{"state":"final","seconds":15,"reference_video_seconds":3.25}}`, BillingModePerRequest, 2 + 45.2*0.1, 2 + 3.25*0.1},
+		{"seedance-2.0-fast", "https://haoji.io", `{"model":"seedance-2.0-fast","prompt":"waves","size":"adaptive-480p","seconds":4,"reference_videos":[{"video_url":"https://cdn.example/a.mp4"}]}`, `{"id":"job","status":"completed","usage":{"state":"final","seconds":4,"reference_video_seconds":2.25}}`, BillingModePerRequest, 2 + 15*0.1, 2 + 2.25*0.1},
+		{"seedance-2.6-flash", "https://haoji.io", `{"model":"seedance-2.6-flash","prompt":"waves","size":"1280x720","seconds":30,"reference_videos":[{"video_url":"https://cdn.example/a.mp4"}]}`, `{"id":"job","status":"completed","usage":{"state":"final","seconds":30,"reference_video_seconds":1.8}}`, BillingModePerRequest, 2 + 30*0.1, 2 + 1.8*0.1},
+		{"seedance-2.6-flash", "https://haoji.io", `{"model":"seedance-2.6-flash","prompt":"waves","size":"1280x720","seconds":30,"reference_audios":[{"audio_url":"https://cdn.example/a.mp3"}]}`, `{"id":"job","status":"completed","usage":{"state":"final","seconds":30,"reference_video_seconds":0}}`, BillingModePerRequest, 2, 2},
+		{"muse2", "https://haoji.io", `{"model":"muse2","size":"720x1280","reference_videos":[{"video_url":"https://cdn.example/a.mp4"}],"extra_parameters":{"keep_clip_sound":true}}`, `{"id":"job","status":"completed","usage":{"state":"final","seconds":10,"reference_video_seconds":4.5}}`, BillingModeVideo, (10 + 30) * 2, (10 + 4.5) * 2},
 		{"seedance-2.6", "https://api.haoji.io/v1", `{"model":"seedance-2.6","prompt":"waves","size":"3840x2160","seconds":22,"reference_videos":[{"video_url":"https://cdn.example/a.mp4"}]}`, `{"id":"job","status":"completed","usage":{"state":"final","seconds":22,"reference_video_seconds":1.9}}`, BillingModeVideo, (22 + 30.2) * 2, (22 + 1.9) * 2},
 		{"muse-video-2", "https://across.fyi", `{"model":"muse-video-2","prompt":"waves","seconds":25,"reference_videos":["https://cdn.example/a.mp4"]}`, `{"id":"job","status":"completed","video_url":"https://cdn.example/job.mp4","usage":{"reference_video_seconds":1.9}}`, BillingModeVideo, 50, 50},
 		{"minimax-h3-30s", "https://across.fyi/v1", `{"model":"minimax-h3-30s","prompt":"waves","seconds":30,"resolution":"1536p"}`, `{"id":"job","status":"succeeded","video_url":"https://cdn.example/job.mp4","seconds":30}`, BillingModeVideo, 60, 60},
@@ -140,10 +148,10 @@ func TestVideoProviderSettlement(t *testing.T) {
 			key := &APIKey{ID: 2, UserID: 1, User: &User{ID: 1}, GroupID: i64p(gid), Group: &Group{ID: gid, Platform: PlatformOpenAI, RateMultiplier: 1}}
 			store := &seedanceWorkerStore{due: make(chan *SeedanceQueueTask, 1), done: make(chan *SeedanceQueueTask, 1)}
 			worker := NewSeedanceQueueTasks(store, svc, &APIKeyService{apiKeyRepo: &seedanceQueueKeyRepo{key: key}}, nil)
-			if tc.model == "happywan" {
+			if tc.mode == BillingModePerRequest && len(info.InputVideoURLs) > 0 {
 				_, err = worker.Submit(ctx, key, account, nil, tc.model, tc.model, tc.model, payload, "idem")
 				require.ErrorIs(t, err, ErrVideoPricingNotConfigured)
-				card.Intervals = append(card.Intervals, PricingInterval{TierLabel: "reference-720p", PerRequestPrice: &ref})
+				card.Intervals = append(card.Intervals, PricingInterval{TierLabel: "reference-" + info.Resolution, PerRequestPrice: &ref})
 			}
 			estimate, ok := svc.EstimateInflightReservation(ctx, key, InflightEstimateRequest{Kind: InflightEstimateVideo, Model: tc.model, VideoDurationSeconds: info.DurationSeconds, VideoResolution: info.Resolution, VideoPricingTier: info.Resolution, VideoHasReference: len(info.InputVideoURLs) > 0})
 			require.True(t, ok)
@@ -178,6 +186,11 @@ func TestVideoProviderSettlement(t *testing.T) {
 			require.NoError(t, err)
 			if endpoint == OpenAIEndpointCapabilityHaojiVideo {
 				require.Equal(t, task.ID, gjson.GetBytes(sent, "metadata.client_request_id").String())
+				require.Equal(t, tc.model, gjson.GetBytes(sent, "model").String())
+				if tc.model == "muse2" {
+					require.True(t, gjson.GetBytes(sent, "extra_parameters.keep_clip_sound").Bool())
+					require.Equal(t, int64(10), gjson.GetBytes(sent, "seconds").Int())
+				}
 			} else {
 				require.JSONEq(t, string(payload), string(sent))
 			}

@@ -218,7 +218,7 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 		if videoTaskProvider(endpoint) != provider || gjson.GetBytes(payload, "model").String() != upstreamModel {
 			return nil, ErrVideoStudioModelNotAllowed
 		}
-		spec := haojiVideoSpecs[model]
+		spec := haojiVideoSpecs[model].videoModelSpec
 		if provider == haojiVideoProvider {
 			seconds, size, resolution = haojiVideoDimensions(payload)
 		} else {
@@ -276,15 +276,13 @@ func (s *SeedanceQueueTasks) submit(ctx context.Context, key *APIKey, account *A
 	}
 	referenceUnits := 0.0
 	if (provider == haojiVideoProvider || (provider == acrossVideoProvider && model == "happywanJM")) && gjson.GetBytes(payload, "reference_videos.#").Int() > 0 {
-		ref := tier
-		if model == "happywan" {
-			ref = quote.Tiers[referencePricePrefix+resolution]
-			if !ref.Configured {
-				return nil, ErrVideoPricingNotConfigured
-			}
+		ref := quote.referenceVideoTier(resolution)
+		if !ref.Configured {
+			return nil, ErrVideoPricingNotConfigured
 		}
-		referenceUnits = maxReferenceSeconds(model)
-		if provider == acrossVideoProvider {
+		if provider == haojiVideoProvider {
+			referenceUnits = haojiVideoSpecs[model].maxReferenceSeconds
+		} else {
 			// Across does not guarantee reference usage on GET. Measure the
 			// submitted files before accepting a job and reserve the exact sum.
 			referenceUnits = s.gateway.measureAcrossReferences(ctx, account, payload)

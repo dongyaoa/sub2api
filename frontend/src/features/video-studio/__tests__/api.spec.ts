@@ -14,6 +14,7 @@ describe('video studio API', () => {
   it.each([
     ['happywan', 'frames'], ['happywan-seconds', 'frames'], ['seedance-2.5', 'frames'],
     ['seedance-2.6', 'frames'], ['pixverse-v7', 'first'], ['kling-4.5', 'kling'],
+    ['seedance-2.0-fast', 'objects'], ['seedance-2.6-flash', 'objects'], ['muse2', 'frames'],
     ['happywanJM', 'references'], ['minimax-h3', 'references'], ['minimax-h3-30s', 'references'],
     ['muse-video-2', 'references'],
   ] as const)('sends %s text and image requests to the same videos endpoint with native fields', async (model, kind) => {
@@ -28,6 +29,7 @@ describe('video studio API', () => {
       first: { first_frame: { image_url: first } },
       kling: { image_url: first, last_frame_url: last },
       references: { reference_images: [first, last] },
+      objects: { reference_images: [{ image_url: first }, { image_url: last }] },
     }
     await submitVideoTask('site-key', { ...base, duration: 8 })
     await submitVideoTask('site-key', { ...base, duration: 8, first_frame: first, last_frame: last, image_references: [first, last] })
@@ -35,6 +37,30 @@ describe('video studio API', () => {
     expect(fetchMock.mock.calls[1]?.[0]).toMatch(/\/v1\/videos$/)
     expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body)).toEqual({ ...base, seconds: 8 })
     expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body)).toEqual({ ...base, seconds: 8, ...media[kind] })
+  })
+
+  it('omits an empty muse2 prompt with visual media and sends only the chosen frame or reference inputs', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: 'video_id' }) })
+    vi.stubGlobal('fetch', fetchMock)
+    const common = { model: 'muse2', resolution: '720p', aspect_ratio: '21:9' } as const
+    const image = 'https://example.com/end.png'
+    const video = 'https://example.com/clip.mp4'
+    const request = { ...common, prompt: '', duration: 10 }
+    await submitVideoTask('key', { ...request, last_frame: image })
+    await submitVideoTask('key', { ...request, image_references: [image], video_references: [video], keep_clip_sound: true })
+    expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body)).toEqual({ ...common, seconds: 10, last_frame: { image_url: image } })
+    expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body)).toEqual({
+      ...common, seconds: 10, reference_images: [{ image_url: image }], reference_videos: [{ video_url: video }], extra_parameters: { keep_clip_sound: true },
+    })
+  })
+
+  it('serializes the flash audio-only input as a native array of objects', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: 'video_id' }) })
+    vi.stubGlobal('fetch', fetchMock)
+    const audio = 'https://example.com/sound.wav'
+    const common = { model: 'seedance-2.6-flash', prompt: 'Wave', resolution: '720p', aspect_ratio: '16:9' } as const
+    await submitVideoTask('key', { ...common, duration: 5, audio_references: [audio] })
+    expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body)).toEqual({ ...common, seconds: 5, reference_audios: [{ audio_url: audio }] })
   })
 
   it.each(['gemini-omni-flash', 'gemini-omni-1.2-flash'])('creates %s tasks on /v1/videos with the selected ID and parameters', async (model) => {

@@ -58,7 +58,7 @@
       </thead>
       <tbody>
         <tr
-          v-for="{ model: m, period, key } in rows"
+          v-for="{ model: m, period, key, referenceRows } in rows"
           :key="key"
           class="border-b border-gray-100 transition-colors last:border-b-0 hover:bg-gray-50/70 dark:border-dark-800 dark:hover:bg-dark-800/50"
         >
@@ -201,8 +201,15 @@
           <!-- 按次 / 按图片计费:实付区整体合并,阶梯芯片或单一按次价 -->
           <template v-else>
             <td colspan="3" class="pz-cell px-3 py-2.5 align-middle">
+              <ReferenceVideoComparison
+                v-if="referenceRows?.length"
+                :model-name="m.name"
+                :rows="referenceRows"
+                :per-second="billingMode(m) === BILLING_MODE_VIDEO"
+                :format-price="value => paidRequestPrice(m, value)"
+              />
               <div
-                v-if="requestIntervals(m).length"
+                v-else-if="requestIntervals(m).length"
                 class="flex flex-wrap items-center gap-1.5"
               >
                 <span
@@ -212,7 +219,7 @@
                 >
                   <span class="font-sans text-gray-400 dark:text-dark-500">{{ tierLabel(iv) }}</span>
                   {{ paidRequestPrice(m, iv.per_request_price)
-                  }}<span class="font-sans text-gray-400 dark:text-dark-500">{{ perUnitSuffix(m) }}</span>
+                  }}<span class="font-sans text-gray-400 dark:text-dark-500">{{ perUnitSuffix(m, iv.tier_label) }}</span>
                 </span>
               </div>
               <template v-else-if="m.pricing?.per_request_price != null">
@@ -332,8 +339,10 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
+import ReferenceVideoComparison from '@/components/models/ReferenceVideoComparison.vue'
+import { referenceVideoPrices, type ReferenceVideoPrice } from '@/components/models/referenceVideoPricing'
 import { useClipboard } from '@/composables/useClipboard'
-import { formatScaled, resolveIntervalPrices } from '@/utils/pricing'
+import { formatScaled, isVideoReferenceTier, resolveIntervalPrices } from '@/utils/pricing'
 import { platformAccentColor, platformBadgeLightClass, platformLabel } from '@/utils/platformColors'
 import {
   BILLING_MODE_TOKEN,
@@ -416,6 +425,7 @@ function billingMode(m: PlazaModel): BillingMode {
 }
 
 function billingModeLabel(m: PlazaModel): string {
+  if (billingMode(m) === BILLING_MODE_VIDEO) return t('modelPlaza.table.perSecond')
   return billingMode(m) === BILLING_MODE_IMAGE
     ? t('modelPlaza.table.perImage')
     : t('modelPlaza.table.perRequest')
@@ -429,11 +439,15 @@ interface PlazaRow {
   model: PlazaModel
   period: PlazaTimePricingPeriod | null
   key: string
+  referenceRows?: ReferenceVideoPrice[]
 }
 
 const rows = computed<PlazaRow[]>(() =>
   sortedModels.value.flatMap((m) => {
-    const base: PlazaRow = { model: m, period: null, key: `${m.platform}:${m.name}` }
+    const base: PlazaRow = {
+      model: m, period: null, key: `${m.platform}:${m.name}`,
+      referenceRows: referenceVideoPrices(m.name, m.pricing)
+    }
     const periodRows = timePeriods(m).map<PlazaRow>((p, idx) => ({
       model: m,
       period: p,
@@ -483,11 +497,12 @@ function official(value: number | null | undefined): string {
   return formatScaled(value, PER_MILLION, MIN_DECIMALS)
 }
 
-/** 非 token 计费的单位后缀:按图片 → “/ 张”,按次 → “/ 次”。 */
-function perUnitSuffix(m: PlazaModel): string {
-  return billingMode(m) === BILLING_MODE_IMAGE
-    ? t('modelPlaza.table.perUnitImage')
-    : t('modelPlaza.table.perUnitRequest')
+function perUnitSuffix(m: PlazaModel, tier?: string): string {
+  if (billingMode(m) === BILLING_MODE_IMAGE) return t('modelPlaza.table.perUnitImage')
+  if (billingMode(m) === BILLING_MODE_VIDEO || isVideoReferenceTier(m.name, tier)) {
+    return t('modelPlaza.table.perUnitSecond')
+  }
+  return t('modelPlaza.table.perUnitRequest')
 }
 
 function hasCachePricing(m: PlazaModel): boolean {

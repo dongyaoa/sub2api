@@ -62,9 +62,28 @@ function videoEndpointBody(payload: GenerateVideoRequest) {
   const spec = getVideoEndpointSpec(payload.model)
   if (!spec) return payload
   const { model, prompt, resolution, aspect_ratio, duration: seconds } = payload
-  const body = { model, prompt, seconds, resolution, aspect_ratio }
+  const body = { model, ...(model === 'muse2' && !prompt ? {} : { prompt }), seconds, resolution, aspect_ratio }
   const first = payload.first_frame || payload.image?.url
   const last = spec.lastFrame && payload.last_frame
+  if (spec.objectReferences) {
+    if (spec.imageField === 'first_frame' && (first || last)) {
+      return {
+        ...body,
+        ...(first ? { first_frame: { image_url: first } } : {}),
+        ...(last ? { last_frame: { image_url: last } } : {}),
+      }
+    }
+    const images = payload.image_references || (first ? [first] : [])
+    const videos = payload.video_references || []
+    const audios = spec.objectReferences.maxAudios ? payload.audio_references || [] : []
+    return {
+      ...body,
+      ...(images.length ? { reference_images: images.map(image_url => ({ image_url })) } : {}),
+      ...(videos.length ? { reference_videos: videos.map(video_url => ({ video_url })) } : {}),
+      ...(audios.length ? { reference_audios: audios.map(audio_url => ({ audio_url })) } : {}),
+      ...(model === 'muse2' && videos.length && payload.keep_clip_sound ? { extra_parameters: { keep_clip_sound: true } } : {}),
+    }
+  }
   if (spec.imageField === 'reference_images') {
     const images = payload.image_references || (first ? [first] : [])
     return images.length ? { ...body, reference_images: images } : body

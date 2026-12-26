@@ -48,9 +48,10 @@ func TestPublicVideoGuideRequests(t *testing.T) {
 		covered[model] = true
 	}
 	require.True(t, upgrade, "missing preview upgrade example")
-	for _, models := range []map[string]videoModelSpec{haojiVideoSpecs, acrossVideoSpecs} {
-		for model := range models {
-			require.True(t, covered[model], "missing example for %s", model)
-		}
+	for model := range haojiVideoSpecs {
+		require.True(t, covered[model], "missing example for %s", model)
+	}
+	for model := range acrossVideoSpecs {
+		require.True(t, covered[model], "missing example for %s", model)
 	}
 }

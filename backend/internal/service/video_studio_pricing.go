@@ -28,6 +28,15 @@ type VideoStudioPricing struct {
 	Tiers          map[string]VideoStudioTierPrice `json:"tiers"`
 }
 
+// A per-request quote prices the generation and its reference seconds
+// separately. Never use the whole video price as a per-second fallback.
+func (q *VideoStudioPricing) referenceVideoTier(resolution string) VideoStudioTierPrice {
+	if q.BillingMode == BillingModePerRequest {
+		return q.Tiers[referencePricePrefix+resolution]
+	}
+	return q.Tiers[resolution]
+}
+
 func videoUsageModel(result *OpenAIForwardResult, billingModel string) string {
 	if result != nil {
 		for _, model := range []string{result.UpstreamModel, result.Model, result.BillingModel} {

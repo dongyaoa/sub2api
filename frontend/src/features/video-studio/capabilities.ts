@@ -25,7 +25,15 @@ interface VideoEndpointSpec {
   imageField: 'first_frame' | 'image_url' | 'reference_images'
   lastFrame?: boolean
   maxImages?: number
-  upload: 'https' | 'png-jpeg' | 'standard'
+  upload: 'https' | 'png-jpeg' | 'standard' | 'haoji'
+  objectReferences?: {
+    maxVideos: number
+    maxAudios: number
+    maxTotal: number
+    maxPrompt: number
+    maxVideoSeconds: number
+    audioOnly?: boolean
+  }
 }
 
 const fixedRatios: VideoAspectRatio[] = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
@@ -40,6 +48,21 @@ const minimaxH3: VideoEndpointSpec = {
 const videoEndpoints = new Map<string, VideoEndpointSpec>([
   ['happywan', happywan],
   ['happywan-seconds', happywan],
+  ['seedance-2.0-fast', {
+    min: 4, max: 15, resolutions: ['480p', '720p'], ratios: happywan.ratios,
+    imageField: 'reference_images', maxImages: 9, upload: 'haoji',
+    objectReferences: { maxVideos: 3, maxAudios: 3, maxTotal: 12, maxPrompt: 5000, maxVideoSeconds: 15 },
+  }],
+  ['seedance-2.6-flash', {
+    min: 4, max: 30, resolutions: ['720p'], ratios: happywan.ratios,
+    imageField: 'reference_images', maxImages: 10, upload: 'haoji',
+    objectReferences: { maxVideos: 5, maxAudios: 5, maxTotal: 20, maxPrompt: 5000, maxVideoSeconds: 30, audioOnly: true },
+  }],
+  ['muse2', {
+    min: 4, max: 30, resolutions: ['720p'], ratios: fixedRatios,
+    imageField: 'first_frame', lastFrame: true, maxImages: 16, upload: 'haoji',
+    objectReferences: { maxVideos: 3, maxAudios: 0, maxTotal: 19, maxPrompt: 8000, maxVideoSeconds: 30 },
+  }],
   ['seedance-2.5', { ...happywan, max: 30 }],
   ['seedance-2.6', { ...happywan, max: 30, resolutions: ['720p', '1080p', '4k'] }],
   ['pixverse-v7', { ...happywan, max: 60, resolutions: [...happywan.resolutions, '2k'], ratios: fixedRatios, lastFrame: false }],
@@ -70,7 +93,7 @@ export function filterVideoModels(models: VideoModel[]): VideoModel[] {
     const id = item.id?.trim()
     if (!id || seen.has(id) || item.studio_compatible === false || !isVideoGenerationModel(id)) return false
     // Older catalogs also contain these IDs under incompatible wire protocols.
-    if ((id === 'seedance-2.5' || id === 'minimax-h3') && !item.studio_compatible) return false
+    if ((id === 'seedance-2.0-fast' || id === 'seedance-2.5' || id === 'minimax-h3') && !item.studio_compatible) return false
     seen.add(id)
     return true
   })

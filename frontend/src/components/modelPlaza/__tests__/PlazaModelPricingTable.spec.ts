@@ -134,8 +134,8 @@ describe('PlazaModelPricingTable', () => {
     }
   })
 
-  it('applies video independent rates to resolution tiers', () => {
-    const model = tokenModel({ name: 'video-tier-test', official_pricing: null })
+  it('applies video independent rates and second units to muse2 resolution tiers', () => {
+    const model = tokenModel({ name: 'muse2', official_pricing: null })
     model.pricing!.billing_mode = 'video'
     model.pricing!.intervals = [{
       min_tokens: 0, max_tokens: null, tier_label: '720p',
@@ -147,6 +147,52 @@ describe('PlazaModelPricingTable', () => {
     })
     expect(wrapper.text()).toContain('720p')
     expect(wrapper.text()).toContain('$1.00')
+    expect(wrapper.text()).toContain('modelPlaza.table.perSecond')
+    const comparison = wrapper.get('.video-comparison')
+    expect(comparison.findAll('strong').map(el => el.text())).toEqual(['$1.00', '$1.00'])
+    expect(comparison.findAll('.price-unit').map(el => el.text())).toEqual(['modelSquare.referenceUnit', 'modelSquare.referenceUnit'])
+    expect(comparison.get('td:last-child').text()).toMatch(/^\+\s*\$1\.00/)
+    expect(comparison.find('button, input, select').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('modelPlaza.table.perUnitRequest')
+    wrapper.unmount()
+  })
+
+  it.each(['happywan-seconds', 'pixverse-v7', 'happywanjm'])('applies the user rate to both per-second columns for %s', name => {
+    const model = tokenModel({ name, official_pricing: null })
+    model.pricing!.billing_mode = 'video'
+    model.pricing!.per_request_price = 0.27
+    const wrapper = mountTable([model], 0.15, 0.5)
+    const comparison = wrapper.get('.video-comparison')
+    expect(comparison.findAll('thead th').map(el => el.text())).toEqual([
+      'modelSquare.resolution', 'modelSquare.generationPrice', 'modelSquare.withReference'
+    ])
+    expect(comparison.findAll('th[scope="row"]')).toHaveLength(name === 'pixverse-v7' ? 4 : 3)
+    expect(comparison.findAll('strong').every(price => price.text() === '$0.135')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each(['seedance-2.0-fast', 'seedance-2.6-flash', 'happywan'])('displays the fixed fee and reference surcharge without estimating a total for %s', name => {
+    const model = tokenModel({ name, official_pricing: null })
+    model.pricing!.billing_mode = 'per_request'
+    model.pricing!.intervals = ['720p', 'reference-720P'].map((tier_label, index) => ({
+      min_tokens: 0, max_tokens: null, tier_label,
+      input_price: null, output_price: null, cache_write_price: null,
+      cache_read_price: null, per_request_price: index === 0 ? 2 : 0.1
+    }))
+    const wrapper = mountTable([model], 0.5, null, {
+      videoRateIndependent: true, videoRateMultiplier: 1
+    })
+    const comparison = wrapper.get('.video-comparison')
+    expect(comparison.get('th[scope="row"]').text()).toBe('720p')
+    expect(comparison.findAll('thead th').map(el => el.text())).toEqual([
+      'modelSquare.resolution', 'modelSquare.generationPrice', 'modelSquare.withReference'
+    ])
+    expect(comparison.findAll('strong').map(el => el.text())).toEqual(['$1.00', '$0.05'])
+    expect(comparison.findAll('.price-unit').map(el => el.text())).toEqual(['modelSquare.perVideo', 'modelSquare.referenceUnit'])
+    expect(comparison.get('td:last-child').text()).toMatch(/\+\s*\$0\.05/)
+    expect(comparison.text()).not.toContain('reference-720P')
+    expect(comparison.find('.duration-options, button, input, select').exists()).toBe(false)
+    expect(comparison.text()).not.toMatch(/modelSquare\.(referenceDuration|referenceEstimate)/)
     wrapper.unmount()
   })
 

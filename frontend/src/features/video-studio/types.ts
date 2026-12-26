@@ -24,7 +24,7 @@ export interface VideoModelPricing {
   billing_mode: 'per_request' | 'image' | 'video' | 'token'
   pricing_source: string
   rate_multiplier: number
-  tiers: Partial<Record<VideoResolution, { base_price: number; unit_price: number; configured: boolean }>> | null
+  tiers: Partial<Record<VideoResolution | `reference-${VideoResolution}`, { base_price: number; unit_price: number; configured: boolean }>> | null
 }
 
 export interface GenerateVideoRequest {
@@ -39,6 +39,8 @@ export interface GenerateVideoRequest {
   last_frame?: string
   image_references?: string[]
   video_references?: string[]
+  audio_references?: string[]
+  keep_clip_sound?: boolean
   image?: {
     url: string
   }

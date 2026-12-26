@@ -23,6 +23,9 @@ func TestHaojiVideoModels(t *testing.T) {
 		{"happywan-seconds", "1080p", "21:9", "2520x1080", 45},
 		{"seedance-2.5", "720p", "1:1", "720x720", 30},
 		{"seedance-2.6", "4k", "adaptive", "adaptive-4k", 30},
+		{"seedance-2.0-fast", "480p", "adaptive", "adaptive-480p", 15},
+		{"seedance-2.6-flash", "720p", "adaptive", "adaptive-720p", 30},
+		{"muse2", "720p", "21:9", "1680x720", 30},
 		{"pixverse-v7", "2k", "3:4", "1440x1920", 60},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
@@ -68,6 +71,107 @@ func TestHaojiVideoNativeReferences(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "https://cdn.example/a.png", gjson.GetBytes(body, "first_frame.image_url").String())
 	require.False(t, gjson.GetBytes(body, "input_reference").Exists())
+}
+
+func TestHaojiVideoMuse2FramesAndOriginalSound(t *testing.T) {
+	const image = `{"image_url":"https://cdn.example/a.png"}`
+	const clip = `[{"video_url":"https://cdn.example/b.mp4"}]`
+	for _, fields := range []string{
+		`"first_frame":` + image,
+		`"last_frame":` + image,
+		`"first_frame":` + image + `,"last_frame":` + image,
+		`"reference_images":[` + image + `]`,
+		`"reference_videos":` + clip + `,"extra_parameters":{"keep_clip_sound":true}`,
+		`"reference_videos":` + clip + `,"extra_parameters":{"keep_clip_sound":false}`,
+	} {
+		body := []byte(`{"model":"muse2","resolution":"720p","aspect_ratio":"4:3",` + fields + `}`)
+		info, payload, err := ParseProviderVideoRequest(OpenAIEndpointCapabilityHaojiVideo, "muse2", "application/json", body)
+		require.NoError(t, err)
+		require.Equal(t, 10, info.DurationSeconds)
+		require.Empty(t, info.Prompt)
+		require.NotEmpty(t, append(info.InputImageURLs, info.InputVideoURLs...))
+		require.JSONEq(t, `{"model":"muse2","size":"960x720","seconds":10,`+fields+`}`, string(payload))
+	}
+	for _, fields := range []string{
+		`"reference_images":[]`, `"reference_videos":[]`, `"reference_image_urls":[]`,
+		`"prompt":"clip","reference_audios":[{"audio_url":"https://cdn.example/c.mp3"}]`,
+		`"last_frame":` + image + `,"reference_videos":` + clip,
+		`"last_frame":` + image + `,"reference_image_urls":["https://cdn.example/a.png"]`,
+		`"last_frame":` + image + `,"mode":"t2v"`,
+		`"prompt":"clip","extra_parameters":{"keep_clip_sound":true}`,
+		`"reference_videos":` + clip + `,"extra_parameters":{"keep_clip_sound":"true"}`,
+		`"reference_videos":` + clip + `,"extra_parameters":{"keep_clip_sound":true,"unknown":0}`,
+		`"reference_videos":` + clip + `,"keep_clip_sound":true`,
+	} {
+		_, err := NormalizeHaojiVideoRequest("", []byte(`{"model":"muse2","size":"1280x720",`+fields+`}`))
+		require.Error(t, err, fields)
+	}
+	for _, size := range []string{"854x480", "1920x1080", "adaptive-720p"} {
+		_, err := NormalizeHaojiVideoRequest("", []byte(fmt.Sprintf(`{"model":"muse2","prompt":"clip","size":%q}`, size)))
+		require.Error(t, err)
+	}
+}
+
+func TestHaojiVideoSeedanceReferenceRules(t *testing.T) {
+	const audio = `"reference_audios":[{"audio_url":"https://cdn.example/c.mp3"}]`
+	for _, model := range []string{"seedance-2.0-fast", "seedance-2.6-flash"} {
+		base := `{"model":"` + model + `","prompt":"wave","seconds":4,"size":"1280x720",`
+		for _, field := range []string{
+			`"first_frame":{"image_url":"https://cdn.example/start.png"}`,
+			`"last_frame":{"image_url":"https://cdn.example/end.png"}`,
+			`"input_reference":"https://cdn.example/start.png"`,
+			`"image":"https://cdn.example/start.png"`,
+			`"extra_parameters":{"keep_clip_sound":false}`,
+		} {
+			_, err := NormalizeHaojiVideoRequest("", []byte(base+field+`}`))
+			require.Error(t, err, model, field)
+		}
+		_, err := NormalizeHaojiVideoRequest("", []byte(base+audio+`}`))
+		require.Equal(t, model == "seedance-2.6-flash", err == nil)
+		_, err = NormalizeHaojiVideoRequest("", []byte(base+audio+`,"reference_image_urls":["https://cdn.example/start.png"]}`))
+		require.NoError(t, err)
+		_, err = NormalizeHaojiVideoRequest("", []byte(`{"model":"`+model+`","prompt":"wave","seconds":4,"size":"854x480"}`))
+		require.Equal(t, model == "seedance-2.0-fast", err == nil)
+	}
+	fields := map[string]any{"model": "seedance-2.0-fast", "prompt": "waves", "seconds": 4, "size": "1280x720"}
+	for _, tc := range []struct {
+		kind string
+		n    int
+	}{{"image", 9}, {"video", 3}, {"audio", 1}} {
+		refs := make([]map[string]string, tc.n)
+		for i := range refs {
+			refs[i] = map[string]string{tc.kind + "_url": fmt.Sprintf("https://cdn.example/%s%d", tc.kind, i)}
+		}
+		fields["reference_"+tc.kind+"s"] = refs
+		body, err := json.Marshal(fields)
+		require.NoError(t, err)
+		_, err = NormalizeHaojiVideoRequest("", body)
+		if tc.kind == "audio" {
+			require.ErrorContains(t, err, "12 references")
+		} else {
+			require.NoError(t, err)
+		}
+	}
+}
+
+func TestHaojiVideoCapabilities(t *testing.T) {
+	for _, model := range []string{"seedance-2.0-fast", "seedance-2.6-flash", "muse2"} {
+		caps := DescribePublicVideoInputs(model, OpenAIEndpointCapabilityHaojiVideo)
+		require.NotNil(t, caps)
+		require.Equal(t, "reference_objects", caps.RequestFormat)
+		require.True(t, caps.FileUpload)
+		require.Equal(t, "reference_images[].image_url", caps.Inputs["reference_image"].Field)
+		if model == "muse2" {
+			require.Equal(t, 16, caps.Inputs["reference_image"].MaxItems)
+			require.Contains(t, caps.Inputs, "first_frame")
+			require.Contains(t, caps.Inputs, "last_frame")
+			require.NotContains(t, caps.Inputs, "reference_audio")
+		} else {
+			require.NotContains(t, caps.Inputs, "first_frame")
+			require.NotContains(t, caps.Inputs, "last_frame")
+			require.Contains(t, caps.Inputs, "reference_audio")
+		}
+	}
 }
 
 func TestHaojiVideoModerationAndBillingInputs(t *testing.T) {
@@ -147,6 +251,16 @@ func TestHaojiVideoMediaLimits(t *testing.T) {
 		{"seedance-2.6", "audio", 10001, 1, false},
 		{"pixverse-v7", "video", 1, 6, false},
 		{"pixverse-v7", "audio", 1, 5, true},
+		{"seedance-2.0-fast", "image", 5000, 9, true},
+		{"seedance-2.0-fast", "video", 5001, 3, false},
+		{"seedance-2.0-fast", "video", 1, 4, false},
+		{"seedance-2.6-flash", "image", 5000, 10, true},
+		{"seedance-2.6-flash", "audio", 5001, 5, false},
+		{"seedance-2.6-flash", "audio", 1, 6, false},
+		{"muse2", "video", 8000, 3, true},
+		{"muse2", "image", 8001, 1, false},
+		{"muse2", "image", 8000, 17, false},
+		{"muse2", "video", 1, 4, false},
 	} {
 		list := make([]map[string]string, tc.count)
 		for i := range list {
@@ -156,6 +270,32 @@ func TestHaojiVideoMediaLimits(t *testing.T) {
 		require.NoError(t, err)
 		_, err = NormalizeHaojiVideoRequest("", raw)
 		require.Equal(t, tc.valid, err == nil, "%+v: %v", tc, err)
+	}
+}
+
+func TestHaojiVideoNewMultipartModels(t *testing.T) {
+	for _, tc := range []struct{ model, field, url, expected string }{
+		{"seedance-2.0-fast", "images[]", "https://cdn.example/image.jpg", "reference_images.0.image_url"},
+		{"seedance-2.6-flash", "audios", "https://cdn.example/a.mp3", "reference_audios.0.audio_url"},
+		{"muse2", "last_frame", "https://cdn.example/end.jpg", "last_frame.image_url"},
+		{"muse2", "videos", "https://cdn.example/v.mp4", "reference_videos.0.video_url"},
+	} {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		require.NoError(t, w.WriteField("model", tc.model))
+		if tc.model != "muse2" {
+			require.NoError(t, w.WriteField("prompt", "waves"))
+		}
+		require.NoError(t, w.WriteField(tc.field, tc.url))
+		if tc.field == "videos" {
+			require.NoError(t, w.WriteField("extra_parameters", `{"keep_clip_sound":true}`))
+		}
+		require.NoError(t, w.Close())
+		body, err := NormalizeHaojiVideoRequest(w.FormDataContentType(), buf.Bytes())
+		require.NoError(t, err)
+		require.Equal(t, tc.url, gjson.GetBytes(body, tc.expected).String())
+		require.Equal(t, int64(4), gjson.GetBytes(body, "seconds").Int())
+		require.Equal(t, tc.field == "videos", gjson.GetBytes(body, "extra_parameters.keep_clip_sound").Bool())
 	}
 }
 

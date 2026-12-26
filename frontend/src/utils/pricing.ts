@@ -1,3 +1,17 @@
+// These per-request video models also charge by the second for reference clips.
+// Share the supported resolutions between the price editor and both catalogs.
+export const perVideoResolutions: Record<string, string[]> = {
+  happywan: ['480p', '720p', '1080p'],
+  'seedance-2.0-fast': ['480p', '720p'],
+  'seedance-2.6-flash': ['720p'],
+}
+
+export function isVideoReferenceTier(model: string, tier?: string): boolean {
+  const labels = perVideoResolutions[model]
+  const normalized = tier?.trim().toLowerCase()
+  return Array.isArray(labels) && labels.some(label => normalized === 'reference-' + label)
+}
+
 /**
  * formatScaled formats a per-token (or per-request) USD price scaled by `scale`.
  *

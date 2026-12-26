@@ -999,14 +999,11 @@ func (s *OpenAIGatewayService) EstimateInflightReservation(ctx context.Context, 
 		}
 		amount := tier.UnitPrice * units
 		if req.VideoHasReference && endpoint == OpenAIEndpointCapabilityHaojiVideo {
-			ref := tier
-			if req.Model == "happywan" {
-				ref = quote.Tiers[referencePricePrefix+label]
-				if !ref.Configured {
-					return 0, false
-				}
+			ref := quote.referenceVideoTier(label)
+			if !ref.Configured {
+				return 0, false
 			}
-			amount += ref.UnitPrice * maxReferenceSeconds(req.Model)
+			amount += ref.UnitPrice * haojiVideoSpecs[req.Model].maxReferenceSeconds
 		}
 		return amount * float64(max(1, req.Units)), true
 	}

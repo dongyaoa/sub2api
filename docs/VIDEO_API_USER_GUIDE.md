@@ -18,6 +18,8 @@
 
 脚本以 `/v1/videos` 创建常规生成任务，不提供编辑/延长的创建选项；这两个操作可先用对应 HTTP 端点创建，再使用 `--task-id` 继续查询。下载先写临时文件，确认 MP4/WebM 内容和完整长度后再替换输出文件。
 
+两份脚本都可以直接读取「视频分组参数」里的 `muse2` 纯尾帧请求。请换成可访问的图片地址。带图片、视频或指定帧时，可以省略 `prompt` 字段，保留空字符串会被拒绝。`muse-video-2` 仍需要提示词。
+
 ### Python
 
 ```bash
@@ -91,7 +93,7 @@ cors:
 
 视频队列的后台首次向远端提交时，等待预算取 `gateway.response_header_timeout` 的正整数秒数，最多 1800 秒。当前项目运行配置的默认值为 600 秒；配置值为 0 或后台没有正值配置时，此次首次提交回退到 300 秒。查询、核对及整条任务的完成时间使用各自的流程，客户端可保存 ID 后继续轮询。
 
-系统优先使用明确的输出秒数，缺失时读取 MP4 的成片时长。若仍不能确认，已完成视频可正常下载，账本标记为 `needs_review`。管理员可按任务 ID 从 `seedance_queue_tasks` 查看 `provider`、`upstream_id`、`output_seconds`、`duration_source` 和 `error_code`，对照上游任务记录核实。
+Haoji 的 `muse2`、`seedance-2.0-fast`、`seedance-2.6-flash` 等模型按任务返回的最终用量结算。旧版按秒视频协议缺少输出秒数时会读取 MP4 的成片时长。若仍不能确认，已完成视频可正常下载，账本标记为 `needs_review`。管理员可按任务 ID 从 `seedance_queue_tasks` 查看 `provider`、`upstream_id`、`output_seconds`、`reference_seconds`、`duration_source` 和 `error_code`，对照上游任务记录核实。
 
 ## 参考来源
 

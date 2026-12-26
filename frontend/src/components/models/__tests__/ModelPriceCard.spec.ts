@@ -221,7 +221,114 @@ function mountVideoCard(
   })
 }
 
+function referenceVariant(tiers: Record<string, number | null>, fallback: number | null = null) {
+  const variant = videoVariant(fallback, Object.entries(tiers).map(([tier_label, per_request_price]) => ({
+    min_tokens: 0, max_tokens: null, tier_label, input_price: null, output_price: null,
+    cache_write_price: null, cache_read_price: null, per_request_price,
+  })))
+  variant.pricing!.billing_mode = 'per_request'
+  return variant
+}
+
 describe('ModelPriceCard video pricing', () => {
+  it.each([
+    ['happywan-seconds', '720p', 0.135],
+    ['muse2', '720p', 0.01],
+    ['pixverse-v7', '2k', 0.38],
+    ['seedance-2.5', '480p', 0.15],
+    ['seedance-2.6', '4k', 1.2],
+    ['happywanJM', '1080p', 0.25],
+  ] as const)('shows generation and reference seconds for %s without a separate reference tier', async (name, resolution, rate) => {
+    const variant = referenceVariant({ [resolution.toUpperCase()]: rate })
+    variant.pricing!.billing_mode = 'video'
+    const wrapper = mountAdjustedCard(variant, 0.5)
+    await wrapper.setProps({ model: { ...model, name, platform: 'openai' } })
+    await wrapper.get('.tier-btn').trigger('click')
+    for (const comparison of [wrapper.get('.card-comparison'), wrapper.get('[role="dialog"] .video-comparison')]) {
+      expect(comparison.get('th[scope="row"]').text()).toBe(resolution)
+      expect(comparison.findAll('caption')).toHaveLength(name === 'seedance-2.5' ? 1 : 0)
+      expect(comparison.findAll('thead th').map(el => el.text())).toEqual([
+        'modelSquare.resolution', 'modelSquare.generationPrice', 'modelSquare.withReference',
+      ])
+      expect(comparison.findAll('strong').map(el => el.text())).toEqual(['$' + rate, '$' + rate])
+      expect(comparison.findAll('.price-unit').map(el => el.text())).toEqual(['modelSquare.referenceUnit', 'modelSquare.referenceUnit'])
+      expect(comparison.get('td:last-child').text()).toMatch(/^\+\s*\$/)
+      expect(comparison.find('button, input, select, s, .rate-pill').exists()).toBe(false)
+    }
+  })
+
+  it('orders video tiers, applies the configured fallback and preserves zero rates', async () => {
+    const variant = referenceVariant({ '2K': 0.38, '480p': 0, '720p': 0.13 }, 0.22)
+    variant.pricing!.billing_mode = 'video'
+    const wrapper = mountAdjustedCard(variant)
+    await wrapper.setProps({ model: { ...model, name: 'pixverse-v7' } })
+    expect(wrapper.findAll('.card-comparison tbody tr').map(row => [
+      row.get('th').text(), ...row.findAll('strong').map(price => price.text()),
+    ])).toEqual([
+      ['480p', '$0', '$0'],
+      ['720p', '$0.13', '$0.13'],
+      ['1080p', '$0.22', '$0.22'],
+      ['2k', '$0.38', '$0.38'],
+    ])
+  })
+
+  it.each(['muse-video-2', 'minimax-h3', 'kling-4.5', 'seedance-2.0-fast'])('does not invent a reference fee for %s billed per second', async name => {
+    const wrapper = mountVideoCard(0.1)
+    await wrapper.setProps({ model: { ...model, name, platform: 'openai' } })
+    expect(wrapper.find('.video-comparison').exists()).toBe(false)
+    expect(wrapper.get('.price').text()).toBe('$0.1')
+  })
+
+  it.each(['seedance-2.0-fast', 'seedance-2.6-flash', 'happywan'])('shows the fixed fee and per-second surcharge without a duration estimate for %s', async name => {
+    const wrapper = mountAdjustedCard(referenceVariant({ '720p': 2, 'reference-720p': 0.1 }), 0.5)
+    await wrapper.setProps({ model: { ...model, name, platform: 'openai' } })
+    const prices = () => wrapper.findAll('.card-comparison strong').map(el => el.text())
+    await wrapper.get('.tier-btn').trigger('click')
+    for (const comparison of [wrapper.get('.card-comparison'), wrapper.get('[role="dialog"] .video-comparison')]) {
+      expect(comparison.findAll('strong').map(el => el.text())).toEqual(['$1', '$0.05'])
+      expect(comparison.findAll('s').map(el => el.text())).toEqual(['$2', '$0.1'])
+      expect(comparison.findAll('.price-unit').map(el => el.text())).toEqual(['modelSquare.perVideo', 'modelSquare.referenceUnit'])
+      expect(comparison.get('td:last-child').text()).toMatch(/\+\s*\$0\.05/)
+      expect(comparison.get('.rate-pill').text()).toBe('×0.5')
+      expect(comparison.text()).not.toContain('reference-720p')
+      expect(comparison.find('.duration-options, button, input, select').exists()).toBe(false)
+      expect(comparison.text()).not.toMatch(/modelSquare\.(referenceDuration|referenceEstimate)/)
+    }
+    await wrapper.setProps({ showMultiplier: false })
+    expect(prices()).toEqual(['$2', '$0.1'])
+    expect(wrapper.find('.rate-pill, s').exists()).toBe(false)
+  })
+
+  it('pairs unordered labels by resolution and never assumes a missing surcharge is free', async () => {
+    const variant = referenceVariant({
+      'reference-1080p': 0, ' Reference-480P ': 2, '720p': 3.8, '480P': 2, '1080p': 7,
+    })
+    const wrapper = mountAdjustedCard(variant, 1, false)
+    await wrapper.setProps({ model: { ...model, name: 'happywan', platform: 'openai' } })
+    const table = wrapper.get('.card-comparison table')
+    expect(table.findAll('thead th').map(el => el.text())).toEqual([
+      'modelSquare.resolution', 'modelSquare.generationPrice', 'modelSquare.withReference',
+    ])
+    expect(table.findAll('tbody tr').map(tr => [
+      tr.get('th').text(), ...tr.findAll('td').map(td => td.find('strong').exists() ? td.get('strong').text() : td.text()),
+    ])).toEqual([
+      ['480p', '$2', '$2'],
+      ['720p', '$3.8', 'modelSquare.noPricing'],
+      ['1080p', '$7', '$0'],
+    ])
+  })
+
+  it('uses the fallback for generation only and preserves ordinary request cards', async () => {
+    const variant = referenceVariant({ 'reference-720p': 0.5 }, 1)
+    const wrapper = mountAdjustedCard(variant, 1, false)
+    expect(wrapper.find('.video-comparison').exists()).toBe(false)
+    await wrapper.setProps({ model: { ...model, name: 'seedance-2.6-flash' } })
+    expect(wrapper.findAll('strong').map(el => el.text())).toEqual(['$1', '$0.5'])
+    await wrapper.setProps({ variant: referenceVariant({ '720p': 2 }) })
+    expect(wrapper.find('.video-comparison').exists()).toBe(false)
+    expect(wrapper.get('.price').text()).toBe('$2')
+  })
+
   it('shows the configured default video price per second', () => {
     const wrapper = mountVideoCard(0.1)
 

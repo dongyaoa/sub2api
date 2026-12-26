@@ -23,6 +23,9 @@ describe('video studio capabilities', () => {
     ['happywan-seconds', 4, 45, ['480p', '720p', '1080p']],
     ['seedance-2.5', 4, 30, ['480p', '720p', '1080p']],
     ['seedance-2.6', 4, 30, ['720p', '1080p', '4k']],
+    ['seedance-2.0-fast', 4, 15, ['480p', '720p']],
+    ['seedance-2.6-flash', 4, 30, ['720p']],
+    ['muse2', 4, 30, ['720p']],
     ['pixverse-v7', 4, 60, ['480p', '720p', '1080p', '2k']],
     ['kling-4.5', 3, 45, ['480p', '1080p']],
     ['happywanJM', 4, 45, ['480p', '720p', '1080p']],
@@ -38,7 +41,10 @@ describe('video studio capabilities', () => {
   })
 
   it('keeps legacy routes, similar IDs and unsupported aspect ratios out of new model requests', () => {
-    expect(filterVideoModels(['seedance-2.5', 'minimax-h3', 'kling-4.5-once', 'happywanjm'].map(id => ({ id })))).toEqual([])
+    expect(filterVideoModels(['seedance-2.0-fast', 'seedance-2.5', 'minimax-h3', 'kling-4.5-once', 'happywanjm'].map(id => ({ id })))).toEqual([])
+    expect(getVideoAspectRatioOptions('muse2')).toEqual(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'])
+    expect(normalizeVideoAspectRatio('adaptive', 'seedance-2.0-fast')).toBe('adaptive')
+    expect(normalizeVideoAspectRatio('adaptive', 'seedance-2.6-flash')).toBe('adaptive')
     expect(normalizeVideoAspectRatio('adaptive', 'seedance-2.6')).toBe('adaptive')
     expect(normalizeVideoAspectRatio('adaptive', 'pixverse-v7')).toBe('16:9')
     expect(normalizeVideoAspectRatio('21:9', 'happywanJM')).toBe('21:9')

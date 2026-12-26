@@ -33,14 +33,14 @@ func videoTaskTariff(endpoint OpenAIEndpointCapability, model string) (BillingMo
 	switch endpoint {
 	case OpenAIEndpointCapabilityHaojiVideo:
 		spec := haojiVideoSpecs[model]
-		if model == "happywan" {
+		if spec.billingMode == BillingModePerRequest {
 			labels := append([]string(nil), spec.resolutions...)
 			for _, label := range spec.resolutions {
 				labels = append(labels, referencePricePrefix+label)
 			}
 			return BillingModePerRequest, labels
 		}
-		return BillingModeVideo, spec.resolutions
+		return spec.billingMode, spec.resolutions
 	case OpenAIEndpointCapabilityAcrossVideo:
 		return BillingModeVideo, acrossVideoSpecs[model].resolutions
 	case OpenAIEndpointCapabilityYY2OfficialVideo:

@@ -22,12 +22,58 @@ import (
 
 const haojiJSONLimit = 64 << 20
 
-var haojiVideoSpecs = map[string]videoModelSpec{
-	"happywan":         {[]string{"480p", "720p", "1080p"}, "720p", 4, 45, 4, 50, 10, 10},
-	"happywan-seconds": {[]string{"480p", "720p", "1080p"}, "720p", 4, 45, 4, 50, 10, 10},
-	"seedance-2.5":     {[]string{"480p", "720p", "1080p"}, "720p", 4, 30, 4, 30, 10, 10},
-	"seedance-2.6":     {[]string{"720p", "1080p", "4k"}, "720p", 4, 30, 4, 30, 10, 10},
-	"pixverse-v7":      {[]string{"480p", "720p", "1080p", "2k"}, "720p", 4, 60, 4, 30, 5, 5},
+// Request validation, capability discovery and reference reservations share
+// the same limits. Output duration and total reference duration can differ.
+type haojiVideoSpec struct {
+	videoModelSpec
+	maxPrompt, maxReferences              int
+	maxReferenceSeconds                   float64
+	billingMode                           BillingMode
+	firstFrame, lastFrame, lastFrameAlone bool
+	adaptive, audioOnly                   bool
+}
+
+var haojiVideoSpecs = map[string]haojiVideoSpec{
+	"happywan": {
+		videoModelSpec: videoModelSpec{[]string{"480p", "720p", "1080p"}, "720p", 4, 45, 4, 50, 10, 10},
+		maxPrompt:      15000, maxReferences: 70, maxReferenceSeconds: 45.2, billingMode: BillingModePerRequest,
+		firstFrame: true, lastFrame: true, adaptive: true,
+	},
+	"happywan-seconds": {
+		videoModelSpec: videoModelSpec{[]string{"480p", "720p", "1080p"}, "720p", 4, 45, 4, 50, 10, 10},
+		maxPrompt:      15000, maxReferences: 70, maxReferenceSeconds: 45.2, billingMode: BillingModeVideo,
+		firstFrame: true, lastFrame: true, adaptive: true,
+	},
+	"seedance-2.5": {
+		videoModelSpec: videoModelSpec{[]string{"480p", "720p", "1080p"}, "720p", 4, 30, 4, 30, 10, 10},
+		maxPrompt:      10000, maxReferences: 50, maxReferenceSeconds: 30.2, billingMode: BillingModeVideo,
+		firstFrame: true, lastFrame: true, adaptive: true, audioOnly: true,
+	},
+	"seedance-2.6": {
+		videoModelSpec: videoModelSpec{[]string{"720p", "1080p", "4k"}, "720p", 4, 30, 4, 30, 10, 10},
+		maxPrompt:      10000, maxReferences: 50, maxReferenceSeconds: 30.2, billingMode: BillingModeVideo,
+		firstFrame: true, lastFrame: true, adaptive: true, audioOnly: true,
+	},
+	"pixverse-v7": {
+		videoModelSpec: videoModelSpec{[]string{"480p", "720p", "1080p", "2k"}, "720p", 4, 60, 4, 30, 5, 5},
+		maxPrompt:      10000, maxReferences: 40, maxReferenceSeconds: 30, billingMode: BillingModeVideo,
+		firstFrame: true, audioOnly: true,
+	},
+	"seedance-2.0-fast": {
+		videoModelSpec: videoModelSpec{[]string{"480p", "720p"}, "720p", 4, 15, 4, 9, 3, 3},
+		maxPrompt:      5000, maxReferences: 12, maxReferenceSeconds: 15, billingMode: BillingModePerRequest,
+		adaptive: true,
+	},
+	"seedance-2.6-flash": {
+		videoModelSpec: videoModelSpec{[]string{"720p"}, "720p", 4, 30, 4, 10, 5, 5},
+		maxPrompt:      5000, maxReferences: 20, maxReferenceSeconds: 30, billingMode: BillingModePerRequest,
+		adaptive: true, audioOnly: true,
+	},
+	"muse2": {
+		videoModelSpec: videoModelSpec{[]string{"720p"}, "720p", 4, 30, 10, 16, 3, 0},
+		maxPrompt:      8000, maxReferences: 19, maxReferenceSeconds: 30, billingMode: BillingModeVideo,
+		firstFrame: true, lastFrame: true, lastFrameAlone: true,
+	},
 }
 
 // These are the provider's exact wire sizes. Reducing dimensions to a ratio
@@ -116,6 +162,11 @@ func NormalizeHaojiVideoRequest(contentType string, body []byte) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
+	model, _ := fields["model"].(string)
+	spec, ok := haojiVideoSpecs[model]
+	if !ok {
+		return nil, errors.New("unsupported video model")
+	}
 	for key, value := range fields {
 		switch key {
 		case "model", "prompt", "size", "resolution", "aspect_ratio", "mode":
@@ -128,6 +179,12 @@ func NormalizeHaojiVideoRequest(contentType string, body []byte) ([]byte, error)
 			if value != true {
 				return nil, errors.New("enable_audio must be true")
 			}
+		case "extra_parameters":
+			extra, _ := value.(map[string]any)
+			_, valid := extra["keep_clip_sound"].(bool)
+			if model != "muse2" || len(extra) != 1 || !valid {
+				return nil, errors.New("only muse2 accepts extra_parameters.keep_clip_sound as a boolean")
+			}
 		case "metadata":
 			meta, _ := value.(map[string]any)
 			id, _ := meta["client_request_id"].(string)
@@ -138,15 +195,7 @@ func NormalizeHaojiVideoRequest(contentType string, body []byte) ([]byte, error)
 			return nil, fmt.Errorf("unsupported video field %.64q", key)
 		}
 	}
-	model, _ := fields["model"].(string)
-	spec, ok := haojiVideoSpecs[model]
-	if !ok {
-		return nil, errors.New("unsupported video model")
-	}
 	prompt, _ := fields["prompt"].(string)
-	if prompt == "" {
-		return nil, errors.New("prompt is required")
-	}
 	seconds := 0
 	for _, name := range []string{"duration", "seconds"} {
 		if value, present := fields[name]; present {
@@ -165,10 +214,16 @@ func NormalizeHaojiVideoRequest(contentType string, body []byte) ([]byte, error)
 		}
 	}
 	if seconds == 0 {
-		if !isForm {
+		switch {
+		case isForm:
+			// The multipart API defaults to four seconds, even though
+			// muse2 has a ten-second default on the JSON endpoint.
+			seconds = 4
+		case model == "muse2":
+			seconds = spec.defaultDuration
+		default:
 			return nil, errors.New("seconds or duration is required")
 		}
-		seconds = spec.defaultDuration
 	}
 	delete(fields, "duration")
 	fields["seconds"] = seconds
@@ -185,7 +240,7 @@ func NormalizeHaojiVideoRequest(contentType string, body []byte) ([]byte, error)
 	return payload, err
 }
 
-func haojiVideoGeometry(fields map[string]any, model string, spec videoModelSpec, form bool) error {
+func haojiVideoGeometry(fields map[string]any, model string, spec haojiVideoSpec, form bool) error {
 	res, _ := fields["resolution"].(string)
 	size, _ := fields["size"].(string)
 	ratio, _ := fields["aspect_ratio"].(string)
@@ -219,7 +274,7 @@ func haojiVideoGeometry(fields map[string]any, model string, spec videoModelSpec
 		return fmt.Errorf("%s requires size or resolution (%s) with aspect_ratio", model, strings.Join(spec.resolutions, ", "))
 	}
 	i := slices.Index(haojiRatios, ratio)
-	if i < 0 || i >= len(haojiSizes[res]) || (model == "pixverse-v7" && ratio == "adaptive") {
+	if i < 0 || i >= len(haojiSizes[res]) || (!spec.adaptive && ratio == "adaptive") {
 		return fmt.Errorf("missing or unsupported aspect_ratio for %s", model)
 	}
 	fields["size"] = haojiSizes[res][i]
@@ -228,14 +283,9 @@ func haojiVideoGeometry(fields map[string]any, model string, spec videoModelSpec
 	return nil
 }
 
-func haojiVideoReferences(fields map[string]any, model string, spec videoModelSpec, promptLen int) error {
-	happy := model == "happywan" || model == "happywan-seconds"
-	maxPrompt := 10000
-	if happy {
-		maxPrompt = 15000
-		if promptLen > 5000 {
-			spec.maxImages = 45
-		}
+func haojiVideoReferences(fields map[string]any, model string, spec haojiVideoSpec, promptLen int) error {
+	if (model == "happywan" || model == "happywan-seconds") && promptLen > 5000 {
+		spec.maxImages = 45
 	}
 	for _, key := range []string{"input_reference", "image"} {
 		if value, ok := fields[key]; ok {
@@ -249,19 +299,27 @@ func haojiVideoReferences(fields map[string]any, model string, spec videoModelSp
 			delete(fields, key)
 		}
 	}
+	_, first := fields["first_frame"]
+	_, last := fields["last_frame"]
+	if first && !spec.firstFrame || last && !spec.lastFrame {
+		return fmt.Errorf("%s does not support the requested frame controls; use reference_images", model)
+	}
+	if last && !first && !spec.lastFrameAlone {
+		return errors.New("last_frame requires first_frame")
+	}
+	frames := first || last
 	for _, name := range []string{"first_frame", "last_frame"} {
 		if value, ok := fields[name]; ok {
-			if err := haojiReference(value, "image"); err != nil {
+			if err := haojiReference(value, "image", model); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
-			maxPrompt = 5000
 		}
 	}
-	if fields["last_frame"] != nil && (fields["first_frame"] == nil || model == "pixverse-v7") {
-		return errors.New("last_frame requires first_frame and is unsupported on pixverse-v7")
+	if frames && model != "muse2" {
+		spec.maxPrompt = 5000
 	}
-	if promptLen > maxPrompt {
-		return fmt.Errorf("prompt must not exceed %d characters", maxPrompt)
+	if promptLen > spec.maxPrompt {
+		return fmt.Errorf("prompt must not exceed %d characters", spec.maxPrompt)
 	}
 	if urls, present := fields["reference_image_urls"]; present {
 		if _, exists := fields["reference_images"]; exists {
@@ -277,6 +335,7 @@ func haojiVideoReferences(fields map[string]any, model string, spec videoModelSp
 		fields["reference_images"] = items
 		delete(fields, "reference_image_urls")
 	}
+	total := 0
 	for kind, limit := range map[string]int{"image": spec.maxImages, "video": spec.maxVideos, "audio": spec.maxAudios} {
 		field := "reference_" + kind + "s"
 		value, ok := fields[field]
@@ -291,22 +350,32 @@ func haojiVideoReferences(fields map[string]any, model string, spec videoModelSp
 			delete(fields, field)
 			continue
 		}
+		total += len(items)
+		if total > spec.maxReferences {
+			return fmt.Errorf("%s accepts at most %d references in total", model, spec.maxReferences)
+		}
 		for i, item := range items {
-			if err := haojiReference(item, kind); err != nil {
+			if err := haojiReference(item, kind, model); err != nil {
 				return fmt.Errorf("%s[%d]: %w", field, i, err)
 			}
 		}
 	}
 	visual := fields["reference_images"] != nil || fields["reference_videos"] != nil
 	refs := visual || fields["reference_audios"] != nil
-	if fields["first_frame"] != nil && refs {
+	if frames && refs {
 		return errors.New("frame controls cannot be combined with references")
 	}
-	if happy && refs && !visual {
-		return errors.New("happywan audio requires a reference image or video")
+	if promptLen == 0 && !(model == "muse2" && (visual || frames)) {
+		return errors.New("prompt is required")
+	}
+	if !spec.audioOnly && refs && !visual {
+		return fmt.Errorf("%s audio requires a reference image or video", model)
+	}
+	if extra, ok := fields["extra_parameters"].(map[string]any); ok && extra["keep_clip_sound"] == true && fields["reference_videos"] == nil {
+		return errors.New("keep_clip_sound requires reference_videos")
 	}
 	if mode, ok := fields["mode"]; ok {
-		if (mode != "reference" && mode != "t2v") || (mode == "reference") != refs || fields["first_frame"] != nil {
+		if (mode != "reference" && mode != "t2v") || (mode == "reference") != refs || frames {
 			return errors.New("mode must be t2v without media or reference with reference media; omit mode for frames")
 		}
 	}
@@ -320,7 +389,7 @@ func haojiMediaLimit(kind string) int64 {
 	return 32 << 20
 }
 
-func haojiReference(item any, kind string) error {
+func haojiReference(item any, kind, model string) error {
 	obj, _ := item.(map[string]any)
 	raw, _ := obj[kind+"_url"].(string)
 	if len(obj) != 1 || raw == "" {
@@ -333,6 +402,9 @@ func haojiReference(item any, kind string) error {
 			return fmt.Errorf("unsupported inline %s format", kind)
 		}
 		limit := haojiMediaLimit(kind)
+		if model == "muse2" && kind == "image" {
+			limit = 25 << 20
+		}
 		reader := base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload))
 		n, err := io.Copy(io.Discard, io.LimitReader(reader, limit+1))
 		if err != nil || n == 0 || n > limit {
@@ -384,7 +456,7 @@ func haojiVideoForm(reader *multipart.Reader) (map[string]any, error) {
 			name = "aspect_ratio"
 		case "generate_audio":
 			name = "enable_audio"
-		case "model", "prompt", "seconds", "duration", "size", "resolution", "aspect_ratio", "enable_audio":
+		case "model", "prompt", "seconds", "duration", "size", "resolution", "aspect_ratio", "enable_audio", "extra_parameters":
 		default:
 			return nil, fmt.Errorf("unsupported video form field %.64q", name)
 		}
@@ -423,6 +495,12 @@ func haojiVideoForm(reader *multipart.Reader) (map[string]any, error) {
 			return nil, fmt.Errorf("duplicate video form field %s", name)
 		}
 		switch {
+		case name == "extra_parameters":
+			extra, err := haojiVideoJSON(data)
+			if err != nil {
+				return nil, errors.New("extra_parameters must be a JSON object")
+			}
+			fields[name] = extra
 		case name == "enable_audio":
 			fields[name] = value == "true"
 		case name == "aspect_ratio" && value == "keep_ratio":

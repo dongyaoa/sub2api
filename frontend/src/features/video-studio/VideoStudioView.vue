@@ -6,7 +6,7 @@
           <div class="media-panel-heading mb-2 flex min-h-8 items-center justify-between gap-3">
             <MediaStudioHeader active="video" />
             <span
-              v-if="estimatedCost != null"
+              v-if="estimatedCost != null && !hasBillableReference"
               class="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
             >
               {{ t('videoStudio.estimate', { amount: formatUSD(estimatedCost) }) }}
@@ -39,7 +39,7 @@
                   @click="switchOperation('image')"
                 >
                   <Icon name="play" size="xs" />
-                  {{ t('videoStudio.imageMode') }}
+                  {{ t(endpoint?.objectReferences ? 'videoStudio.mediaMode' : 'videoStudio.imageMode') }}
                 </button>
               </div>
 
@@ -110,10 +110,11 @@
                 />
               </div>
 
+              <div v-if="operation === 'image' && (isOmniModel || model === 'muse2')" class="grid grid-cols-2 gap-2">
+                <button v-for="mode in (['frames', 'references'] as const)" :key="mode" type="button" class="rounded-md border px-2 py-2 text-xs" :class="referenceMode === mode ? 'border-primary-500 text-primary-600 dark:text-primary-400' : 'border-gray-200 text-gray-500 dark:border-dark-600'" :disabled="isWorking" :data-testid="(isOmniModel ? 'omni-' : 'muse2-') + mode" @click="referenceMode = mode">{{ t('videoStudio.' + (mode === 'frames' ? 'frameMode' : 'referenceMode')) }}</button>
+              </div>
+
               <div v-if="isOmniModel && operation === 'image'" class="space-y-3">
-                <div class="grid grid-cols-2 gap-2">
-                  <button v-for="mode in (['frames', 'references'] as const)" :key="mode" type="button" class="rounded-md border px-2 py-2 text-xs" :class="referenceMode === mode ? 'border-primary-500 text-primary-600 dark:text-primary-400' : 'border-gray-200 text-gray-500 dark:border-dark-600'" :disabled="isWorking" :data-testid="'omni-' + mode" @click="referenceMode = mode">{{ t('videoStudio.' + (mode === 'frames' ? 'frameMode' : 'referenceMode')) }}</button>
-                </div>
                 <template v-if="referenceMode === 'frames'">
                   <VideoReferenceInput id="video-first-frame" v-model="firstFrames" :label="t('videoStudio.firstFrame')" media-type="image" :max="1" :disabled="isWorking" />
                   <VideoReferenceInput id="video-last-frame" v-model="lastFrames" :label="t('videoStudio.lastFrame')" media-type="image" :max="1" :disabled="isWorking" />
@@ -127,12 +128,24 @@
               </div>
 
               <div v-if="operation === 'image' && endpoint" :key="model" class="space-y-3">
-                <VideoReferenceInput v-if="endpoint.imageField === 'reference_images'" id="video-image-references" v-model="imageReferences" :label="t('videoStudio.imageReferences')" media-type="image" :max="endpoint.maxImages || 1" :upload="endpoint.upload" :disabled="isWorking" />
-                <template v-else>
-                  <VideoReferenceInput id="video-first-frame" v-model="firstFrames" :label="t('videoStudio.firstFrame')" media-type="image" :max="1" :upload="endpoint.upload" :disabled="isWorking" />
-                  <VideoReferenceInput v-if="endpoint.lastFrame" id="video-last-frame" v-model="lastFrames" :label="t('videoStudio.lastFrame')" media-type="image" :max="1" :upload="endpoint.upload" :disabled="isWorking" />
-                  <p class="text-[11px] text-gray-400">{{ t('videoStudio.frameFileType') }}</p>
+                <template v-if="useReferences">
+                  <VideoReferenceInput id="video-image-references" v-model="imageReferences" :label="t('videoStudio.imageReferences')" media-type="image" :max="endpoint.maxImages || 1" :limit-mb="imageMaxMB" :upload="endpoint.upload" :disabled="isWorking" />
+                  <template v-if="endpoint.objectReferences">
+                    <VideoReferenceInput id="video-video-references" v-model="videoReferences" :label="t('videoStudio.videoReferences')" media-type="video" :max="endpoint.objectReferences.maxVideos" :limit-mb="32" :upload="endpoint.upload" :disabled="isWorking" />
+                    <VideoReferenceInput v-if="endpoint.objectReferences.maxAudios" id="video-audio-references" v-model="audioReferences" :label="t('videoStudio.audioReferences')" media-type="audio" :max="endpoint.objectReferences.maxAudios" :limit-mb="15" :upload="endpoint.upload" :disabled="isWorking" />
+                    <label v-if="model === 'muse2' && videoReferences.length" class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+                      <input id="video-keep-clip-sound" v-model="keepClipSound" type="checkbox" :disabled="isWorking" />
+                      {{ t('videoStudio.keepClipSound') }}
+                    </label>
+                    <p class="text-[11px] text-gray-500 dark:text-gray-400">{{ t('videoStudio.referenceLimits.' + referenceHint) }}</p>
+                  </template>
                 </template>
+                <template v-else>
+                  <VideoReferenceInput id="video-first-frame" v-model="firstFrames" :label="t('videoStudio.firstFrame')" media-type="image" :max="1" :limit-mb="imageMaxMB" :upload="endpoint.upload" :disabled="isWorking" />
+                  <VideoReferenceInput v-if="endpoint.lastFrame" id="video-last-frame" v-model="lastFrames" :label="t('videoStudio.lastFrame')" media-type="image" :max="1" :limit-mb="imageMaxMB" :upload="endpoint.upload" :disabled="isWorking" />
+                  <p class="text-[11px] text-gray-400">{{ t(model === 'muse2' ? 'videoStudio.muse2Frames' : 'videoStudio.frameFileType') }}</p>
+                </template>
+                <p v-if="referenceError" role="alert" class="text-xs text-red-600 dark:text-red-400">{{ referenceError }}</p>
               </div>
 
               <div v-else-if="operation === 'image' && !isOmniModel">
@@ -195,13 +208,13 @@
               <div>
                 <div class="mb-1 flex items-center justify-between gap-2">
                   <label class="text-sm font-medium text-gray-700 dark:text-gray-300" for="video-studio-prompt">{{ t('videoStudio.prompt') }}</label>
-                  <span class="text-xs tabular-nums text-gray-400">{{ prompt.length }}</span>
+                  <span class="text-xs tabular-nums" :class="promptTooLong ? 'text-red-600' : 'text-gray-400'">{{ promptLength }}<template v-if="promptLimit"> / {{ promptLimit }}</template></span>
                 </div>
                 <textarea
                   id="video-studio-prompt"
                   v-model="prompt"
                   :disabled="isWorking"
-                  :placeholder="operation === 'image' ? t('videoStudio.imagePromptPlaceholder') : t('videoStudio.promptPlaceholder')"
+                  :placeholder="promptOptional ? t('videoStudio.promptOptional') : operation === 'image' ? t('videoStudio.imagePromptPlaceholder') : t('videoStudio.promptPlaceholder')"
                   rows="4"
                   class="input min-h-[92px] resize-none"
                 />
@@ -297,6 +310,11 @@
                     <div class="truncate text-sm font-semibold tabular-nums text-gray-950 dark:text-white">{{ formatUSD(price.unitPrice) }}{{ priceUnit }}</div>
                   </div>
                 </div>
+                <p v-if="hasBillableReference && estimatedCost != null && !loadingPricing" class="mt-2 text-xs leading-5" :class="referenceRate == null ? 'text-amber-600' : 'text-gray-500 dark:text-gray-400'">
+                  {{ referenceRate == null ? t('videoStudio.referencePriceMissing') : t('videoStudio.referencePrice', {
+                    amount: formatUSD(estimatedCost), rate: formatUSD(referenceRate), max: formatUSD(estimatedCost + referenceRate * (endpoint?.objectReferences?.maxVideoSeconds || 0)),
+                  }) }}
+                </p>
               </section>
 
               </div>
@@ -308,7 +326,7 @@
               >
                 <Icon :name="isWorking ? 'refresh' : 'play'" size="md" :class="isWorking ? 'animate-spin' : ''" />
                 <span>{{ submitting ? t('videoStudio.submitting') : t('videoStudio.generate') }}</span>
-                <span v-if="!isWorking && estimatedCost != null" class="text-white/75">{{ formatUSD(estimatedCost) }}</span>
+                <span v-if="!isWorking && estimatedCost != null && !hasBillableReference" class="text-white/75">{{ formatUSD(estimatedCost) }}</span>
               </button>
               <p class="text-center text-[11px] leading-5 text-gray-400">{{ t('videoStudio.multitaskHint') }}</p>
               </div>
@@ -581,6 +599,8 @@ const firstFrames = ref<VideoReferenceInputValue[]>([])
 const lastFrames = ref<VideoReferenceInputValue[]>([])
 const imageReferences = ref<VideoReferenceInputValue[]>([])
 const videoReferences = ref<VideoReferenceInputValue[]>([])
+const audioReferences = ref<VideoReferenceInputValue[]>([])
+const keepClipSound = ref(false)
 const seed = ref<string | number>('')
 const loadingKeys = ref(true)
 const loadingModels = ref(false)
@@ -651,9 +671,40 @@ const pricingLabel = computed(() => t(isVideoPerRequestPricing(effectivePricing.
 const priceUnit = computed(() => t(isVideoPerRequestPricing(effectivePricing.value) ? 'videoStudio.perRequest' : 'videoStudio.perSecond'))
 // Only lock the draft during submission; accepted jobs run independently.
 const isWorking = computed(() => submitting.value || clearingHistory.value)
+const useReferences = computed(() => endpoint.value?.imageField === 'reference_images'
+  || ((isOmniModel.value || model.value === 'muse2') && referenceMode.value === 'references'))
+const promptLimit = computed(() => endpoint.value?.objectReferences?.maxPrompt)
+const promptLength = computed(() => Array.from(prompt.value.trim()).length)
+const promptTooLong = computed(() => !!promptLimit.value && promptLength.value > promptLimit.value)
+const promptOptional = computed(() => model.value === 'muse2' && operation.value === 'image')
+const imageMaxMB = computed(() => endpoint.value?.objectReferences ? (model.value === 'muse2' ? 25 : 32) : 20)
+const referenceHint = computed(() => model.value === 'muse2' ? 'muse2' : model.value === 'seedance-2.0-fast' ? 'fast' : 'flash')
+const hasBillableReference = computed(() => !!endpoint.value?.objectReferences && operation.value === 'image'
+  && useReferences.value && videoReferences.value.length > 0)
+const referenceRate = computed(() => {
+  const pricing = effectivePricing.value
+  const label = pricingResolution.value
+  const tier = isVideoPerRequestPricing(pricing) ? pricing?.tiers?.[`reference-${label}`] : pricing?.tiers?.[label]
+  return tier?.configured && Number.isFinite(tier.unit_price) && tier.unit_price >= 0 ? tier.unit_price : null
+})
+const referenceError = computed(() => {
+  const limits = endpoint.value?.objectReferences
+  if (!limits || operation.value !== 'image') return ''
+  const items = useReferences.value
+    ? [...imageReferences.value, ...videoReferences.value, ...audioReferences.value]
+    : [...firstFrames.value, ...lastFrames.value]
+  if (items.length > limits.maxTotal) return t('videoStudio.referenceCountError', { max: limits.maxTotal })
+  if (useReferences.value && !limits.audioOnly && audioReferences.value.length && !imageReferences.value.length && !videoReferences.value.length) {
+    return t('videoStudio.audioNeedsVisual')
+  }
+  // Base64 overhead counts toward the upstream JSON budget. Avoid reading
+  // and retaining oversized sets of local files in the browser.
+  const bytes = items.reduce((sum, item) => sum + (item.file ? 4 * Math.ceil(item.file.size / 3) + 64 : item.url.length), 0)
+  return bytes >= 64 * 1024 * 1024 ? t('videoStudio.inlineSizeError') : ''
+})
 const hasSourceImage = computed(() => {
-  if (endpoint.value) return endpoint.value.imageField === 'reference_images' ? imageReferences.value.length > 0 : firstFrames.value.length === 1
-  if (isOmniModel.value) return referenceMode.value === 'frames' ? firstFrames.value.length === 1 : imageReferences.value.length + videoReferences.value.length > 0
+  if (useReferences.value) return imageReferences.value.length + videoReferences.value.length + audioReferences.value.length > 0
+  if (endpoint.value || isOmniModel.value) return firstFrames.value.length === 1 || (model.value === 'muse2' && lastFrames.value.length === 1)
   return Boolean(sourceImageFile.value || sourceImageUrl.value.trim())
 })
 const canGenerate = computed(() => (
@@ -663,7 +714,10 @@ const canGenerate = computed(() => (
   && estimatedCost.value != null
   && Boolean(selectedKey.value)
   && Boolean(model.value.trim())
-  && Boolean(prompt.value.trim())
+  && (promptOptional.value || Boolean(prompt.value.trim()))
+  && !promptTooLong.value
+  && !referenceError.value
+  && (!hasBillableReference.value || referenceRate.value != null)
   && (!isOmniModel.value || validSeed.value)
   && (operation.value === 'text' || hasSourceImage.value)
 ))
@@ -757,6 +811,7 @@ watch(model, (next, previous) => {
   // Each endpoint has its own media schema and limits. Do not carry hidden
   // frames, uploads or reference URLs from a different model into a new POST.
   if (endpoint.value || getVideoEndpointSpec(previous || '')) clearReferences()
+  if (next === 'muse2') duration.value = 10
   if (endpoint.value && !previous && sourceImageUrl.value) {
     const url = sourceImageUrl.value
     const compatible = url.startsWith('https://')
@@ -922,10 +977,13 @@ function newTask() {
 }
 
 function clearReferences() {
+  referenceMode.value = 'frames'
   firstFrames.value = []
   lastFrames.value = []
   imageReferences.value = []
   videoReferences.value = []
+  audioReferences.value = []
+  keepClipSound.value = false
 }
 
 function prepareReferences(references: VideoReferenceInputValue[]): Promise<string[]> {
@@ -945,18 +1003,22 @@ async function generateVideo() {
   })
   now.value = Date.now()
   if ((isOmniModel.value || endpoint.value) && mode === 'image') {
-    const useReferences = endpoint.value
-      ? endpoint.value.imageField === 'reference_images'
-      : referenceMode.value === 'references'
+    const references = useReferences.value
     const first = [...firstFrames.value], last = [...lastFrames.value]
-    const images = [...imageReferences.value], videos = [...videoReferences.value]
+    const images = [...imageReferences.value], videos = [...videoReferences.value], audios = [...audioReferences.value]
+    const preserveAudio = model.value === 'muse2' && videos.length > 0 && keepClipSound.value
     await tasks.submit(key, mode, request, async () => {
-      if (useReferences) {
-        const [imageURLs, videoURLs] = await Promise.all([prepareReferences(images), prepareReferences(videos)])
-        return { ...(imageURLs.length ? { image_references: imageURLs } : {}), ...(videoURLs.length ? { video_references: videoURLs } : {}) }
+      if (references) {
+        const [imageURLs, videoURLs, audioURLs] = await Promise.all([prepareReferences(images), prepareReferences(videos), prepareReferences(audios)])
+        return {
+          ...(imageURLs.length ? { image_references: imageURLs } : {}),
+          ...(videoURLs.length ? { video_references: videoURLs } : {}),
+          ...(audioURLs.length ? { audio_references: audioURLs } : {}),
+          ...(preserveAudio ? { keep_clip_sound: true } : {}),
+        }
       }
       const [firstURLs, lastURLs] = await Promise.all([prepareReferences(first), prepareReferences(last)])
-      return { first_frame: firstURLs[0], ...(lastURLs.length ? { last_frame: lastURLs[0] } : {}) }
+      return { ...(firstURLs.length ? { first_frame: firstURLs[0] } : {}), ...(lastURLs.length ? { last_frame: lastURLs[0] } : {}) }
     })
     return
   }

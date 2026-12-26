@@ -20,14 +20,16 @@ func TestVideoEndpointRoutingUsesActualAccountOriginAndSaleCard(t *testing.T) {
 			Status: StatusActive, Schedulable: true, Priority: priority, Concurrency: 1, Credentials: map[string]any{
 				"api_key": "mock", "base_url": host, "model_mapping": mapping}}
 	}
-	yy := newAccount(2, "https://api.yy2img.ai/v1", 2, "minimax-h3", "seedance-2.5", "muse-video")
+	yy := newAccount(2, "https://api.yy2img.ai/v1", 2, "minimax-h3", "seedance-2.5", "muse-video", "seedance-2.0-fast")
+	haoji := newAccount(6, "https://haoji.io/v1", 3, "seedance-2.0-fast")
 	tide := newAccount(1, "https://ai-proxy.niaotv.art", 1, "seedance-2.5")
 	native := newAccount(3, "https://native-muse.example/v1", 3, "muse-video")
 	decoy := newAccount(4, "https://api.yy2img.ai.evil.example", 0, "minimax-h3")
 	foreign := newAccount(5, "https://api.yy2img.ai", 0, "kling-v4.0")
 	foreign.GroupIDs = []int64{9}
-	svc := newOpenAICompactionSchedulerTestService([]Account{yy, tide, native, decoy, foreign}, true)
-	svc.accountRepo = schedulerGroupAwareOpenAIAccountRepo{schedulerTestOpenAIAccountRepo{accounts: []Account{yy, tide, native, decoy, foreign}}}
+	accounts := []Account{yy, tide, native, decoy, foreign, haoji}
+	svc := newOpenAICompactionSchedulerTestService(accounts, true)
+	svc.accountRepo = schedulerGroupAwareOpenAIAccountRepo{schedulerTestOpenAIAccountRepo{accounts: accounts}}
 	price := 0.06
 	newCard := func(model string, mode BillingMode, label string) {
 		svc.resolver = newOpenAIImageChannelPricingResolverForTest(t, groupID, model, price)
@@ -59,6 +61,8 @@ func TestVideoEndpointRoutingUsesActualAccountOriginAndSaleCard(t *testing.T) {
 	}{
 		{"seedance-2.5", BillingModeVideo, "720p", OpenAIEndpointCapabilityYY2OfficialVideo},
 		{"seedance-2.5", BillingModePerRequest, "720p", OpenAIEndpointCapabilitySeedanceQueue},
+		{"seedance-2.0-fast", BillingModePerRequest, "480p", OpenAIEndpointCapabilityHaojiVideo},
+		{"seedance-2.0-fast", BillingModeVideo, "480p", OpenAIEndpointCapabilityYY2OfficialVideo},
 		{"muse-video", BillingModePerRequest, "5s", OpenAIEndpointCapabilityYY2CommonVideo},
 		{"muse-video", BillingModeVideo, "auto", OpenAIEndpointCapabilityMuseVideo},
 	} {

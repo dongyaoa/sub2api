@@ -40,6 +40,18 @@ function apiRoot(value) {
   return url.toString().replace(/\/$/, '');
 }
 
+function hasMuse2Visual(payload) {
+  const present = value => typeof value === 'string' && value.trim().length > 0;
+  for (const field of ['first_frame', 'last_frame', 'image', 'input_reference']) {
+    const frame = payload[field];
+    if (present(frame?.image_url)) return true;
+    if ((field === 'image' || field === 'input_reference') && present(frame)) return true;
+  }
+  return (Array.isArray(payload.reference_images) && payload.reference_images.some(item => present(item?.image_url)))
+    || (Array.isArray(payload.reference_videos) && payload.reference_videos.some(item => present(item?.video_url)))
+    || (Array.isArray(payload.reference_image_urls) && payload.reference_image_urls.some(present));
+}
+
 function errorText(raw) {
   try {
     const data = JSON.parse(raw);
@@ -148,8 +160,9 @@ async function main() {
       throw new Error('请求体必须是包含 model 的 JSON 对象');
     }
     const upgrade = payload.model === 'kling-4.5' && payload.draft_task_id;
-    if (!payload.prompt && !upgrade) {
-      throw new Error('生成任务需要 prompt，升级 Kling 预览请提供 draft_task_id');
+    const visual = payload.model === 'muse2' && !('prompt' in payload) && hasMuse2Visual(payload);
+    if (!upgrade && !visual && !(typeof payload.prompt === 'string' && payload.prompt.trim())) {
+      throw new Error('请填写 prompt。muse2 带图片、视频或帧时可省略，升级 Kling 预览请提供 draft_task_id');
     }
     current = await json('POST', '/videos', payload);
     identifier = String(current.request_id || current.id || current.task_id || '').trim();

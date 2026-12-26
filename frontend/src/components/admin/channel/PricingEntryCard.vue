@@ -99,11 +99,11 @@
           </div>
         </div>
 
-        <p v-if="hasHappywan && secondTierLabels.length" class="mt-2 text-xs text-amber-600 dark:text-amber-400">
-          {{ t('admin.channels.form.separateVideoPrices') }}
+        <p v-if="perVideoTiers.length && secondTierLabels.length" class="mt-2 text-xs text-amber-600 dark:text-amber-400">
+          {{ t('admin.channels.form.separateVideoPrices', { models: perVideoModels.join(', ') }) }}
         </p>
-        <p v-else-if="hasHappywan" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-          {{ t('admin.channels.form.happywanPrices') }}
+        <p v-else-if="perVideoTiers.length" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+          {{ t('admin.channels.form.perVideoPrices', { tiers: perVideoTiers.join(' / '), references: referenceTiers.join(' / ') }) }}
         </p>
         <p v-else-if="secondTierLabels.length" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
           {{ t('admin.channels.form.videoSecondTiers', { tiers: secondTierLabels.join(' / ') }) }}
@@ -238,7 +238,7 @@
               + {{ t('admin.channels.form.addTier') }}
             </button>
           </div>
-          <p v-if="!hasHappywan && tierLabels.length" class="mt-1 text-xs text-gray-500">
+          <p v-if="!perVideoTiers.length && tierLabels.length" class="mt-1 text-xs text-gray-500">
             {{ t('admin.channels.form.videoRequestTiers', { tiers: tierLabels.join(' / ') }) }}
           </p>
           <div v-if="entry.intervals && entry.intervals.length > 0" class="mt-2 space-y-2">
@@ -247,7 +247,7 @@
               :key="idx"
               :interval="iv"
               :mode="entry.billing_mode"
-              :video-tier="hasHappywan"
+              :video-tier="perVideoTiers.length > 0"
               @update="updateInterval(idx, $event)"
               @remove="removeInterval(idx)"
             />
@@ -345,6 +345,7 @@ import { perTokenToMTok, getPlatformTagClass, isValidPositiveMultiplier, validat
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from '@/constants/channel'
 import type { BillingMode } from '@/api/admin/channels'
 import channelsAPI from '@/api/admin/channels'
+import { perVideoResolutions } from '@/utils/pricing'
 
 const { t } = useI18n()
 
@@ -401,6 +402,7 @@ function emitField(field: keyof PricingFormEntry, value: string) {
 const standardResolutions = ['480p', '720p', '1080p']
 const minimaxResolutions = ['768p', '480p', '1088p', '1440p', '1536p']
 const videoSecondTiers: Record<string, string[]> = {
+  muse2: ['720p'],
   'happywan-seconds': standardResolutions,
   'seedance-2.5': standardResolutions,
   'seedance-2.6': ['720p', '1080p', '4k'],
@@ -412,7 +414,6 @@ const videoSecondTiers: Record<string, string[]> = {
   'muse-video-2': ['720p'],
 }
 const videoRequestTiers: Record<string, string[]> = {
-  happywan: [...standardResolutions, ...standardResolutions.map(label => 'reference-' + label)],
   'muse-video': ['5s', '10s'],
   'muse-video-60s': ['5s', '10s', '15s', '20s', '30s', '40s', '50s', '60s'],
   'magi-2': ['standard', 'premium'],
@@ -422,15 +423,17 @@ function labelsForModels(catalog: Record<string, string[]>) {
   return [...new Set(props.entry.models.flatMap(model => Array.isArray(catalog[model]) ? catalog[model] : []))]
 }
 
-const hasHappywan = computed(() => props.entry.models.includes('happywan'))
+const perVideoModels = computed(() => props.entry.models.filter(model => Array.isArray(perVideoResolutions[model])))
+const perVideoTiers = computed(() => labelsForModels(perVideoResolutions))
+const referenceTiers = computed(() => perVideoTiers.value.map(label => 'reference-' + label))
 const secondTierLabels = computed(() => labelsForModels(videoSecondTiers))
-const canFillVideoTiers = computed(() => hasHappywan.value
+const canFillVideoTiers = computed(() => perVideoTiers.value.length
   ? props.entry.billing_mode === 'per_request' && !secondTierLabels.value.length
   : props.entry.billing_mode === 'video' && secondTierLabels.value.length > 0
 )
 const tierLabels = computed(() => {
   switch (props.entry.billing_mode) {
-    case 'per_request': return labelsForModels(videoRequestTiers)
+    case 'per_request': return [...perVideoTiers.value, ...referenceTiers.value, ...labelsForModels(videoRequestTiers)]
     case 'video': return secondTierLabels.value.length ? secondTierLabels.value : [...standardResolutions, '768p', '2k', '4k']
     case 'image': return ['1K', '2K', '4K', '8K', 'HD']
     default: return []

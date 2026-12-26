@@ -2,7 +2,7 @@
   <div class="space-y-2">
     <div class="flex items-center justify-between gap-2">
       <label :for="id" class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ label }}</label>
-      <span class="text-[11px] text-gray-400">{{ modelValue.length }}/{{ max }} · {{ upload === 'https' ? 'HTTPS' : '20MB' }}</span>
+      <span class="text-[11px] text-gray-400">{{ modelValue.length }}/{{ max }} · {{ upload === 'https' ? 'HTTPS' : maxMB + 'MB' }}</span>
     </div>
     <ul v-if="modelValue.length" class="space-y-1">
       <li v-for="(item, index) in modelValue" :key="index" class="flex items-center gap-2 rounded-md bg-gray-50 px-2 py-1.5 text-xs dark:bg-dark-800">
@@ -28,10 +28,11 @@ import type { VideoReferenceInputValue } from './types'
 const props = defineProps<{
   id: string
   label: string
-  mediaType: 'image' | 'video'
+  mediaType: 'image' | 'video' | 'audio'
   max: number
+  limitMb?: number
   disabled?: boolean
-  upload?: 'https' | 'png-jpeg' | 'standard'
+  upload?: 'https' | 'png-jpeg' | 'standard' | 'haoji'
   modelValue: VideoReferenceInputValue[]
 }>()
 const emit = defineEmits<{ 'update:modelValue': [VideoReferenceInputValue[]] }>()
@@ -39,18 +40,29 @@ const { t } = useI18n()
 const input = ref<HTMLInputElement | null>(null)
 const url = ref('')
 const error = ref('')
-const maxBytes = 20 * 1024 * 1024
-const allowedTypes = computed(() => props.mediaType === 'video'
-  ? ['video/mp4', 'video/webm', 'video/quicktime']
-  : props.upload === 'png-jpeg' ? ['image/png', 'image/jpeg'] : ['image/png', 'image/jpeg', 'image/webp'])
+const maxMB = computed(() => props.limitMb ?? 20)
+const maxBytes = computed(() => maxMB.value * 1024 * 1024)
+const allowedTypes = computed(() => {
+  if (props.mediaType === 'audio') return ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav']
+  if (props.mediaType === 'video') return props.upload === 'haoji' ? ['video/mp4'] : ['video/mp4', 'video/webm', 'video/quicktime']
+  if (props.upload === 'haoji') return ['image/png', 'image/jpeg', 'image/gif']
+  return props.upload === 'png-jpeg' ? ['image/png', 'image/jpeg'] : ['image/png', 'image/jpeg', 'image/webp']
+})
+
+function formatError() {
+  if (props.upload === 'haoji') return t('videoStudio.inlineFormats')
+  if (props.upload === 'png-jpeg') return t('videoStudio.frameFileType')
+  return t(props.mediaType === 'image' ? 'videoStudio.sourceImageTypeError' : 'videoStudio.referenceVideoTypeError')
+}
 
 function addURL() {
   if (props.disabled || props.modelValue.length >= props.max) return
   const value = url.value.trim()
   const mediaPrefix = `data:${props.mediaType}/`
   let valid = props.upload !== 'https' && value.startsWith(mediaPrefix)
-  if (valid && props.upload === 'png-jpeg' && !/^data:image\/(png|jpeg);base64,/i.test(value)) {
-    error.value = t('videoStudio.frameFileType'); return
+  if (valid && (props.upload === 'png-jpeg' || props.upload === 'haoji')
+    && !allowedTypes.value.some(mime => value.startsWith('data:' + mime + ';base64,'))) {
+    error.value = formatError(); return
   }
   if (!valid) {
     try {
@@ -60,8 +72,8 @@ function addURL() {
     } catch { /* Invalid input. */ }
   }
   if (!valid) { error.value = t(props.upload === 'https' || props.upload === 'standard' ? 'videoStudio.referenceHttps' : 'videoStudio.referenceUrlError'); return }
-  if (value.startsWith('data:') && value.length > Math.ceil(maxBytes * 4 / 3) + 1024) {
-    error.value = t('videoStudio.referenceSizeError'); return
+  if (value.startsWith('data:') && value.length > Math.ceil(maxBytes.value * 4 / 3) + 1024) {
+    error.value = t('videoStudio.referenceSizeError', { max: maxMB.value }); return
   }
   emit('update:modelValue', [...props.modelValue, { url: value }])
   url.value = ''
@@ -77,10 +89,9 @@ function addFiles(event: Event) {
     error.value = t('videoStudio.referenceCountError', { max: props.max }); return
   }
   if (files.some(file => !allowedTypes.value.includes(file.type))) {
-    error.value = t(props.upload === 'png-jpeg' ? 'videoStudio.frameFileType'
-      : props.mediaType === 'image' ? 'videoStudio.sourceImageTypeError' : 'videoStudio.referenceVideoTypeError'); return
+    error.value = formatError(); return
   }
-  if (files.some(file => file.size > maxBytes)) { error.value = t('videoStudio.referenceSizeError'); return }
+  if (files.some(file => file.size > maxBytes.value)) { error.value = t('videoStudio.referenceSizeError', { max: maxMB.value }); return }
   emit('update:modelValue', [...props.modelValue, ...files.map(file => ({ file, url: '' }))])
   error.value = ''
 }

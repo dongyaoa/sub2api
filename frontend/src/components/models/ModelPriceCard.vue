@@ -42,6 +42,17 @@
       <span>{{ t('modelSquare.noPricing') }}</span>
     </div>
 
+    <ReferenceVideoComparison
+      v-else-if="referenceRows.length"
+      class="card-comparison"
+      :model-name="model.name"
+      :rows="referenceRows"
+      :per-second="pricing.billing_mode === BILLING_MODE_VIDEO"
+      :format-price="videoPrice"
+      :original-price="showAdjustedPrice ? videoBasePrice : undefined"
+      :multiplier-label="showAdjustedPrice ? multiplierLabel : undefined"
+    />
+
     <div v-else class="metrics-grid">
       <div
         v-for="row in priceRows"
@@ -163,7 +174,17 @@
           </div>
 
           <div class="min-h-0 overflow-auto p-5">
-            <table class="w-full min-w-[560px] text-left text-xs">
+            <ReferenceVideoComparison
+              v-if="referenceRows.length"
+              :style="platformStyle"
+              :model-name="model.name"
+              :rows="referenceRows"
+              :per-second="pricing.billing_mode === BILLING_MODE_VIDEO"
+              :format-price="videoPrice"
+              :original-price="showAdjustedPrice ? videoBasePrice : undefined"
+              :multiplier-label="showAdjustedPrice ? multiplierLabel : undefined"
+            />
+            <table v-else class="w-full min-w-[560px] text-left text-xs">
               <thead class="text-gray-500 dark:text-gray-400">
                 <tr class="border-b border-gray-200 dark:border-dark-700">
                   <th class="px-2 py-2 font-medium">{{ t('modelSquare.interval') }}</th>
@@ -192,7 +213,7 @@
                   <template v-if="isRequestBasedPricing">
                     <td class="px-2 py-3 font-semibold tabular-nums" :class="priceTextClass">
                       {{ primaryPrice(interval.per_request_price, 1) }}
-                      <span class="ml-1 font-normal text-gray-400 dark:text-gray-500">{{ tierPriceUnit }}</span>
+                      <span class="ml-1 font-normal text-gray-400 dark:text-gray-500">{{ tierPriceUnit(interval.tier_label) }}</span>
                     </td>
                   </template>
                   <template v-else>
@@ -219,9 +240,11 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import modelSquareMessages from '@/i18n/modelSquare'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import ReferenceVideoComparison from './ReferenceVideoComparison.vue'
+import { referenceVideoPrices } from './referenceVideoPricing'
 import { useClipboard } from '@/composables/useClipboard'
 import { platformTextClass } from '@/utils/platformColors'
-import { resolveIntervalPrices } from '@/utils/pricing'
+import { isVideoReferenceTier, resolveIntervalPrices } from '@/utils/pricing'
 import { formatModelPrice, type EffectiveMultiplier, type ModelPricingVariant, type ModelSquareModel } from '@/utils/modelSquare'
 import {
   BILLING_MODE_IMAGE,
@@ -243,6 +266,9 @@ const { t } = useI18n({ useScope: 'local', messages: modelSquareMessages })
 const { copyToClipboard } = useClipboard()
 const showIntervals = ref(false)
 const pricing = computed(() => props.variant?.pricing ?? null)
+const referenceRows = computed(() => referenceVideoPrices(props.model.name, pricing.value))
+const videoPrice = (value: number) => primaryPrice(value, 1)
+const videoBasePrice = (value: number) => basePrice(value, 1)
 const timePricing = computed(() => {
   const current = pricing.value
   return current?.billing_mode === BILLING_MODE_TOKEN && current.time_pricing?.periods.length
@@ -259,16 +285,21 @@ const isRequestBasedPricing = computed(() =>
   pricing.value?.billing_mode === BILLING_MODE_IMAGE ||
   pricing.value?.billing_mode === BILLING_MODE_PER_REQUEST ||
   pricing.value?.billing_mode === BILLING_MODE_VIDEO)
-const tierPriceLabel = computed(() =>
-  pricing.value?.billing_mode === BILLING_MODE_IMAGE
-    ? t('modelSquare.imageOutput')
-    : pricing.value?.billing_mode === BILLING_MODE_VIDEO
-      ? t('modelSquare.videoOutput')
-      : t('modelSquare.requestPrice'))
-const tierPriceUnit = computed(() =>
-  pricing.value?.billing_mode === BILLING_MODE_VIDEO
+function referenceTier(tier?: string) {
+  return pricing.value?.billing_mode === BILLING_MODE_PER_REQUEST && isVideoReferenceTier(props.model.name, tier)
+}
+const tierPriceLabel = computed(() => {
+  if (pricing.value?.billing_mode === BILLING_MODE_IMAGE) return t('modelSquare.imageOutput')
+  if (pricing.value?.billing_mode === BILLING_MODE_VIDEO) return t('modelSquare.videoOutput')
+  return pricing.value?.intervals.some(iv => referenceTier(iv.tier_label))
+    ? t('modelSquare.unitPrice')
+    : t('modelSquare.requestPrice')
+})
+function tierPriceUnit(tier?: string) {
+  return pricing.value?.billing_mode === BILLING_MODE_VIDEO || referenceTier(tier)
     ? t('modelSquare.perSecond')
-    : t('modelSquare.perRequest'))
+    : t('modelSquare.perRequest')
+}
 
 const billingModeLabel = computed(() => {
   switch (pricing.value?.billing_mode) {
@@ -343,11 +374,11 @@ const priceRows = computed<PriceRow[]>(() => {
         ? []
         : [{
             key: `request-${index}`,
-            label: t('modelSquare.requestPrice'),
+            label: referenceTier(interval.tier_label) ? t('modelSquare.referenceVideo') : t('modelSquare.requestPrice'),
             tier: interval.tier_label || intervalRange(interval.min_tokens, interval.max_tokens),
             value: interval.per_request_price,
             scale: 1,
-            unit: t('modelSquare.perRequest'),
+            unit: tierPriceUnit(interval.tier_label),
             icon: 'bolt',
             toneClass: 'text-amber-500 dark:text-amber-400',
           }],
@@ -706,6 +737,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleEscape))
   border-color: #e4e4e7;
   background: #f4f4f5;
   color: #0a0a0a;
+}
+
+.card-comparison {
+  position: relative;
+  padding: 12px 16px 14px;
 }
 
 .metrics-grid {

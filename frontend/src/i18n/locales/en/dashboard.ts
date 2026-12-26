@@ -777,7 +777,9 @@ export default {
       rate: 'Rate',
       unitPerMillion: '$ / 1M tokens',
       perUnitRequest: '/ request',
+      perUnitSecond: '/ second',
       perUnitImage: '/ image',
+      perSecond: 'Per second',
       perRequest: 'Per request',
       perImage: 'Per image'
     },

@@ -180,7 +180,7 @@ describe('Integration docs reading and navigation', () => {
     }
   })
 
-  it('keeps all ten models and their distinct media formats together with working chapter links', async () => {
+  it('keeps the complete video model catalog and its media formats together with working chapter links', async () => {
     const { wrapper } = await openDocs({ path: '/integration-docs', query: { category: 'video', section: '视频分组参数' } })
     expect(wrapper.get('#docs-section-title').text()).toBe('视频分组参数')
     const links = wrapper.findAll('.docs-prose a[href^="#video-"]')
@@ -191,6 +191,7 @@ describe('Integration docs reading and navigation', () => {
       .filter(code => code.startsWith('{')).map(code => JSON.parse(code))
     expect(new Set(examples.map(example => example.model))).toEqual(new Set([
       'happywan', 'happywan-seconds', 'seedance-2.5', 'seedance-2.6', 'pixverse-v7',
+      'seedance-2.0-fast', 'seedance-2.6-flash', 'muse2',
       'kling-4.5', 'happywanJM', 'minimax-h3', 'minimax-h3-30s', 'muse-video-2',
     ]))
     const example = (model: string) => examples.find(body => body.model === model)
@@ -198,6 +199,19 @@ describe('Integration docs reading and navigation', () => {
     expect(example('happywan-seconds').last_frame.image_url).toMatch(/^https:\/\//)
     expect(example('seedance-2.5').reference_videos[0].video_url).toMatch(/^https:\/\//)
     expect(example('seedance-2.6').resolution).toBe('4k')
+    for (const id of ['seedance-2.0-fast', 'seedance-2.6-flash']) {
+      expect(example(id)).not.toHaveProperty('first_frame')
+      expect(example(id)).not.toHaveProperty('last_frame')
+      expect(example(id).reference_audios[0].audio_url).toMatch(/^https:\/\//)
+    }
+    expect(example('seedance-2.0-fast').reference_images[0].image_url).toMatch(/^https:\/\//)
+    expect(example('seedance-2.6-flash')).toMatchObject({ resolution: '720p' })
+    expect(example('seedance-2.6-flash')).not.toHaveProperty('reference_images')
+    expect(example('muse2').reference_videos[0].video_url).toMatch(/^https:\/\//)
+    expect(example('muse2').extra_parameters.keep_clip_sound).toBe(true)
+    expect(examples.find(body => body.model === 'muse2' && body.last_frame)).toEqual({
+      model: 'muse2', size: '720x1280', last_frame: { image_url: expect.any(String) },
+    })
     expect(example('pixverse-v7')).not.toHaveProperty('last_frame')
     expect(example('kling-4.5')).toMatchObject({ resolution: '480p', last_frame_url: expect.any(String) })
     expect(examples.find(body => body.draft_task_id)).toEqual({

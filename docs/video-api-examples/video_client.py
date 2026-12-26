@@ -49,6 +49,27 @@ def task_id(payload):
     return str(payload.get("request_id") or payload.get("id") or payload.get("task_id") or "").strip()
 
 
+def has_muse2_visual(payload):
+    def present(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    for field in ("first_frame", "last_frame", "image", "input_reference"):
+        frame = payload.get(field)
+        if isinstance(frame, dict) and present(frame.get("image_url")):
+            return True
+        if field in ("image", "input_reference") and present(frame):
+            return True
+    for field, key in (("reference_images", "image_url"), ("reference_videos", "video_url"),
+                       ("reference_image_urls", None)):
+        items = payload.get(field)
+        if isinstance(items, list) and any(
+            present(item) if key is None else isinstance(item, dict) and present(item.get(key))
+            for item in items
+        ):
+            return True
+    return False
+
+
 def error_text(raw):
     try:
         data = json.loads(raw)
@@ -174,8 +195,9 @@ def main():
             if not isinstance(payload, dict) or not payload.get("model"):
                 raise ValueError("请求体必须是包含 model 的 JSON 对象")
             upgrade = payload["model"] == "kling-4.5" and payload.get("draft_task_id")
-            if not payload.get("prompt") and not upgrade:
-                raise ValueError("生成任务需要 prompt，升级 Kling 预览请提供 draft_task_id")
+            visual = payload["model"] == "muse2" and "prompt" not in payload and has_muse2_visual(payload)
+            if not upgrade and not visual and not (isinstance(payload.get("prompt"), str) and payload["prompt"].strip()):
+                raise ValueError("请填写 prompt。muse2 带图片、视频或帧时可省略，升级 Kling 预览请提供 draft_task_id")
             current = client.json("POST", "/videos", payload)
             identifier = task_id(current)
             if not identifier:

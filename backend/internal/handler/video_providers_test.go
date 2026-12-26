@@ -18,6 +18,9 @@ func TestVideoProviderCreationAndReplay(t *testing.T) {
 	}{
 		{"seedance-2.5", "https://haoji.io", `{"model":"seedance-2.5","prompt":"waves","resolution":"720p","aspect_ratio":"16:9","seconds":30,"metadata":{"client_request_id":"test-order"}}`, "size", service.BillingModeVideo},
 		{"happywan", "https://api.haoji.io/v1", `{"model":"happywan","prompt":"waves","size":"1920x1080","seconds":45}`, "size", service.BillingModePerRequest},
+		{"seedance-2.0-fast", "https://haoji.io", `{"model":"seedance-2.0-fast","prompt":"waves","size":"adaptive-480p","seconds":4}`, "size", service.BillingModePerRequest},
+		{"seedance-2.6-flash", "https://haoji.io", `{"model":"seedance-2.6-flash","prompt":"waves","size":"1280x720","seconds":30,"reference_audios":[{"audio_url":"https://cdn.example/a.wav"}]}`, "reference_audios", service.BillingModePerRequest},
+		{"muse2", "https://haoji.io", `{"model":"muse2","size":"1280x720","last_frame":{"image_url":"https://cdn.example/end.jpg"}}`, "last_frame.image_url", service.BillingModeVideo},
 		{"minimax-h3", "https://across.fyi", `{"model":"minimax-h3","prompt":"waves","resolution":"1088p","seconds":3,"reference_images":["https://cdn.example.org/boat.jpg"]}`, "reference_images", service.BillingModeVideo},
 		{"happywanJM", "https://across.fyi", `{"model":"happywanJM","prompt":"waves","resolution":"480p","seconds":15}`, "aspect_ratio", service.BillingModeVideo},
 	} {

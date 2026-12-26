@@ -44,7 +44,7 @@ Accept: application/json
 - 先获取报价，确认所选模型及分辨率有价格。
 - 素材 URL 必须能被上游访问；本机文件路径、`localhost`、登录后才能打开的图片链接不能直接作为上游素材。
 - 查询、下载、历史请求使用**创建任务时的同一个 Key**。同一用户的其他 Key 也不能直接读取该任务。
-- **请立即保存任务号。**「视频分组参数」列出的 10 款模型暂不进入 `GET /v1/videos/tasks` 历史列表，恢复时需要原任务号。
+- **请立即保存任务号。**「视频分组参数」列出的模型暂不进入 `GET /v1/videos/tasks` 历史列表，恢复时需要原任务号。
 
 ### 最小调用示例
 
@@ -90,7 +90,7 @@ curl --fail -sS "$SUB2API_BASE_URL/v1/videos/$VIDEO_ID/content" \
 | POST | `/v1/videos/extensions` | 延长已有视频 | Grok 标准模型，需上游支持 |
 | GET | `/v1/videos/{id}` | 查询任务状态 | 创建时的原 Key |
 | GET | `/v1/videos/{id}/content` | 下载视频二进制 | 创建时的原 Key |
-| GET | `/v1/videos/tasks?limit=10` | 查询该 Key 的任务历史 | 暂不包含视频分组的 10 款模型 |
+| GET | `/v1/videos/tasks?limit=10` | 查询该 Key 的任务历史 | 暂不包含「视频分组参数」列出的模型 |
 | DELETE | `/v1/videos/tasks` | 清空该 Key 的历史列表 | 仅影响历史列表中的任务，无法取消生成 |
 
 兼容路径还包括不带 `/v1` 的 `/videos…`，以及 `/v1/videos/generations/{id}`、`/v1/videos/edits/{id}`、`/v1/videos/extensions/{id}` 及其 `/content` 后缀。新客户端统一使用上表路径。
@@ -144,11 +144,11 @@ curl --fail-with-body -sS \
 }
 ```
 
-按示例报价，生成一条 720p 视频的费用是 0.05 美元。若使用 3 秒参考视频，还需加 3 × 0.002 美元，合计 0.056 美元。使用 `happywan` 的参考视频前，确认对应清晰度的 `reference-` 档位也有报价。其他模型的计价方式见「计费与常见问题」。
+按示例报价，生成一条 720p 视频的费用是 0.05 美元。若使用 3 秒参考视频，还需加 3 × 0.002 美元，合计 0.056 美元。使用 `happywan`、`seedance-2.0-fast` 或 `seedance-2.6-flash` 的参考视频前，确认对应清晰度的 `reference-` 档位也有报价。其他模型的计价方式见「计费与常见问题」。
 
 | 字段 | 含义 |
 | --- | --- |
-| `billing_mode=per_request` | `unit_price` 是单次生成价。`happywan` 的参考秒费另查 `reference-` 开头的档位 |
+| `billing_mode=per_request` | 清晰度档位的 `unit_price` 是单次生成价。参考视频每秒价另查 `reference-` 开头的档位 |
 | `billing_mode=video` | `unit_price` 是每秒价；生成预估费用为单价 × 计费秒数 |
 | `billing_mode=image` | 部分旧 Grok 价卡兼容模式；在视频报价中按次解释 |
 | `billing_mode=token` | 没有可用的固定视频报价，不应在客户端自行推算成按次价格 |
@@ -173,9 +173,9 @@ curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/models/seedance-2.5?video_studio
 
 | `request_format` | 模型与字段示例 | `file_upload` |
 | --- | --- | --- |
-| `reference_objects` | `happywan`、`happywan-seconds`、Seedance、PixVerse 使用 `reference_images[].image_url` 等对象字段 | `true` |
+| `reference_objects` | `happywan`、`happywan-seconds`、Seedance、PixVerse、`muse2` 使用 `reference_images[].image_url` 等对象字段 | `true` |
 | `frame_urls` | Kling 4.5 Preview 使用 `image_url` 与 `last_frame_url` | `false` |
-| `reference_urls` | `happywanJM`、MiniMax H3、Muse 2 使用 `reference_images[]` 等字符串数组 | `false` |
+| `reference_urls` | `happywanJM`、MiniMax H3、`muse-video-2` 使用 `reference_images[]` 等字符串数组 | `false` |
 
 以上格式的时长字段均为 `seconds`。用 `inputs` 中的 `field` 和 `max_items` 绑定每类输入，并按模型参数表校验素材总数与互斥关系。切换 Key 后请重新读取能力。若同名模型返回其他 `request_format`，请向管理员核对当前 Key 的分组和模型映射。
 
@@ -187,11 +187,14 @@ curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/models/seedance-2.5?video_studio
 | --- | --- | --- |
 | `happywan`、`happywan-seconds` | `seconds`、`size` 或分辨率与比例、各类参考数组 | [HappyWan](#video-references) |
 | `seedance-2.5`、`seedance-2.6` | 同上，可单独使用音频参考 | [Seedance](#video-references) |
-| `pixverse-v7` | 同上，固定画幅，帧模式仅支持首帧 | [PixVerse](#video-references) |
+| `seedance-2.0-fast` | 4～15 秒，可用图像或视频搭配音频，按条计费 | [Seedance 2.0 Fast](#video-sd-fast) |
+| `seedance-2.6-flash` | 4～30 秒，固定 720p，可单独使用音频参考，按条计费 | [Seedance 2.6 Flash](#video-sd-flash) |
+| `muse2` | 4～30 秒，支持单独指定尾帧、保留参考视频原声，参考素材为对象数组 | [Muse 2.0](#video-muse2) |
+| `pixverse-v7` | 4～60 秒，固定画幅，帧模式仅支持首帧 | [PixVerse](#video-references) |
 | `kling-4.5` | `image_url` 指定首帧，可加 `last_frame_url` 或单独发起预览升级 | [Kling 4.5 Preview](#video-kling) |
 | `happywanJM` | `seconds`、`resolution`、`aspect_ratio`、参考链接数组 | [HappyWan JM](#video-jm) |
 | `minimax-h3`、`minimax-h3-30s` | 图片和音频链接数组，可选 `with_sound` | [MiniMax H3](#video-h3) |
-| `muse-video-2` | 图片、视频、音频链接数组，合计不超过 10 项 | [Muse 2](#video-muse) |
+| `muse-video-2` | 5～30 秒，图片、视频、音频链接字符串数组，合计不超过 10 项 | [Muse Video 2](#video-muse) |
 
 所有示例都是创建请求体。把示例中的 `https://example.com/…` 替换成可直接下载的公网文件地址，保持链接有效到任务处理结束。省略不用的字段。将环境变量 `SUB2API_API_KEY` 设为本站 Key，把请求体保存为 UTF-8 编码的 `request.json` 后运行以下命令，每次运行会提交一条新任务。
 
@@ -202,7 +205,11 @@ curl --fail-with-body -sS 'https://api.zicc.cc/v1/videos' \
   --data-binary @request.json
 ```
 
-### <a id="video-references"></a>HappyWan、Seedance 和 PixVerse
+### <a id="video-references"></a>HappyWan、Seedance、PixVerse 和 muse2
+
+这组模型用对象描述每个参考素材。`muse2` 和 [`muse-video-2`](#video-muse) 是两个独立的模型 ID，参考素材格式、最低时长和计费规则各不相同。
+
+要先试文生视频，可复制「快速开始与模型」里的最小请求，只把 `model` 改为 `muse2`、`seedance-2.0-fast` 或 `seedance-2.6-flash`。这三款都接受 5 秒、`1280x720`、仅带提示词的请求。提交前请按实际模型查价。
 
 #### 时长与清晰度
 
@@ -212,6 +219,9 @@ curl --fail-with-body -sS 'https://api.zicc.cc/v1/videos' \
 | `happywan-seconds` | 4～45 秒 | `480p`、`720p`、`1080p` | 与 `happywan` 相同 |
 | `seedance-2.5` | 4～30 秒 | `480p`、`720p`、`1080p` | 首帧或首尾帧，支持 `adaptive` |
 | `seedance-2.6` | 4～30 秒 | `720p`、`1080p`、`4k` | 首帧或首尾帧，支持 `adaptive` |
+| `seedance-2.0-fast` | 4～15 秒 | `480p`、`720p` | 不支持首帧和尾帧，支持 `adaptive` |
+| `seedance-2.6-flash` | 4～30 秒 | `720p` | 不支持首帧和尾帧，支持 `adaptive` |
+| `muse2` | 4～30 秒，JSON 省略时为 10 秒 | `720p` | 纯首帧、纯尾帧或首尾帧，使用固定画幅 |
 | `pixverse-v7` | 4～60 秒 | `480p`、`720p`、`1080p`、`2k` | 仅支持首帧，使用固定画幅 |
 
 #### 创建字段
@@ -219,22 +229,23 @@ curl --fail-with-body -sS 'https://api.zicc.cc/v1/videos' \
 | 字段 | 类型与要求 | 填写方式 |
 | --- | --- | --- |
 | `model` | 必填，字符串 | 复制上表中的完整 ID |
-| `prompt` | 必填，字符串 | 至少 1 个字符。文生和参考模式下 HappyWan 最多 15,000 个字符，Seedance 和 PixVerse 最多 10,000 个。带首帧或首尾帧时统一最多 5,000 个 |
-| `seconds` | 必填，整数 | 输出秒数，可写 `5` 或 `"5"`。兼容 `duration`，两者择一 |
+| `prompt` | 字符串 | 文生必填。仅 `muse2` 提供图片、视频、首帧或尾帧时可省略。字符数见下方「素材上限」 |
+| `seconds` | 整数 | JSON 中除 `muse2` 可省略外均必填。可写 `5` 或 `"5"`。兼容 `duration`，两者择一 |
 | `size` | 字符串 | 填下表的完整尺寸，如 `"1280x720"`。也可改用下一行的一对字段 |
 | `resolution` 和 `aspect_ratio` | 字符串 | 一起填写，如 `"720p"` 和 `"16:9"`。与 `size` 同时指定时须一致 |
 | `reference_images` | 对象数组 | 每项为 `{"image_url":"https://example.com/scene.jpg"}`。也可单独使用 `reference_image_urls` 字符串数组 |
 | `reference_videos` | 对象数组 | 每项为 `{"video_url":"https://example.com/move.mp4"}` |
-| `reference_audios` | 对象数组 | 每项为 `{"audio_url":"https://example.com/beat.mp3"}` |
-| `first_frame` | 对象 | 首帧图片，写法为 `{"image_url":"https://example.com/start.jpg"}`。别名 `input_reference`、`image`，三者只选一个 |
-| `last_frame` | 对象 | 同首帧格式，必须搭配首帧。PixVerse 不支持尾帧 |
+| `reference_audios` | 对象数组 | 每项为 `{"audio_url":"https://example.com/beat.mp3"}`。`muse2` 不接受此字段 |
+| `extra_parameters.keep_clip_sound` | 布尔值 | 仅 `muse2` 支持。传入参考视频时用 `"extra_parameters":{"keep_clip_sound":true}` 保留原声 |
+| `first_frame` | 对象 | 首帧图片使用 `{"image_url":"https://example.com/start.jpg"}`。别名 `input_reference`、`image`，三者只选一个。Fast 和 Flash 均不支持 |
+| `last_frame` | 对象 | 同首帧格式。`muse2` 可单独传尾帧。HappyWan、Seedance 2.5 和 2.6 须同时指定首帧。Fast、Flash 和 PixVerse 不支持尾帧 |
 | `enable_audio` | 布尔值 | 默认合成声音，可省略或填 `true`，不接受 `false` |
 | `mode` | 字符串 | 建议省略。显式指定时，`t2v` 用于无素材文生，`reference` 必须携带参考素材。帧模式下省略 |
 | `metadata` | 对象 | 仅支持 `{"client_request_id":"order-0001"}`。业务号长 1～200 字符，不能包含斜线或换行。未传 `Idempotency-Key` 请求头时，本站用该业务号识别重复提交 |
 
 - **文生视频**只传模型、提示词、时长和尺寸。
-- **参考素材**用于引导角色、场景、动作或节奏，按类型分别放入数组。HappyWan 需要至少一张图片或一段视频才能传音频。
-- **帧模式**用于固定起始画面或起止画面。禁止只传尾帧，禁止与三个参考数组、`reference_image_urls` 同时使用。
+- **参考素材**用于引导角色、场景、动作或节奏，按类型分别放入数组。HappyWan 和 `seedance-2.0-fast` 需要至少一张图片或一段视频才能传音频。
+- **帧模式**用于固定开头或结尾画面。首帧、尾帧均不可与三个参考数组、`reference_image_urls` 同时使用。
 - 仅传表内字段。不要添加 `images`、顶层 `image_url`、`width`、`height`、`seed`、`n` 或 `watermark`。
 
 #### 尺寸与画幅对照
@@ -251,27 +262,30 @@ curl --fail-with-body -sS 'https://api.zicc.cc/v1/videos' \
 | `21:9` | 1120x480 | 1680x720 | 2520x1080 | 3360x1440 | 5040x2160 |
 | `adaptive` | adaptive-480p | adaptive-720p | adaptive-1080p | 不支持 | adaptive-4k |
 
-`adaptive` 由参考素材决定画幅，实际尺寸以成片为准。显式传入 `mode` 和 `resolution` 时，若未指定尺寸或画幅，有参考图或视频会使用 `adaptive`，其他情况使用 `16:9`。PixVerse 请从六种固定比例中明确指定一种。
+`adaptive` 由参考素材决定画幅，实际尺寸以成片为准。显式传入 `mode` 和 `resolution` 时，若未指定尺寸或画幅，有参考图或视频会使用 `adaptive`，其他情况使用 `16:9`。PixVerse 和 `muse2` 不支持 `adaptive`，请明确指定上表六种固定比例之一或相应像素尺寸。
 
 #### 素材上限
 
-| 限制 | 两款 HappyWan | 两款 Seedance | PixVerse |
-| --- | --- | --- | --- |
-| 图片 / 视频 / 音频 | 50 / 10 / 10 | 30 / 10 / 10 | 30 / 5 / 5 |
-| 参考素材总数 | 70 | 50 | 40 |
-| 每段视频或音频 | 1.8～45.2 秒 | 1.8～30.2 秒 | 3～30 秒 |
-| 视频合计、音频合计分别不超过 | 45.2 秒 | 30.2 秒 | 30 秒 |
-| 可否只传音频 | 否 | 可以 | 可以 |
+| 模型 | 提示词上限 | 图片 / 视频 / 音频上限 | 合计上限 | 每段时长 | 视频、音频各自的总时长上限 |
+| --- | --- | --- | --- | --- | --- |
+| `happywan`、`happywan-seconds` | 15,000 字符 | 50 / 10 / 10 | 70 | 1.8～45.2 秒 | 45.2 秒 |
+| `seedance-2.5`、`seedance-2.6` | 10,000 字符 | 30 / 10 / 10 | 50 | 1.8～30.2 秒 | 30.2 秒 |
+| `seedance-2.0-fast` | 5,000 字符 | 9 / 3 / 3 | 12 | 2～15 秒 | 15 秒 |
+| `seedance-2.6-flash` | 5,000 字符 | 10 / 5 / 5 | 20 | 视频 1.8～30 秒，音频 2～30 秒 | 30 秒 |
+| `pixverse-v7` | 10,000 字符 | 30 / 5 / 5 | 40 | 3～30 秒 | 30 秒 |
+| `muse2` | 8,000 字符 | 16 / 3 / 0 | 19 | 视频 4～30 秒 | 视频 30 秒 |
 
-HappyWan 的提示词超过 5,000 字符时，参考图片最多 45 张。图片或视频单边不超过 16,384 像素，总像素不超过 4,000 万。视频不超过 240 帧。所有素材合计不超过 512 MB。多素材请优先使用无需登录的 HTTPS 直链。
+HappyWan 的提示词超过 5,000 字符时，参考图片最多 45 张。帧模式下 `muse2` 最多 8,000 字符，其他支持帧模式的模型最多 5,000 字符。仅传参考音频适用于 `seedance-2.5`、`seedance-2.6`、`seedance-2.6-flash` 和 `pixverse-v7`。
+
+除 `muse2` 外，图片或视频单边不超过 16,384 像素，总像素不超过 4,000 万。视频不超过 240 帧。所有素材合计不超过 512 MB。`muse2` 的图片和视频单边为 16～8,192 像素，总像素不超过 3,200 万，按单个文件限制大小。多素材请优先使用无需登录的 HTTPS 直链。
 
 | 素材 | 链接格式 | 单个文件上限 | 内嵌 Base64 格式 |
 | --- | --- | --- | --- |
-| 图片 | PNG、JPEG、GIF、静态 WebP、8 位 RGB TIFF | 200 MB | PNG、JPEG、GIF |
-| 视频 | MP4、MOV | 200 MB | MP4 |
-| 音频 | MP3、WAV | 15 MB | MP3、WAV |
+| 图片 | PNG、JPEG、GIF、静态 WebP、8 位 RGB TIFF | `muse2` 25 MB，其他 200 MB | PNG、JPEG、GIF |
+| 视频 | MP4、MOV | `muse2` 100 MB，其他 200 MB | MP4 |
+| 音频 | MP3、WAV | 15 MB，`muse2` 不支持 | MP3、WAV |
 
-内嵌时将 URL 替换为完整的 Data URI，如 `data:image/png;base64,…`。单个内嵌文件最多 32 MB，音频最多 15 MB。整个 JSON 编码后最多 64 MiB，同时受本站网关的请求体上限约束。勿使用内网地址、分享页或含账号密码的链接。
+内嵌时将 URL 替换为完整的 Data URI，如 `data:image/png;base64,…`。单个内嵌文件最多 32 MB，其中 `muse2` 图片最多 25 MB，音频最多 15 MB。整个 JSON 编码后最多 64 MiB，同时受本站网关的请求体上限约束。勿使用内网地址、分享页或含账号密码的链接。
 
 #### HappyWan 参考图
 
@@ -325,6 +339,68 @@ HappyWan 的提示词超过 5,000 字符时，参考图片最多 45 张。图片
 }
 ```
 
+#### <a id="video-sd-fast"></a>Seedance 2.0 Fast · 图片和音频参考
+
+用 `reference_images` 传普通参考图，不传 `first_frame`、`last_frame` 及其别名。参考音频须搭配图片或视频。图、视频、音频分别最多 9、3、3 项，且合计最多 12 项。例如，已有 9 张图和 2 段视频时，最多还能加 1 段音频。
+
+```json
+{
+  "model": "seedance-2.0-fast",
+  "prompt": "沿用图中的纸船造型，纸船随鼓点在水面轻轻起伏。",
+  "seconds": 8,
+  "resolution": "480p",
+  "aspect_ratio": "adaptive",
+  "reference_images": [{"image_url": "https://example.com/boat.png"}],
+  "reference_audios": [{"audio_url": "https://example.com/drums.wav"}]
+}
+```
+
+本例按 480p 收一条生成费。如果再加 3 秒参考视频，还会加收 3 × `reference-480p` 每秒价。使用 720p 时改查 `720p` 和 `reference-720p`。
+
+#### <a id="video-sd-flash"></a>Seedance 2.6 Flash · 仅音频参考
+
+固定使用 `720p`，支持六种固定比例和 `adaptive`。可单独传参考音频，也可组合图片、视频和音频。图片用 `reference_images`，不支持首帧或尾帧。下例按 720p 收一条生成费，只有传入 `reference_videos` 才会另计 `reference-720p` 参考秒费。
+
+```json
+{
+  "model": "seedance-2.6-flash",
+  "prompt": "跟随雨滴落下的节奏，镜头从树叶上的水珠慢慢移向屋檐。",
+  "seconds": 12,
+  "resolution": "720p",
+  "aspect_ratio": "9:16",
+  "reference_audios": [{"audio_url": "https://example.com/rain.mp3"}]
+}
+```
+
+#### <a id="video-muse2"></a>Muse 2.0 · 参考视频原声与纯尾帧
+
+`muse2` 固定输出 720p 有声视频。选用 `16:9`、`9:16`、`4:3`、`3:4`、`1:1` 或 `21:9`。普通参考模式允许最多 16 张图片和 3 段视频。每段视频须满 4 秒，总时长不超过 30 秒。短于 4 秒的参考视频会被拒绝，不计生成费。
+
+**保留参考视频原声。** 传 `reference_videos` 和布尔值 `extra_parameters.keep_clip_sound`。不要传独立的 `reference_audios`。若下例的参考视频长 6 秒，成片长 8 秒，合计按 14 秒收取 720p 费用。
+
+```json
+{
+  "model": "muse2",
+  "prompt": "沿用照片中摊位的布局，镜头跟随人群穿过早市，保留现场叫卖声。",
+  "seconds": 8,
+  "resolution": "720p",
+  "aspect_ratio": "16:9",
+  "reference_images": [{"image_url": "https://example.com/stall.jpg"}],
+  "reference_videos": [{"video_url": "https://example.com/market.mp4"}],
+  "extra_parameters": {"keep_clip_sound": true}
+}
+```
+
+**只指定尾帧。** 下例有视觉素材，可以省略 `prompt`。JSON 省略 `seconds` 时生成 10 秒。只指定首帧时将 `last_frame` 换成 `first_frame`，也可以同时传两个帧对象。帧模式下请移除所有参考数组。
+
+```json
+{
+  "model": "muse2",
+  "size": "720x1280",
+  "last_frame": {"image_url": "https://example.com/sunset.jpg"}
+}
+```
+
 #### PixVerse V7 纯首帧
 
 ```json
@@ -339,7 +415,7 @@ HappyWan 的提示词超过 5,000 字符时，参考图片最多 45 张。图片
 
 #### 本地文件上传
 
-本小节的五款模型也接受 `multipart/form-data`。使用 `curl -F` 时由客户端生成 `Content-Type` 和表单边界。以下示例从本地读取首帧文件。
+本小节使用 `reference_objects` 的模型也接受 `multipart/form-data`。使用 `curl -F` 时由客户端生成 `Content-Type` 和表单边界。以下示例从本地读取首帧文件。
 
 ```bash
 curl --fail-with-body -sS 'https://api.zicc.cc/v1/videos' \
@@ -351,8 +427,9 @@ curl --fail-with-body -sS 'https://api.zicc.cc/v1/videos' \
   -F 'input_reference=@./first.jpg'
 ```
 
-- `model` 和 `prompt` 必填。表单省略 `seconds` 或 `duration` 时默认 4 秒，省略尺寸和比例时默认 `720x1280`。可用 `size` 或 `resolution` 和 `aspect_ratio`，`ratio=keep_ratio` 表示 `adaptive`。声音开关 `enable_audio` 或 `generate_audio` 只接受 `true`。
-- 首帧使用 `input_reference`、`first_frame` 或 `image`，尾帧使用 `last_frame`。多个 `image` 文件会作为参考图片处理。
+- `model` 必填。仅 `muse2` 带视觉素材时可省略 `prompt`。表单省略时长时默认 4 秒，包括 `muse2`。省略尺寸和比例时默认 `720x1280`。可用 `size` 或 `resolution` 和 `aspect_ratio`，`ratio=keep_ratio` 表示 `adaptive`，不适用于 `muse2` 和 PixVerse。
+- 声音开关 `enable_audio` 或 `generate_audio` 只接受 `true`。`muse2` 需要保留原声时，请使用上方 JSON 示例。
+- 支持帧模式的模型可用 `input_reference`、`first_frame` 或 `image` 指定首帧，用 `last_frame` 指定尾帧。多个 `image` 文件会作为参考图片处理。`seedance-2.0-fast` 和 `seedance-2.6-flash` 请直接使用 `reference_images` 传参考图。
 - 参考素材使用可重复的 `reference_images`、`reference_videos`、`reference_audios` 表单项，也可分别用 `images`、`videos`、`audios`。支持带 `[]` 的字段名，每项写一个文件或一个链接。
 - 文件只接受 PNG、JPEG、GIF、MP4、MP3、WAV，大小限制与内嵌 Base64 相同。原始表单和转为 JSON 的请求均不得超过 64 MiB，网关限制更小时以网关为准。
 
@@ -472,9 +549,9 @@ curl --fail-with-body -sS 'https://api.zicc.cc/v1/videos' \
 }
 ```
 
-### <a id="video-muse"></a>Muse 2
+### <a id="video-muse"></a>Muse Video 2
 
-`model` 使用 `muse-video-2`。素材均使用公开 HTTPS 链接的字符串数组，纯文生可省略全部数组。请勿传首尾帧字段和声音开关。
+`model` 使用 `muse-video-2`。素材均使用公开 HTTPS 链接的字符串数组，纯文生可省略全部数组。请勿传首尾帧字段和声音开关。需要单独锁定尾帧或保留参考视频原声时，请查阅 [`muse2`](#video-muse2) 的对象数组示例。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -522,9 +599,11 @@ curl --fail-with-body -sS 'https://api.zicc.cc/v1/videos' \
 
 | 模型 | 图像输入 | 视频和音频 |
 | --- | --- | --- |
-| HappyWan、Seedance、PixVerse | 普通图片用 `reference_images[].image_url`。首帧用 `first_frame.image_url`，与参考素材互斥 | `reference_videos[].video_url`、`reference_audios[].audio_url` |
+| HappyWan、Seedance 2.5 和 2.6、PixVerse | 普通图片用 `reference_images[].image_url`。首帧用 `first_frame.image_url`，与参考素材互斥 | `reference_videos[].video_url`、`reference_audios[].audio_url` |
+| `seedance-2.0-fast`、`seedance-2.6-flash` | 仅 `reference_images[].image_url`，不绑定首尾帧 | `reference_videos[].video_url`、`reference_audios[].audio_url`。Fast 传音频时须带图或视频 |
+| `muse2` | `reference_images[].image_url`。帧模式单独绑定 `first_frame.image_url`、`last_frame.image_url` 中的一项或两项 | `reference_videos[].video_url`，可用 `extra_parameters.keep_clip_sound` 保留原声，不支持独立音频 |
 | Kling 4.5 Preview | `image_url` 首帧，可加 `last_frame_url` 尾帧 | 不支持 |
-| `happywanJM`、Muse 2 | `reference_images[]` 链接字符串 | `reference_videos[]`、`reference_audios[]` 链接字符串 |
+| `happywanJM`、`muse-video-2` | `reference_images[]` 链接字符串 | `reference_videos[]`、`reference_audios[]` 链接字符串 |
 | 两款 MiniMax H3 | `reference_images[]` 链接字符串 | 仅 `reference_audios[]` 链接字符串 |
 
 画布显示「未确认，尚未提交」时，先检查是否已发出 `POST /v1/videos`。若模板固定使用了不同的素材字段、分辨率或文件上传方式，请选择支持自定义请求体的模式，或复制「视频分组参数」中的对应 JSON 直接调用。图片参考与首帧有不同含义，不能用图片 URL 自动推断。
@@ -967,7 +1046,7 @@ curl --fail -sS \
 
 ### 历史记录
 
-**本节的历史列表暂不收录「视频分组参数」中的 10 款模型。** 请在创建成功后立即保存本站 `id`，用原站点和原 Key 调用 `GET /v1/videos/{id}` 恢复查询。历史列表为空时也请先查原任务，避免重复生成。
+**本节的历史列表暂不收录「视频分组参数」中的模型。** 请在创建成功后立即保存本站 `id`，用原站点和原 Key 调用 `GET /v1/videos/{id}` 恢复查询。历史列表为空时也请先查原任务，避免重复生成。
 
 ```bash
 curl --fail-with-body -sS "$SUB2API_BASE_URL/v1/videos/tasks?limit=10" \
@@ -1023,6 +1102,8 @@ Authorization: Bearer YOUR_SUB2API_KEY
 ## 完整调用示例
 
 以下示例使用 `seedance-2.5`，请求 5 秒的 720p 视频。示例先检查本 Key 的 `720p` 每秒报价。第一次运行会生成视频并产生费用。请保存任务 ID，后续用 `VIDEO_TASK_ID` 恢复。
+
+切换模型时，请同时替换创建请求和报价查询中的模型 ID。`seedance-2.0-fast` 和 `seedance-2.6-flash` 应检查 `billing_mode=per_request`，单条生成价直接读取清晰度档位的 `unit_price`。传参考视频时再加对应的参考秒费。`muse2` 仍用按秒报价，计费秒数包括参考视频时长。
 
 ### 完整 Python 示例
 
@@ -1315,15 +1396,18 @@ Omni 和 Grok 共用创建、查询、下载路径。切换模型时，按对应
 | 模型 | 生成费用 | 参考视频费用 |
 | --- | --- | --- |
 | `happywan` | 按成功任务收取对应分辨率的一次费用 | 另加参考视频总秒数 × 对应的参考秒价，查询 `reference-480p`、`reference-720p` 或 `reference-1080p` |
+| `seedance-2.0-fast` | 按成功任务收一次 480p 或 720p 生成费 | 参考视频总秒数 × `reference-480p` 或 `reference-720p` 单价 |
+| `seedance-2.6-flash` | 按成功任务收一次 720p 生成费 | 参考视频总秒数 × `reference-720p` 单价 |
+| `muse2` | 生成秒数 × 720p 每秒单价 | 参考视频总秒数也按 720p 每秒单价结算 |
 | `happywan-seconds`、`seedance-2.5`、`seedance-2.6`、`pixverse-v7` | 生成秒数 × 所选分辨率的每秒单价 | 参考视频总秒数也按同一秒价结算 |
 | `happywanJM` | 生成秒数 × 每秒单价 | 将参考视频时长先求和，再向上取整到整秒，按同一秒价结算 |
 | `kling-4.5`、两款 MiniMax H3 和 `muse-video-2` | 生成秒数 × 每秒单价 | 无额外参考秒费。Kling 预览与升级按两个任务分别结算 |
 
 例如，生成 5 秒视频并使用 7.3 秒参考视频，`happywanJM` 按 5 + 8 = 13 秒结算。使用 `happywan` 时按一次生成费加 7.3 秒的参考费结算。视频分组的参考图片、首尾帧和音频不另计秒费。
 
-Kling 4.5 Preview、`happywanJM`、两款 MiniMax H3 和 Muse 2 的完成响应如果没有提供生成时长，本站按提交的整数秒数结算生成部分。这个规则只用于生成费用。
+Kling 4.5 Preview、`happywanJM`、两款 MiniMax H3 和 `muse-video-2` 的完成响应如果没有提供生成时长，本站按提交的整数秒数结算生成部分。这个规则只用于生成费用。
 
-余额计费时，`happywanJM` 按本站提交前测得的参考视频总时长向上取整后预留参考费用，测量失败不会提交上游。`happywan`、`happywan-seconds`、Seedance 和 PixVerse 带参考视频时，按模型允许的最大参考时长预留参考费用，完成后按核实结果结算。若成片完成后仍无法核实用量，账单会进入核对流程。查询进度、重复下载同一任务不会生成新费用。
+余额计费时，`happywanJM` 按本站提交前测得的参考视频总时长向上取整后预留参考费用，测量失败不会提交上游。`happywan`、`happywan-seconds`、Seedance、PixVerse 和 `muse2` 带参考视频时，按模型允许的最大参考时长预留参考费用，完成后按核实结果结算。若成片完成后仍无法核实用量，账单会进入核对流程。查询进度、重复下载同一任务不会生成新费用。
 
 - 普通生成失败通常不收生成费；**Grok 明确的内容政策拒绝有单独规则**：当前代码对相应上游拒绝收取固定 `$0.10`，即使没有视频输出也可能产生费用，最终以使用记录为准。不要把所有失败一概理解成免费。
 - 报价用于提交前预估，不是锁价凭证。服务端任务保留计费模型等元数据，实际费用查看用量记录；编辑/延长的特殊口径见“Grok 视频编辑与延长”小节。

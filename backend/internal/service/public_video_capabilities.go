@@ -31,9 +31,12 @@ func DescribePublicVideoInputs(model string, endpoint OpenAIEndpointCapability) 
 		spec := acrossVideoSpecs[model]
 		format := "reference_urls"
 		if files {
-			spec, format = haojiVideoSpecs[model], "reference_objects"
-			inputs["first_frame"] = VideoInputBinding{Field: "first_frame.image_url", MaxItems: 1}
-			if model != "pixverse-v7" {
+			haoji := haojiVideoSpecs[model]
+			spec, format = haoji.videoModelSpec, "reference_objects"
+			if haoji.firstFrame {
+				inputs["first_frame"] = VideoInputBinding{Field: "first_frame.image_url", MaxItems: 1}
+			}
+			if haoji.lastFrame {
 				inputs["last_frame"] = VideoInputBinding{Field: "last_frame.image_url", MaxItems: 1}
 			}
 		} else if model == "kling-4.5" {

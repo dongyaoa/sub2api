@@ -172,18 +172,6 @@ func (s *OpenAIGatewayService) measureAcrossReferences(ctx context.Context, acco
 	return math.Ceil(math.Round(total*1e9) / 1e9)
 }
 
-func maxReferenceSeconds(model string) float64 {
-	switch model {
-	case "happywan", "happywan-seconds":
-		return 45.2
-	case "seedance-2.5", "seedance-2.6":
-		return 30.2
-	case "pixverse-v7":
-		return 30
-	}
-	return 0
-}
-
 func (task *SeedanceQueueTask) acceptProviderUsage(st SeedanceQueueStatus) bool {
 	task.OutputSeconds, task.DurationSource = st.OutputSeconds, "upstream"
 	if task.Provider == acrossVideoProvider {
@@ -208,7 +196,7 @@ func (task *SeedanceQueueTask) acceptProviderUsage(st SeedanceQueueStatus) bool 
 }
 
 func (task *SeedanceQueueTask) validProviderUsage() bool {
-	spec := haojiVideoSpecs[task.Model]
+	spec := haojiVideoSpecs[task.Model].videoModelSpec
 	if task.Provider == acrossVideoProvider {
 		spec = acrossVideoSpecs[task.Model]
 	}
@@ -220,7 +208,7 @@ func (task *SeedanceQueueTask) validProviderUsage() bool {
 		if task.Provider == acrossVideoProvider {
 			return task.Model == "happywanJM" && task.ReferenceSeconds > 0 && task.ReferenceSeconds < 1e11
 		}
-		return task.ReferenceSeconds > 0 && task.ReferenceSeconds <= maxReferenceSeconds(task.Model)
+		return task.ReferenceSeconds > 0 && task.ReferenceSeconds <= haojiVideoSpecs[task.Model].maxReferenceSeconds
 	}
 	return task.ReferenceSeconds == 0
 }

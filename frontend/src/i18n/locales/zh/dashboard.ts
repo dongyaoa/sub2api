@@ -781,7 +781,9 @@ export default {
       rate: '折扣倍率',
       unitPerMillion: '$ / 1M token',
       perUnitRequest: '/ 次',
+      perUnitSecond: '/ 秒',
       perUnitImage: '/ 张',
+      perSecond: '按秒计费',
       perRequest: '按次计费',
       perImage: '按图片计费'
     },

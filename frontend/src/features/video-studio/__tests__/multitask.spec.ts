@@ -89,6 +89,82 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('video studio independent tasks', () => {
+  it('handles muse2 last-frame-only and mixed visual references without requiring a prompt', async () => {
+    api.listModels.mockResolvedValue({ data: [{ id: 'muse2', studio_compatible: true }] })
+    api.submitTask.mockResolvedValueOnce({ id: 'end', status: 'queued' }).mockResolvedValueOnce({ id: 'refs', status: 'queued' })
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect((wrapper.get('#video-studio-duration').element as HTMLInputElement).value).toBe('10')
+      await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+      expect(wrapper.text()).toContain('25MB')
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      await wrapper.get('#video-last-frame').setValue('https://example.com/end.png')
+      await wrapper.get('#video-last-frame').trigger('keydown', { key: 'Enter' })
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(api.submitTask.mock.calls[0]?.[1]).toMatchObject({ model: 'muse2', last_frame: 'https://example.com/end.png', duration: 10 })
+      await wrapper.get('[data-testid="muse2-references"]').trigger('click')
+      expect(wrapper.find('#video-audio-references').exists()).toBe(false)
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      await wrapper.get('#video-video-references').setValue('https://example.com/camera.mp4')
+      await wrapper.get('#video-video-references').trigger('keydown', { key: 'Enter' })
+      await wrapper.get('#video-keep-clip-sound').setValue(true)
+      expect(wrapper.text()).toContain('videoStudio.referencePrice $1 $0.1 $4')
+      expect(wrapper.text()).not.toContain('videoStudio.estimate')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(api.submitTask.mock.calls[1]?.[1]).toMatchObject({ video_references: ['https://example.com/camera.mp4'], keep_clip_sound: true })
+      expect(api.submitTask.mock.calls[1]?.[1]).not.toHaveProperty('last_frame')
+      expect(sessionStorage.getItem('video_studio_active_tasks_v2:1')).not.toContain('example.com')
+    } finally { wrapper.unmount() }
+  })
+
+  it('validates the two Seedance reference modes, prompt limits and per-clip rates independently', async () => {
+    api.listModels.mockResolvedValue({ data: ['seedance-2.0-fast', 'seedance-2.6-flash'].map(id => ({ id, studio_compatible: true })) })
+    api.getPricing.mockResolvedValue({
+      billing_mode: 'per_request', tiers: {
+        '480p': { base_price: 0.5, unit_price: 0.5, configured: true },
+        '720p': { base_price: 0.7, unit_price: 0.7, configured: true },
+        'reference-720p': { base_price: 0.05, unit_price: 0.05, configured: true },
+      },
+    })
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      await wrapper.get('#video-studio-duration').setValue('15')
+      expect(wrapper.text()).toContain('videoStudio.estimate $0.5')
+      await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+      expect(wrapper.find('#video-first-frame').exists()).toBe(false)
+      await wrapper.get('#video-studio-prompt').setValue('pan')
+      await wrapper.get('#video-audio-references').setValue('https://example.com/sound.wav')
+      await wrapper.get('#video-audio-references').trigger('keydown', { key: 'Enter' })
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.text()).toContain('videoStudio.audioNeedsVisual')
+      await wrapper.get('#video-video-references').setValue('https://example.com/clip.mp4')
+      await wrapper.get('#video-video-references').trigger('keydown', { key: 'Enter' })
+      expect(wrapper.text()).toContain('videoStudio.referencePriceMissing')
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      await wrapper.findAll('button').find(button => button.text() === '720p')!.trigger('click')
+      expect(wrapper.text()).toContain('videoStudio.referencePrice $0.7 $0.05 $1.45')
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+      await wrapper.get('#video-studio-model').setValue('seedance-2.6-flash')
+      await flushPromises()
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      await wrapper.get('#video-audio-references').setValue('https://example.com/rain.wav')
+      await wrapper.get('#video-audio-references').trigger('keydown', { key: 'Enter' })
+      await wrapper.get('#video-studio-prompt').setValue('风'.repeat(5001))
+      expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      await wrapper.get('#video-studio-prompt').setValue('pan')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(api.submitTask.mock.calls[0]?.[1]).toMatchObject({ model: 'seedance-2.6-flash', audio_references: ['https://example.com/rain.wav'] })
+      expect(api.submitTask.mock.calls[0]?.[1]).not.toHaveProperty('video_references')
+    } finally { wrapper.unmount() }
+  })
+
   it('uses one key across native tiers and drops previous media when the model changes', async () => {
     api.listModels.mockResolvedValue({ data: ['pixverse-v7', 'kling-4.5', 'minimax-h3-30s']
       .map(id => ({ id, studio_compatible: true })) })
