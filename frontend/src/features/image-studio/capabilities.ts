@@ -18,6 +18,9 @@ export interface StudioOption<T extends string> {
   label: string
 }
 
+export const MAX_SOURCE_IMAGE_MB = 30
+export const MAX_SOURCE_IMAGE_BYTES = MAX_SOURCE_IMAGE_MB * 1024 * 1024
+
 const OPENAI_RATIOS: StudioOption<ImageAspectRatio>[] = [
   { value: '1:1', label: '1:1' },
   { value: '3:2', label: '3:2' },

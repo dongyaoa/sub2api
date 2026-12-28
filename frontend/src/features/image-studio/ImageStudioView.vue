@@ -137,9 +137,9 @@
               <p v-if="resolution === '8K'" class="text-xs leading-5 text-amber-700 dark:text-amber-400">{{ t('imageStudio.largeImageHint') }}</p>
             </section>
             <div v-if="operation === 'edit'">
-              <div class="mb-1 flex items-center justify-between gap-2">
+              <div class="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t(mode === 'mask' ? 'imageStudio.baseImage' : 'imageStudio.sourceImage') }}</span>
-                <span class="text-[11px] text-gray-400">{{ t('imageStudio.sourceImageLimit', { max: maxSourceImages }) }}</span>
+                <span class="text-[11px] text-gray-400">{{ t('imageStudio.sourceImageLimit', { maxMB: MAX_SOURCE_IMAGE_MB, max: maxSourceImages }) }}</span>
               </div>
               <input
                 ref="sourceInput"
@@ -333,11 +333,21 @@
                   v-for="option in ratioOptions"
                   :key="option.value"
                   type="button"
-                  class="flex h-9 min-w-0 items-center justify-center rounded-md border px-0.5 text-[11px] font-medium transition-colors"
+                  class="flex h-9 min-w-0 items-center justify-center gap-1 rounded-md border px-0.5 text-[11px] font-medium tabular-nums transition-colors sm:gap-1.5"
                   :class="ratio === option.value ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-950/30 dark:text-primary-300' : 'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-dark-600 dark:text-gray-300 dark:hover:border-dark-500'"
+                  :aria-pressed="ratio === option.value"
                   :disabled="isWorking"
                   @click="selectRatio(option.value)"
                 >
+                  <svg
+                    aria-hidden="true" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 20 20"
+                    stroke="currentColor" stroke-width="1.5" fill="currentColor" fill-opacity="0.08"
+                  >
+                    <rect
+                      :x="(20 - option.iconWidth) / 2" :y="(20 - option.iconHeight) / 2"
+                      :width="option.iconWidth" :height="option.iconHeight" rx="2"
+                    />
+                  </svg>
                   {{ option.label }}
                 </button>
               </div>
@@ -775,6 +785,8 @@ import {
   getPreferredImageModel,
   getResolutionOptions,
   isImageStudioPlatform,
+  MAX_SOURCE_IMAGE_BYTES,
+  MAX_SOURCE_IMAGE_MB,
   normalizeStudioSelection,
   supportsImageEditing,
   validGifSettings,
@@ -798,7 +810,6 @@ import type {
 
 type HistoryStatus = 'processing' | 'completed' | 'failed'
 
-const MAX_SOURCE_IMAGE_BYTES = 20 * 1024 * 1024
 const SOURCE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const GEMINI_IMAGE_MODEL_NAMES: Record<string, string> = {
   'gemini-3-pro-image': 'Nano banana Pro',
@@ -931,7 +942,11 @@ const invalidLink = computed(() => imageUrls.value.some(value => {
 const openAI4KEnabled = computed(() => platform.value === 'openai' && modelPricing.value?.openai4k_allowed === true)
 const resolutionOptions = computed(() => getResolutionOptions(platform.value, openAI4KEnabled.value, profile.value, mode.value))
 const allResolutionTiers = computed<ImageResolutionTier[]>(() => profile.value ? resolutionOptions.value : ['1K', '2K', '4K'])
-const ratioOptions = computed(() => getAspectRatioOptions(platform.value, profile.value))
+const ratioOptions = computed(() => getAspectRatioOptions(platform.value, profile.value).map(option => {
+  const [width, height] = option.value.split(':').map(Number)
+  const scale = 16 / Math.max(width, height)
+  return { ...option, iconWidth: width * scale, iconHeight: height * scale }
+}))
 const outputSizeLabel = computed(() => platform.value === 'openai'
   ? getOpenAIImageSize(ratio.value, resolution.value).replace('x', ' x ')
   : resolution.value + ' · ' + (mode.value === 'mask' ? t('imageStudio.matchBase') : ratio.value))
@@ -1122,7 +1137,7 @@ function addSourceImages(files: File[]) {
       continue
     }
     if (file.size > MAX_SOURCE_IMAGE_BYTES) {
-      appStore.showError(t('imageStudio.sourceImageSizeError'))
+      appStore.showError(t('imageStudio.sourceImageSizeError', { maxMB: MAX_SOURCE_IMAGE_MB }))
       continue
     }
     sourceImageFiles.value.push(file)

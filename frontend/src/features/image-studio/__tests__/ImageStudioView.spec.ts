@@ -176,6 +176,50 @@ describe('image studio model and billing integration', () => {
     } finally { wrapper.unmount() }
   })
 
+  it('draws each frame at the labeled aspect ratio and keeps the selection in sync', async () => {
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      const buttons = wrapper.findAll('button').filter(button => /^\d+:\d+$/.test(button.text()))
+      expect(buttons.map(button => button.text())).toEqual(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'])
+      for (const button of buttons) {
+        const [width, height] = button.text().split(':').map(Number)
+        const frame = button.get('svg[aria-hidden="true"] rect')
+        expect(Number(frame.attributes('width')) / Number(frame.attributes('height'))).toBeCloseTo(width / height)
+      }
+      expect(buttons[0].attributes('aria-pressed')).toBe('true')
+      await buttons[2].trigger('click')
+      expect(buttons[0].attributes('aria-pressed')).toBe('false')
+      expect(buttons[2].attributes('aria-pressed')).toBe('true')
+    } finally { wrapper.unmount() }
+  })
+
+  it('accepts 30 MiB per source image and rejects a dropped image one byte over', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:test-reference')
+      static revokeObjectURL = vi.fn()
+    })
+    const wrapper = mountStudio()
+    try {
+      await flushPromises()
+      await wrapper.get('button[title="imageStudio.editMode"]').trigger('click')
+      const limit = 30 * 1024 * 1024
+      const file = new File([], 'source.png', { type: 'image/png' })
+      const oversized = new File([], 'large.png', { type: 'image/png' })
+      Object.defineProperty(file, 'size', { value: limit })
+      Object.defineProperty(oversized, 'size', { value: limit + 1 })
+      const dropZone = wrapper.findAll('button').find(button => button.text().includes('imageStudio.uploadSource'))
+      await dropZone!.trigger('drop', { dataTransfer: { files: [oversized] } })
+      expect(showError).toHaveBeenCalledWith('imageStudio.sourceImageSizeError')
+      expect(wrapper.find('img').exists()).toBe(false)
+      const input = wrapper.get('input[type="file"]')
+      Object.defineProperty(input.element, 'files', { value: [file] })
+      await input.trigger('change')
+      expect(wrapper.text()).toContain('source.png')
+      expect(showError).toHaveBeenCalledTimes(1)
+    } finally { wrapper.unmount() }
+  })
+
   it('accepts fourteen Gemini references, refuses excess files, and allows replacing a removed image', async () => {
     const revokeURL = vi.fn()
     vi.stubGlobal('URL', class extends URL {

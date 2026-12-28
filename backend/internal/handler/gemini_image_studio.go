@@ -23,7 +23,7 @@ const (
 	gemini31FlashImageModel    = "gemini-3.1-flash-image"
 	gemini3ProImageLegacyModel = "gemini-3-pro-image"
 	gemini3ProImageModel       = "gemini-3-pro-image-preview"
-	maxGeminiSourceImage       = 20 << 20
+	maxGeminiSourceImage       = 30 << 20
 	maxGeminiSourceImages      = 14
 )
 
@@ -264,7 +264,7 @@ func (in *geminiStudioInput) readMultipart(contentType string, body []byte) erro
 		}
 		data, err := io.ReadAll(io.LimitReader(part, maxGeminiSourceImage+1))
 		if err != nil || len(data) == 0 || len(data) > maxGeminiSourceImage {
-			return errors.New("source image must be nonempty and at most 20 MB")
+			return fmt.Errorf("source image must be nonempty and at most %d MB", maxGeminiSourceImage>>20)
 		}
 		mimeType := http.DetectContentType(data)
 		switch mimeType {

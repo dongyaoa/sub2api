@@ -48,6 +48,7 @@ import { ref, shallowRef, triggerRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { MAX_SOURCE_IMAGE_BYTES, MAX_SOURCE_IMAGE_MB } from './capabilities'
 
 const props = defineProps<{ modelValue: File | null; baseUrl?: string; disabled: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [file: File | null] }>()
@@ -76,7 +77,7 @@ function upload(event: Event) {
   element.value = ''
   if (!file) return
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) error.value = t('imageStudio.sourceImageTypeError')
-  else if (file.size > 20 * 1024 * 1024) error.value = t('imageStudio.sourceImageSizeError')
+  else if (file.size > MAX_SOURCE_IMAGE_BYTES) error.value = t('imageStudio.sourceImageSizeError', { maxMB: MAX_SOURCE_IMAGE_MB })
   else {
     error.value = ''
     emit('update:modelValue', file)

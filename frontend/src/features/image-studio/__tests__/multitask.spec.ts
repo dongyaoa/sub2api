@@ -236,6 +236,7 @@ describe('image studio independent tasks', () => {
       await wrapper.get('[data-mode="mask"]').trigger('click')
       await wrapper.get('#image-studio-prompt').setValue('Blue cup')
       const files = [new File(['base'], 'base.jpg', { type: 'image/jpeg' }), new File(['mask'], 'mask.png', { type: 'image/png' })]
+      for (const file of files) Object.defineProperty(file, 'size', { value: 30 * 1024 * 1024 })
       const inputs = wrapper.findAll('input[type="file"]')
       expect(inputs).toHaveLength(2)
       for (const [index, input] of inputs.entries()) {

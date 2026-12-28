@@ -166,6 +166,31 @@ func TestBuildGeminiStudioImageRequestEditMultipleReferences(t *testing.T) {
 	}
 }
 
+func TestGeminiStudioSourceImageSizeLimit(t *testing.T) {
+	const limit = 30 << 20
+	data := make([]byte, limit+1)
+	copy(data, "\x89PNG\r\n\x1a\n")
+	for _, size := range []int{limit, limit + 1} {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		part, err := writer.CreateFormFile("image", "source.png")
+		require.NoError(t, err)
+		_, err = part.Write(data[:size])
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+
+		var input geminiStudioInput
+		err = input.readMultipart(writer.FormDataContentType(), body.Bytes())
+		if size > limit {
+			require.ErrorContains(t, err, "at most 30 MB")
+			continue
+		}
+		require.NoError(t, err)
+		require.Len(t, input.parts, 1)
+		require.Len(t, input.parts[0].InlineData.Data, base64.StdEncoding.EncodedLen(size))
+	}
+}
+
 func TestBuildGeminiStudioImageRequestEditValidatesEveryReference(t *testing.T) {
 	for _, invalidData := range [][]byte{nil, []byte("not an image")} {
 		var body bytes.Buffer
