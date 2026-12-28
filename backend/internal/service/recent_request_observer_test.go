@@ -177,11 +177,11 @@ func TestRecentObserverGeminiHTTP200ErrorPayload(t *testing.T) {
 			svc := &GeminiMessagesCompatService{}
 			switch mode {
 			case "native-stream", "oauth-stream":
-				_, _ = svc.handleNativeStreamingResponse(c, resp, time.Now(), mode == "oauth-stream", account, "")
+				_, _ = svc.handleNativeStreamingResponse(c, resp, time.Now(), mode == "oauth-stream", account, "", nil)
 			case "claude-stream":
 				_, _ = svc.handleStreamingResponse(c, resp, time.Now(), "gemini")
 			case "native-json":
-				_, _ = svc.handleNativeNonStreamingResponse(c, resp, false, account, "")
+				_, _ = svc.handleNativeNonStreamingResponse(c, resp, false, account, "", nil)
 			case "claude-json":
 				_, _ = svc.handleNonStreamingResponse(c, resp, "gemini", false)
 			}
