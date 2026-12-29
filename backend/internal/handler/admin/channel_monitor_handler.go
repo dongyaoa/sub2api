@@ -39,21 +39,22 @@ func NewChannelMonitorHandler(monitorService *service.ChannelMonitorService) *Ch
 // --- Request / Response ---
 
 type channelMonitorCreateRequest struct {
-	Name             string            `json:"name" binding:"required,max=100"`
-	Provider         string            `json:"provider" binding:"required,oneof=openai anthropic gemini grok antigravity kimi zhipu deepseek minimax opencode_go ollama_cloud"`
-	APIMode          string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
-	Endpoint         string            `json:"endpoint" binding:"omitempty,max=500"`
-	APIKey           string            `json:"api_key" binding:"omitempty,max=2000"`
-	PrimaryModel     string            `json:"primary_model" binding:"max=200"`
-	ExtraModels      []string          `json:"extra_models"`
-	GroupName        string            `json:"group_name" binding:"max=100"`
-	Enabled          *bool             `json:"enabled"`
-	IntervalSeconds  int               `json:"interval_seconds" binding:"required,min=15,max=3600"`
-	JitterSeconds    int               `json:"jitter_seconds" binding:"omitempty,min=0,max=3585"`
-	TemplateID       *int64            `json:"template_id"`
-	ExtraHeaders     map[string]string `json:"extra_headers"`
-	BodyOverrideMode string            `json:"body_override_mode" binding:"omitempty,oneof=off merge replace"`
-	BodyOverride     map[string]any    `json:"body_override"`
+	Name             string                          `json:"name" binding:"required,max=100"`
+	Provider         string                          `json:"provider" binding:"required,oneof=openai anthropic gemini grok antigravity kimi zhipu deepseek minimax opencode_go ollama_cloud"`
+	APIMode          string                          `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
+	Endpoint         string                          `json:"endpoint" binding:"omitempty,max=500"`
+	APIKey           string                          `json:"api_key" binding:"omitempty,max=2000"`
+	PrimaryModel     string                          `json:"primary_model" binding:"max=200"`
+	ExtraModels      []string                        `json:"extra_models"`
+	ProbeExclusions  []service.MonitorProbeExclusion `json:"probe_exclusions"`
+	GroupName        string                          `json:"group_name" binding:"max=100"`
+	Enabled          *bool                           `json:"enabled"`
+	IntervalSeconds  int                             `json:"interval_seconds" binding:"required,min=15,max=3600"`
+	JitterSeconds    int                             `json:"jitter_seconds" binding:"omitempty,min=0,max=3585"`
+	TemplateID       *int64                          `json:"template_id"`
+	ExtraHeaders     map[string]string               `json:"extra_headers"`
+	BodyOverrideMode string                          `json:"body_override_mode" binding:"omitempty,oneof=off merge replace"`
+	BodyOverride     map[string]any                  `json:"body_override"`
 
 	// CheckMode: probe（默认）/ quota / quota_probe。quota 模式 endpoint/api_key
 	// 可空（条件必填校验在 service 层按模式分支）。
@@ -63,22 +64,23 @@ type channelMonitorCreateRequest struct {
 }
 
 type channelMonitorUpdateRequest struct {
-	Name             *string            `json:"name" binding:"omitempty,max=100"`
-	Provider         *string            `json:"provider" binding:"omitempty,oneof=openai anthropic gemini grok antigravity kimi zhipu deepseek minimax opencode_go ollama_cloud"`
-	APIMode          *string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
-	Endpoint         *string            `json:"endpoint" binding:"omitempty,max=500"`
-	APIKey           *string            `json:"api_key" binding:"omitempty,max=2000"`
-	PrimaryModel     *string            `json:"primary_model" binding:"omitempty,max=200"`
-	ExtraModels      *[]string          `json:"extra_models"`
-	GroupName        *string            `json:"group_name" binding:"omitempty,max=100"`
-	Enabled          *bool              `json:"enabled"`
-	IntervalSeconds  *int               `json:"interval_seconds" binding:"omitempty,min=15,max=3600"`
-	JitterSeconds    *int               `json:"jitter_seconds" binding:"omitempty,min=0,max=3585"`
-	TemplateID       *int64             `json:"template_id"`
-	ClearTemplate    bool               `json:"clear_template"` // true 时把 template_id 置空，忽略 TemplateID
-	ExtraHeaders     *map[string]string `json:"extra_headers"`
-	BodyOverrideMode *string            `json:"body_override_mode" binding:"omitempty,oneof=off merge replace"`
-	BodyOverride     *map[string]any    `json:"body_override"`
+	Name             *string                          `json:"name" binding:"omitempty,max=100"`
+	Provider         *string                          `json:"provider" binding:"omitempty,oneof=openai anthropic gemini grok antigravity kimi zhipu deepseek minimax opencode_go ollama_cloud"`
+	APIMode          *string                          `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
+	Endpoint         *string                          `json:"endpoint" binding:"omitempty,max=500"`
+	APIKey           *string                          `json:"api_key" binding:"omitempty,max=2000"`
+	PrimaryModel     *string                          `json:"primary_model" binding:"omitempty,max=200"`
+	ExtraModels      *[]string                        `json:"extra_models"`
+	ProbeExclusions  *[]service.MonitorProbeExclusion `json:"probe_exclusions"`
+	GroupName        *string                          `json:"group_name" binding:"omitempty,max=100"`
+	Enabled          *bool                            `json:"enabled"`
+	IntervalSeconds  *int                             `json:"interval_seconds" binding:"omitempty,min=15,max=3600"`
+	JitterSeconds    *int                             `json:"jitter_seconds" binding:"omitempty,min=0,max=3585"`
+	TemplateID       *int64                           `json:"template_id"`
+	ClearTemplate    bool                             `json:"clear_template"` // true 时把 template_id 置空，忽略 TemplateID
+	ExtraHeaders     *map[string]string               `json:"extra_headers"`
+	BodyOverrideMode *string                          `json:"body_override_mode" binding:"omitempty,oneof=off merge replace"`
+	BodyOverride     *map[string]any                  `json:"body_override"`
 
 	// CheckMode/AccountID：nil = 不更新；AccountID 指向 0 = 清空关联。
 	CheckMode *string `json:"check_mode" binding:"omitempty,oneof=probe quota quota_probe"`
@@ -95,6 +97,7 @@ type channelMonitorResponse struct {
 	APIKeyDecryptFailed bool                                 `json:"api_key_decrypt_failed"`
 	PrimaryModel        string                               `json:"primary_model"`
 	ExtraModels         []string                             `json:"extra_models"`
+	ProbeExclusions     []service.MonitorProbeExclusion      `json:"probe_exclusions,omitempty"`
 	GroupName           string                               `json:"group_name"`
 	Enabled             bool                                 `json:"enabled"`
 	IntervalSeconds     int                                  `json:"interval_seconds"`
@@ -171,6 +174,7 @@ func channelMonitorToResponse(m *service.ChannelMonitor) *channelMonitorResponse
 		APIKeyDecryptFailed: m.APIKeyDecryptFailed,
 		PrimaryModel:        m.PrimaryModel,
 		ExtraModels:         extras,
+		ProbeExclusions:     m.ProbeExclusions,
 		GroupName:           m.GroupName,
 		Enabled:             m.Enabled,
 		IntervalSeconds:     m.IntervalSeconds,
@@ -320,6 +324,24 @@ func (h *ChannelMonitorHandler) Get(c *gin.Context) {
 	response.Success(c, channelMonitorToResponse(m))
 }
 
+// ProbeAccounts resolves the actual local key binding without returning the stored key.
+func (h *ChannelMonitorHandler) ProbeAccounts(c *gin.Context) {
+	var req struct {
+		MonitorID int64  `json:"monitor_id" binding:"omitempty,gt=0"`
+		APIKey    string `json:"api_key" binding:"omitempty,max=2000"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("VALIDATION_ERROR", err.Error()))
+		return
+	}
+	group, err := h.monitorService.ProbeAccounts(c.Request.Context(), req.MonitorID, req.APIKey)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, group)
+}
+
 // Create POST /api/v1/admin/channel-monitors
 func (h *ChannelMonitorHandler) Create(c *gin.Context) {
 	var req channelMonitorCreateRequest
@@ -343,6 +365,7 @@ func (h *ChannelMonitorHandler) Create(c *gin.Context) {
 		APIKey:           req.APIKey,
 		PrimaryModel:     req.PrimaryModel,
 		ExtraModels:      req.ExtraModels,
+		ProbeExclusions:  req.ProbeExclusions,
 		GroupName:        req.GroupName,
 		Enabled:          enabled,
 		IntervalSeconds:  req.IntervalSeconds,
@@ -439,6 +462,7 @@ func (h *ChannelMonitorHandler) Update(c *gin.Context) {
 		APIKey:           req.APIKey,
 		PrimaryModel:     req.PrimaryModel,
 		ExtraModels:      req.ExtraModels,
+		ProbeExclusions:  req.ProbeExclusions,
 		GroupName:        req.GroupName,
 		Enabled:          req.Enabled,
 		IntervalSeconds:  req.IntervalSeconds,

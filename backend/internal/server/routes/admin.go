@@ -825,6 +825,7 @@ func registerChannelMonitorRoutes(admin *gin.RouterGroup, h *handler.Handlers, s
 	{
 		monitors.GET("", h.Admin.ChannelMonitor.List)
 		monitors.POST("", h.Admin.ChannelMonitor.Create)
+		monitors.POST("/probe-accounts", h.Admin.ChannelMonitor.ProbeAccounts)
 		monitors.GET("/display-order", h.Admin.ChannelMonitor.GetDisplayOrder)
 		monitors.PUT("/display-order", h.Admin.ChannelMonitor.UpdateDisplayOrder)
 		monitors.GET("/:id", h.Admin.ChannelMonitor.Get)

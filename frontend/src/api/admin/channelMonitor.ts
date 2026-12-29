@@ -27,6 +27,18 @@ export type APIMode = 'chat_completions' | 'responses'
  */
 export type CheckMode = 'probe' | 'quota' | 'quota_probe'
 
+export interface ProbeExclusion {
+  account_id: number
+  /** 空数组表示此账号的全部模型，包括后续新增的模型。 */
+  models: string[]
+}
+
+export interface ProbeAccountGroup {
+  group_id: number
+  group_name: string
+  accounts: Array<{ account_id: number; name: string; platform: string }>
+}
+
 /** 配额快照中的单个用量窗口（与后端 domain.MonitorQuotaTier 一致）。 */
 export interface MonitorQuotaTier {
   /** 5h | 7d | 7d-sonnet | 7d-fable | 30d | daily | weekly | total */
@@ -76,6 +88,7 @@ export interface ChannelMonitor {
   api_key_decrypt_failed?: boolean
   primary_model: string
   extra_models: string[]
+  probe_exclusions?: ProbeExclusion[]
   group_name: string
   enabled: boolean
   interval_seconds: number
@@ -144,6 +157,7 @@ export interface CreateParams {
   account_id?: number | null
   primary_model: string
   extra_models?: string[]
+  probe_exclusions?: ProbeExclusion[]
   group_name?: string
   enabled?: boolean
   interval_seconds: number
@@ -162,7 +176,7 @@ export type UpdateParams = Partial<CreateParams> & {
 
 export interface CheckResult {
   model: string
-  status: MonitorStatus
+  status: MonitorStatus | 'skipped'
   latency_ms: number | null
   ping_latency_ms: number | null
   message: string
@@ -228,6 +242,14 @@ export async function saveDisplayOrder(order: MonitorDisplayOrder): Promise<Moni
  */
 export async function get(id: number): Promise<ChannelMonitor> {
   const { data } = await apiClient.get<ChannelMonitor>(`/admin/channel-monitors/${id}`)
+  return data
+}
+
+export async function getProbeAccounts(
+  source: { monitor_id: number } | { api_key: string },
+  signal?: AbortSignal,
+): Promise<ProbeAccountGroup> {
+  const { data } = await apiClient.post<ProbeAccountGroup>('/admin/channel-monitors/probe-accounts', source, { signal })
   return data
 }
 
@@ -365,6 +387,7 @@ export const channelMonitorAPI = {
   getDisplayOrder,
   saveDisplayOrder,
   get,
+  getProbeAccounts,
   create,
   duplicate,
   update,

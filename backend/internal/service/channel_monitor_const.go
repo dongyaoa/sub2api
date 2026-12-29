@@ -107,6 +107,7 @@ const (
 	MonitorStatusDegraded    = "degraded"
 	MonitorStatusFailed      = "failed"
 	MonitorStatusError       = "error"
+	MonitorStatusSkipped     = "skipped" // 仅用于立即检测响应，不进入可用率统计。
 
 	// monitorAvailability7Days / 15 / 30 用于聚合查询窗口。
 	monitorAvailability7Days  = 7

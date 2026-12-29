@@ -42,6 +42,11 @@ type ChannelMonitor struct {
 	ExtraModels  []string
 	GroupName    string
 
+	// These exclusions apply only to this monitor's authenticated gateway probes.
+	ProbeExclusions        []MonitorProbeExclusion
+	ProbeExclusionGroupID  int64
+	ProbeExclusionsInvalid bool
+
 	// GroupRateMultiplier is resolved from the current group record when building
 	// user-facing monitor cards. It is not persisted with the monitor, so group
 	// rate changes are reflected on the next status refresh.
@@ -99,6 +104,7 @@ type ChannelMonitorCreateParams struct {
 	APIKey           string
 	PrimaryModel     string
 	ExtraModels      []string
+	ProbeExclusions  []MonitorProbeExclusion
 	GroupName        string
 	Enabled          bool
 	IntervalSeconds  int
@@ -123,6 +129,7 @@ type ChannelMonitorUpdateParams struct {
 	APIKey          *string // 空字符串表示不修改；非空字符串覆盖
 	PrimaryModel    *string
 	ExtraModels     *[]string
+	ProbeExclusions *[]MonitorProbeExclusion
 	GroupName       *string
 	Enabled         *bool
 	IntervalSeconds *int
@@ -145,7 +152,7 @@ type ChannelMonitorUpdateParams struct {
 // CheckResult 单个模型一次检测的结果。
 type CheckResult struct {
 	Model         string
-	Status        string // operational / degraded / failed / error
+	Status        string // operational / degraded / failed / error / skipped (never persisted)
 	LatencyMs     *int
 	PingLatencyMs *int
 	Message       string

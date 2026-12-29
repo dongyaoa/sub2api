@@ -17,12 +17,16 @@ func TestApplyChannelMonitorTemplatePreservesDuplicateOperationMetadata(t *testi
 	tx := testEntTx(t)
 	ctx := dbent.NewTxContext(context.Background(), tx)
 	client := tx.Client()
+	const exclusions = `{"group_id":7,"rules":[{"account_id":42,"models":[]}]}`
 
 	template, err := client.ChannelMonitorRequestTemplate.Create().
 		SetName("duplicate-metadata-template").
 		SetProvider(channelmonitorrequesttemplate.ProviderOpenai).
 		SetAPIMode(service.MonitorAPIModeResponses).
-		SetExtraHeaders(map[string]string{"User-Agent": "template-client"}).
+		SetExtraHeaders(map[string]string{
+			"User-Agent": "template-client",
+			service.ChannelMonitorProbeExclusionsMetadataKey: "must not overwrite monitor rules",
+		}).
 		SetBodyOverrideMode(service.MonitorBodyOverrideModeOff).
 		Save(ctx)
 	require.NoError(t, err)
@@ -40,6 +44,7 @@ func TestApplyChannelMonitorTemplatePreservesDuplicateOperationMetadata(t *testi
 		SetExtraHeaders(map[string]string{
 			"X-Original": "replaced",
 			service.ChannelMonitorDuplicateOperationIDMetadataKey: "operation-digest",
+			service.ChannelMonitorProbeExclusionsMetadataKey:      exclusions,
 		}).
 		Save(ctx)
 	require.NoError(t, err)
@@ -54,8 +59,11 @@ func TestApplyChannelMonitorTemplatePreservesDuplicateOperationMetadata(t *testi
 	require.Equal(t, "template-client", stored.ExtraHeaders["User-Agent"])
 	require.NotContains(t, stored.ExtraHeaders, "X-Original")
 	require.Equal(t, "operation-digest", stored.ExtraHeaders[service.ChannelMonitorDuplicateOperationIDMetadataKey])
+	require.Equal(t, exclusions, stored.ExtraHeaders[service.ChannelMonitorProbeExclusionsMetadataKey])
 
 	runtimeMonitor := entToServiceMonitor(stored)
 	require.Equal(t, "operation-digest", runtimeMonitor.DuplicateOperationID)
-	require.NotContains(t, runtimeMonitor.ExtraHeaders, service.ChannelMonitorDuplicateOperationIDMetadataKey)
+	require.Equal(t, int64(7), runtimeMonitor.ProbeExclusionGroupID)
+	require.Equal(t, []service.MonitorProbeExclusion{{AccountID: 42, Models: []string{}}}, runtimeMonitor.ProbeExclusions)
+	require.Equal(t, map[string]string{"User-Agent": "template-client"}, runtimeMonitor.ExtraHeaders)
 }

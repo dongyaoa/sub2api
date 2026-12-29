@@ -11,12 +11,16 @@ const {
   accountsGetById,
   monitorCreate,
   monitorUpdate,
+  getProbeAccounts,
+  listKeys,
 } = vi.hoisted(() => ({
   listTemplates: vi.fn(),
   accountsList: vi.fn(),
   accountsGetById: vi.fn(),
   monitorCreate: vi.fn(),
   monitorUpdate: vi.fn(),
+  getProbeAccounts: vi.fn(),
+  listKeys: vi.fn(),
 }))
 
 
@@ -35,6 +39,7 @@ vi.mock('@/api/admin', () => ({
     channelMonitor: {
       create: monitorCreate,
       update: monitorUpdate,
+      getProbeAccounts,
     },
     channelMonitorTemplate: {
       list: listTemplates,
@@ -47,7 +52,7 @@ vi.mock('@/api/admin', () => ({
 }))
 
 vi.mock('@/api/keys', () => ({
-  keysAPI: { list: vi.fn() },
+  keysAPI: { list: listKeys },
 }))
 
 vi.mock('@/api/groups', () => ({
@@ -129,6 +134,16 @@ function mountDialog(monitor: ChannelMonitor | null = null) {
 const accountTrigger = (wrapper: VueWrapper) =>
   wrapper.get('[data-testid="monitor-linked-account"] button')
 
+const exclusions = '[data-testid="monitor-probe-exclusions"]'
+
+async function openExclusions(wrapper: VueWrapper) {
+  const panel = wrapper.get<HTMLDetailsElement>(exclusions)
+  panel.element.open = true
+  await panel.trigger('toggle')
+  await flushPromises()
+  return panel
+}
+
 const openAccountDropdown = async (wrapper: VueWrapper) => {
   await accountTrigger(wrapper).trigger('click')
   await nextTick()
@@ -168,6 +183,112 @@ describe('MonitorFormDialog linked account selector', () => {
     accountsGetById.mockReset()
     monitorCreate.mockReset().mockResolvedValue({})
     monitorUpdate.mockReset().mockResolvedValue({})
+    getProbeAccounts.mockReset().mockResolvedValue({
+      group_id: 2,
+      group_name: 'Actual group',
+      accounts: [
+        { account_id: 11, name: 'Upstream A', platform: 'openai' },
+        { account_id: 12, name: 'Upstream B', platform: 'openai' },
+      ],
+    })
+  })
+
+  it('loads the stored key’s group on demand and saves account-wide and per-model exclusions', async () => {
+    const monitor = makeMonitor({
+      group_name: 'Display label',
+      extra_models: ['second', 'third'],
+      probe_exclusions: [{ account_id: 11, models: ['second'] }],
+    })
+    const wrapper = mountDialog(monitor)
+    await flushPromises()
+    expect(getProbeAccounts).not.toHaveBeenCalled()
+    const panel = await openExclusions(wrapper)
+    expect(getProbeAccounts).toHaveBeenCalledWith({ monitor_id: 42 }, expect.any(AbortSignal))
+    expect(panel.text()).toContain('Upstream A')
+    const chips = panel.findAll('button[aria-pressed]')
+    expect(chips[2].attributes('disabled')).toBeDefined()
+    await chips[1].trigger('click')
+    await panel.get('.select-trigger').trigger('click')
+    const dropdown = document.body.querySelector<HTMLElement>('.select-dropdown-portal')!
+    expect(dropdown.textContent).not.toContain('Upstream A')
+    clickOption(dropdown, 'Upstream B')
+    await nextTick()
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    expect(monitorUpdate).toHaveBeenCalledWith(42, expect.objectContaining({
+      probe_exclusions: [
+        { account_id: 11, models: ['second', 'gpt-4o-mini'] },
+        { account_id: 12, models: [] },
+      ],
+    }))
+    expect(monitor.probe_exclusions?.[0].models).toEqual(['second'])
+  })
+
+  it('waits for a replacement key when the saved key cannot be decrypted', async () => {
+    const wrapper = mountDialog(makeMonitor({ api_key_decrypt_failed: true }))
+    const panel = await openExclusions(wrapper)
+    expect(wrapper.text()).toContain('admin.channelMonitor.exclusions.keyUnavailable')
+    expect(getProbeAccounts).not.toHaveBeenCalled()
+    await wrapper.get('input[type="password"]').setValue('new-key')
+    await panel.findAll('button').find(b => b.text() === 'admin.channelMonitor.exclusions.load')!.trigger('click')
+    await flushPromises()
+    expect(getProbeAccounts).toHaveBeenCalledWith({ api_key: 'new-key' }, expect.any(AbortSignal))
+    expect(wrapper.text()).not.toContain('admin.channelMonitor.exclusions.keyUnavailable')
+  })
+
+  it('loads a picked local key and creates a model exclusion without trusting the display label', async () => {
+    const key = { id: 1, key: 'local-key', status: 'active', group: { name: 'My group' } }
+    listKeys.mockResolvedValue({ items: [key] })
+    const wrapper = mountDialog()
+    await wrapper.get('input[type="text"]').setValue('new monitor')
+    await wrapper.get('[data-testid="monitor-primary-model"]').setValue('one')
+    const panel = await openExclusions(wrapper)
+    expect(getProbeAccounts).not.toHaveBeenCalled()
+    await wrapper.findAll('button').find(b => b.text() === 'admin.channelMonitor.form.useMyKey')!.trigger('click')
+    await flushPromises()
+    wrapper.getComponent({ name: 'MonitorKeyPickerDialog' }).vm.$emit('pick', key)
+    await flushPromises()
+    expect(getProbeAccounts).toHaveBeenCalledWith({ api_key: 'local-key' }, expect.any(AbortSignal))
+    await panel.get('.select-trigger').trigger('click')
+    clickOption(document.body.querySelector<HTMLElement>('.select-dropdown-portal')!, 'Upstream A')
+    await nextTick()
+    await panel.findAll('button[aria-pressed]')[1].trigger('click')
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    expect(monitorCreate).toHaveBeenCalledWith(expect.objectContaining({
+      probe_exclusions: [{ account_id: 11, models: ['one'] }],
+    }))
+  })
+
+  it('blocks a stale model instead of broadening the rule and submits [] to clear it', async () => {
+    const wrapper = mountDialog(makeMonitor({ probe_exclusions: [{ account_id: 11, models: ['gpt-4o-mini'] }] }))
+    await wrapper.get('[data-testid="monitor-primary-model"]').setValue('another-model')
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    expect(monitorUpdate).not.toHaveBeenCalled()
+    const panel = await openExclusions(wrapper)
+    expect(panel.text()).toContain('admin.channelMonitor.exclusions.changed')
+    await panel.findAll('button').find(b => b.text() === 'common.remove')!.trigger('click')
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    expect(monitorUpdate).toHaveBeenCalledWith(42, expect.objectContaining({ probe_exclusions: [] }))
+  })
+
+  it('loads a typed key only on request, discards stale responses and hides exclusions in quota mode', async () => {
+    let finish!: (result: unknown) => void
+    getProbeAccounts.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountDialog(makeMonitor({ probe_exclusions: [{ account_id: 11, models: [] }] }))
+    const panel = await openExclusions(wrapper)
+    await wrapper.get('input[type="password"]').setValue('typed-key')
+    expect(getProbeAccounts).toHaveBeenCalledTimes(1)
+    expect(getProbeAccounts.mock.calls[0][1].aborted).toBe(true)
+    await wrapper.get('#channel-monitor-form').trigger('submit')
+    expect(monitorUpdate).not.toHaveBeenCalled()
+    await panel.findAll('button').find(b => b.text() === 'admin.channelMonitor.exclusions.load')!.trigger('click')
+    expect(getProbeAccounts).toHaveBeenLastCalledWith({ api_key: 'typed-key' }, expect.any(AbortSignal))
+    finish({ group_id: 0, accounts: [] })
+    await flushPromises()
+    expect(panel.text()).toContain('Upstream A')
+    await wrapper.get('[data-testid="monitor-check-mode-quota"]').trigger('click')
+    expect(wrapper.find(exclusions).exists()).toBe(false)
+    await wrapper.get('[data-testid="monitor-check-mode-quota_probe"]').trigger('click')
+    expect(wrapper.get(exclusions).text()).toContain('(1)')
   })
 
   it('loads the first page of provider accounts when quota mode is enabled', async () => {
@@ -372,5 +493,6 @@ describe('MonitorFormDialog linked account selector', () => {
       check_mode: 'probe',
       account_id: null,
     }))
+    expect(monitorCreate.mock.calls[0][0]).not.toHaveProperty('probe_exclusions')
   })
 })

@@ -47,6 +47,7 @@ type ChannelMonitorRepository interface {
 	// 每个 (监控, 模型) 独立取最近 limit 条，最新在前，不含 message。
 	ListRecentHistoryForMonitors(ctx context.Context, models map[int64][]string, limit int) (ChannelMonitorTimelines, error)
 	GroupCacheRates(ctx context.Context, groupIDs []int64) (map[int64]float64, error)
+	ResolveProbeGroup(ctx context.Context, apiKey string) (*MonitorProbeGroup, error)
 
 	// ---------- 聚合维护（OpsCleanupService 调用） ----------
 
@@ -95,6 +96,7 @@ type ChannelMonitorService struct {
 	// Production injects a batch DB resolver so existing monitors do not need a
 	// copied group name or rate snapshot.
 	apiKeyGroupResolver ChannelMonitorAPIKeyGroupResolver
+	probeCache          ChannelMonitorProbeCache
 	// One short-lived snapshot shared by all public and authenticated list requests.
 	groupCache struct {
 		sync.Mutex
@@ -219,6 +221,9 @@ func (s *ChannelMonitorService) Create(ctx context.Context, p ChannelMonitorCrea
 		CheckMode:        checkMode,
 		AccountID:        cloneInt64Pointer(p.AccountID),
 	}
+	if err := s.setProbeExclusions(ctx, m, p.ProbeExclusions, p.APIKey); err != nil {
+		return nil, err
+	}
 	if err := s.repo.Create(ctx, m); err != nil {
 		return nil, fmt.Errorf("create channel monitor: %w", err)
 	}
@@ -265,27 +270,32 @@ func (s *ChannelMonitorService) Duplicate(
 	if err != nil {
 		return nil, fmt.Errorf("clone duplicate channel monitor body override: %w", err)
 	}
+	if source.ProbeExclusionsInvalid {
+		return nil, ErrChannelMonitorInvalidExclusions
+	}
 
 	duplicate := &ChannelMonitor{
-		Name:                 duplicateChannelMonitorName(source.Name),
-		Provider:             source.Provider,
-		APIMode:              source.APIMode,
-		Endpoint:             source.Endpoint,
-		APIKey:               encryptedAPIKey,
-		PrimaryModel:         source.PrimaryModel,
-		ExtraModels:          append([]string{}, source.ExtraModels...),
-		GroupName:            source.GroupName,
-		Enabled:              false,
-		IntervalSeconds:      source.IntervalSeconds,
-		JitterSeconds:        source.JitterSeconds,
-		CreatedBy:            createdBy,
-		TemplateID:           cloneInt64Pointer(source.TemplateID),
-		ExtraHeaders:         cloneChannelMonitorHeaders(source.ExtraHeaders),
-		BodyOverrideMode:     source.BodyOverrideMode,
-		BodyOverride:         bodyOverride,
-		CheckMode:            defaultCheckMode(source.CheckMode),
-		AccountID:            cloneInt64Pointer(source.AccountID),
-		DuplicateOperationID: operationID,
+		Name:                  duplicateChannelMonitorName(source.Name),
+		Provider:              source.Provider,
+		APIMode:               source.APIMode,
+		Endpoint:              source.Endpoint,
+		APIKey:                encryptedAPIKey,
+		PrimaryModel:          source.PrimaryModel,
+		ExtraModels:           append([]string{}, source.ExtraModels...),
+		ProbeExclusions:       cloneProbeExclusions(source.ProbeExclusions),
+		ProbeExclusionGroupID: source.ProbeExclusionGroupID,
+		GroupName:             source.GroupName,
+		Enabled:               false,
+		IntervalSeconds:       source.IntervalSeconds,
+		JitterSeconds:         source.JitterSeconds,
+		CreatedBy:             createdBy,
+		TemplateID:            cloneInt64Pointer(source.TemplateID),
+		ExtraHeaders:          cloneChannelMonitorHeaders(source.ExtraHeaders),
+		BodyOverrideMode:      source.BodyOverrideMode,
+		BodyOverride:          bodyOverride,
+		CheckMode:             defaultCheckMode(source.CheckMode),
+		AccountID:             cloneInt64Pointer(source.AccountID),
+		DuplicateOperationID:  operationID,
 	}
 	if err := s.repo.Create(ctx, duplicate); err != nil {
 		return nil, fmt.Errorf("duplicate channel monitor: %w", err)
@@ -479,6 +489,19 @@ func (s *ChannelMonitorService) Update(ctx context.Context, id int64, p ChannelM
 	if err := s.validateProbeAPIKey(existing, newPlainAPIKey); err != nil {
 		return nil, err
 	}
+	if p.ProbeExclusions != nil || apiKeyUpdated || p.CheckMode != nil || p.PrimaryModel != nil || p.ExtraModels != nil {
+		rules := existing.ProbeExclusions
+		if p.ProbeExclusions != nil {
+			rules = *p.ProbeExclusions
+		} else if existing.ProbeExclusionsInvalid {
+			return nil, ErrChannelMonitorInvalidExclusions
+		} else if existing.CheckMode == MonitorCheckModeQuota {
+			rules = nil
+		}
+		if err := s.setProbeExclusions(ctx, existing, rules, newPlainAPIKey); err != nil {
+			return nil, err
+		}
+	}
 	if p.Provider != nil || p.CheckMode != nil || p.AccountID != nil {
 		if err := s.revalidateLinkedAccount(ctx, existing); err != nil {
 			return nil, err
@@ -656,14 +679,16 @@ func (s *ChannelMonitorService) RunCheck(ctx context.Context, id int64) ([]*Chec
 	}
 
 	var results []*CheckResult
-	switch checkMode {
-	case MonitorCheckModeQuota:
+	if checkMode == MonitorCheckModeQuota {
 		results = s.runQuotaOnlyCheck(ctx, m)
-	case MonitorCheckModeQuotaProbe:
-		results = s.runChecksConcurrent(ctx, m)
-		attachQuotaSnapshot(results, s.fetchQuotaSnapshot(ctx, m))
-	default:
-		results = s.runChecksConcurrent(ctx, m)
+	} else {
+		results, err = s.runChecksConcurrent(ctx, m)
+		if err != nil {
+			return nil, err
+		}
+		if checkMode == MonitorCheckModeQuotaProbe {
+			attachQuotaSnapshot(results, s.fetchQuotaSnapshot(ctx, m))
+		}
 	}
 	s.persistCheckResults(ctx, m, results)
 	return results, nil
@@ -708,6 +733,9 @@ func attachQuotaSnapshot(results []*CheckResult, snapshot *domain.MonitorQuotaSn
 func (s *ChannelMonitorService) persistCheckResults(ctx context.Context, m *ChannelMonitor, results []*CheckResult) {
 	rows := make([]*ChannelMonitorHistoryRow, 0, len(results))
 	for _, r := range results {
+		if r.Status == MonitorStatusSkipped {
+			continue
+		}
 		rows = append(rows, &ChannelMonitorHistoryRow{
 			MonitorID:     m.ID,
 			Model:         r.Model,
@@ -718,6 +746,9 @@ func (s *ChannelMonitorService) persistCheckResults(ctx context.Context, m *Chan
 			CheckedAt:     r.CheckedAt,
 			Quota:         r.Quota,
 		})
+	}
+	if len(rows) == 0 {
+		return
 	}
 	if err := s.repo.InsertHistoryBatch(ctx, rows); err != nil {
 		slog.Error("channel_monitor: insert history failed",
@@ -731,12 +762,16 @@ func (s *ChannelMonitorService) persistCheckResults(ctx context.Context, m *Chan
 
 // runChecksConcurrent 对 primary + extra 模型并发执行检测。
 // errgroup 仅用于等待，不传播错误（每个 model 失败都已打包进 CheckResult）。
-func (s *ChannelMonitorService) runChecksConcurrent(ctx context.Context, m *ChannelMonitor) []*CheckResult {
+func (s *ChannelMonitorService) runChecksConcurrent(ctx context.Context, m *ChannelMonitor) ([]*CheckResult, error) {
 	models := append([]string{m.PrimaryModel}, m.ExtraModels...)
 	results := make([]*CheckResult, len(models))
+	group, err := s.probeGroupForCheck(ctx, m)
+	if err != nil {
+		return nil, err
+	}
 
-	// ping 共享一次，所有模型记录同一个 ping 延迟。
-	pingMs := pingEndpointOrigin(ctx, m.Endpoint)
+	// 全部跳过时也不发 HEAD。
+	ping := sync.OnceValue(func() *int { return pingEndpointOrigin(ctx, m.Endpoint) })
 
 	// 所有模型共用同一份 CheckOptions（来自监控的快照字段）。
 	opts := &CheckOptions{
@@ -747,20 +782,29 @@ func (s *ChannelMonitorService) runChecksConcurrent(ctx context.Context, m *Chan
 	}
 
 	var eg errgroup.Group
-	var mu sync.Mutex
 	for i, model := range models {
-		i, model := i, model
 		eg.Go(func() error {
-			r := runCheckForModel(ctx, m.Provider, m.Endpoint, m.APIKey, model, opts)
+			modelOpts := *opts
+			if group != nil {
+				ids := group.excludedAccounts(m, model)
+				if len(ids) > 0 && len(ids) == len(group.Accounts) {
+					results[i] = &CheckResult{Model: model, Status: MonitorStatusSkipped, CheckedAt: time.Now(),
+						Message: "All group accounts excluded from this probe"}
+					return nil
+				}
+				if len(ids) > 0 {
+					modelOpts.probe = &monitorProbePermit{s.probeCache, group.KeyID, group.GroupID, ids}
+				}
+			}
+			pingMs := ping()
+			r := runCheckForModel(ctx, m.Provider, m.Endpoint, m.APIKey, model, &modelOpts)
 			r.PingLatencyMs = pingMs
-			mu.Lock()
 			results[i] = r
-			mu.Unlock()
 			return nil
 		})
 	}
 	_ = eg.Wait()
-	return results
+	return results, nil
 }
 
 // ---------- 调度器协作 ----------

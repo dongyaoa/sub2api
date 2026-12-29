@@ -133,6 +133,8 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 	if err != nil {
 		return nil, err
 	}
+	// 探针排除规则按实际调度分组生效，避免影响降级分组里的同一账号。
+	excludedIDs = mergeMonitorProbeExclusions(ctx, groupID, excludedIDs)
 	if derefGroupID(groupID) != origGroupID {
 		ctx = WithoutCompositeRouteContext(ctx)
 	}

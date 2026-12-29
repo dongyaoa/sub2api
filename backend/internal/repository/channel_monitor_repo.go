@@ -44,6 +44,10 @@ func (r *channelMonitorRepository) ExistingIDs(ctx context.Context, ids []int64)
 }
 
 func (r *channelMonitorRepository) Create(ctx context.Context, m *service.ChannelMonitor) error {
+	headers, err := channelMonitorHeadersForPersistence(m)
+	if err != nil {
+		return err
+	}
 	client := clientFromContext(ctx, r.client)
 	builder := client.ChannelMonitor.Create().
 		SetName(m.Name).
@@ -58,7 +62,7 @@ func (r *channelMonitorRepository) Create(ctx context.Context, m *service.Channe
 		SetIntervalSeconds(m.IntervalSeconds).
 		SetJitterSeconds(m.JitterSeconds).
 		SetCreatedBy(m.CreatedBy).
-		SetExtraHeaders(channelMonitorHeadersForPersistence(m)).
+		SetExtraHeaders(headers).
 		SetBodyOverrideMode(defaultBodyModeRepo(m.BodyOverrideMode)).
 		SetCheckMode(defaultCheckModeRepo(m.CheckMode))
 	if m.TemplateID != nil {
@@ -116,6 +120,10 @@ func (r *channelMonitorRepository) GetByID(ctx context.Context, id int64) (*serv
 }
 
 func (r *channelMonitorRepository) Update(ctx context.Context, m *service.ChannelMonitor) error {
+	headers, err := channelMonitorHeadersForPersistence(m)
+	if err != nil {
+		return err
+	}
 	client := clientFromContext(ctx, r.client)
 	updater := client.ChannelMonitor.UpdateOneID(m.ID).
 		SetName(m.Name).
@@ -129,7 +137,7 @@ func (r *channelMonitorRepository) Update(ctx context.Context, m *service.Channe
 		SetEnabled(m.Enabled).
 		SetIntervalSeconds(m.IntervalSeconds).
 		SetJitterSeconds(m.JitterSeconds).
-		SetExtraHeaders(channelMonitorHeadersForPersistence(m)).
+		SetExtraHeaders(headers).
 		SetBodyOverrideMode(defaultBodyModeRepo(m.BodyOverrideMode)).
 		SetCheckMode(defaultCheckModeRepo(m.CheckMode))
 	if m.TemplateID != nil {
@@ -900,12 +908,6 @@ func entToServiceMonitor(row *dbent.ChannelMonitor) *service.ChannelMonitor {
 	if extras == nil {
 		extras = []string{}
 	}
-	headers := make(map[string]string, len(row.ExtraHeaders))
-	for key, value := range row.ExtraHeaders {
-		headers[key] = value
-	}
-	duplicateOperationID := headers[service.ChannelMonitorDuplicateOperationIDMetadataKey]
-	delete(headers, service.ChannelMonitorDuplicateOperationIDMetadataKey)
 	out := &service.ChannelMonitor{
 		ID:                   row.ID,
 		Name:                 row.Name,
@@ -923,11 +925,26 @@ func entToServiceMonitor(row *dbent.ChannelMonitor) *service.ChannelMonitor {
 		CreatedBy:            row.CreatedBy,
 		CreatedAt:            row.CreatedAt,
 		UpdatedAt:            row.UpdatedAt,
-		ExtraHeaders:         headers,
+		ExtraHeaders:         channelMonitorRequestHeaders(row.ExtraHeaders),
 		BodyOverrideMode:     row.BodyOverrideMode,
 		BodyOverride:         row.BodyOverride,
 		CheckMode:            defaultCheckModeRepo(row.CheckMode),
-		DuplicateOperationID: duplicateOperationID,
+		DuplicateOperationID: row.ExtraHeaders[service.ChannelMonitorDuplicateOperationIDMetadataKey],
+	}
+	for key, value := range row.ExtraHeaders {
+		if !strings.EqualFold(strings.TrimSpace(key), service.ChannelMonitorProbeExclusionsMetadataKey) {
+			continue
+		}
+		var metadata channelMonitorProbeMetadata
+		// Corrupt or conflicting metadata must never turn into an unrestricted probe.
+		if out.ProbeExclusions != nil || json.Unmarshal([]byte(value), &metadata) != nil || !metadata.valid() {
+			out.ProbeExclusionsInvalid = true
+			out.ProbeExclusions = nil
+			out.ProbeExclusionGroupID = 0
+			break
+		}
+		out.ProbeExclusionGroupID = metadata.GroupID
+		out.ProbeExclusions = metadata.Rules
 	}
 	if row.TemplateID != nil {
 		id := *row.TemplateID
@@ -940,30 +957,60 @@ func entToServiceMonitor(row *dbent.ChannelMonitor) *service.ChannelMonitor {
 	return out
 }
 
-func channelMonitorHeadersForPersistence(m *service.ChannelMonitor) map[string]string {
-	if m == nil {
-		return map[string]string{}
+type channelMonitorProbeMetadata struct {
+	GroupID int64                           `json:"group_id"`
+	Rules   []service.MonitorProbeExclusion `json:"rules"`
+}
+
+func (meta channelMonitorProbeMetadata) valid() bool {
+	if meta.GroupID <= 0 || len(meta.Rules) == 0 {
+		return false
 	}
-	headers := make(map[string]string, len(m.ExtraHeaders)+1)
-	for key, value := range m.ExtraHeaders {
-		if key == service.ChannelMonitorDuplicateOperationIDMetadataKey {
+	for _, rule := range meta.Rules {
+		// An explicit [] excludes the entire account. Missing/null is not a rule.
+		if rule.AccountID <= 0 || rule.Models == nil {
+			return false
+		}
+		for _, model := range rule.Models {
+			if model == "" || strings.TrimSpace(model) != model {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Keep monitor-only metadata out of both runtime headers and request templates.
+func channelMonitorRequestHeaders(source map[string]string) map[string]string {
+	headers := make(map[string]string, len(source))
+	for key, value := range source {
+		name := strings.TrimSpace(key)
+		if strings.EqualFold(name, service.ChannelMonitorDuplicateOperationIDMetadataKey) ||
+			strings.EqualFold(name, service.ChannelMonitorProbeExclusionsMetadataKey) {
 			continue
 		}
 		headers[key] = value
 	}
-	if operationID := strings.TrimSpace(m.DuplicateOperationID); operationID != "" {
-		headers[service.ChannelMonitorDuplicateOperationIDMetadataKey] = operationID
-	}
 	return headers
 }
 
-// emptyHeadersIfNilRepo 与 service.emptyHeadersIfNil 功能一致，
-// repo 独立一份避免 import 循环。
-func emptyHeadersIfNilRepo(h map[string]string) map[string]string {
-	if h == nil {
-		return map[string]string{}
+func channelMonitorHeadersForPersistence(m *service.ChannelMonitor) (map[string]string, error) {
+	headers := channelMonitorRequestHeaders(m.ExtraHeaders)
+	if operationID := strings.TrimSpace(m.DuplicateOperationID); operationID != "" {
+		headers[service.ChannelMonitorDuplicateOperationIDMetadataKey] = operationID
 	}
-	return h
+	meta := channelMonitorProbeMetadata{GroupID: m.ProbeExclusionGroupID, Rules: m.ProbeExclusions}
+	if m.ProbeExclusionsInvalid || (len(meta.Rules) != 0 && !meta.valid()) {
+		return nil, fmt.Errorf("invalid channel monitor probe exclusions")
+	}
+	if len(meta.Rules) != 0 {
+		data, err := json.Marshal(meta)
+		if err != nil {
+			return nil, fmt.Errorf("marshal channel monitor probe exclusions: %w", err)
+		}
+		headers[service.ChannelMonitorProbeExclusionsMetadataKey] = string(data)
+	}
+	return headers, nil
 }
 
 // defaultBodyModeRepo 空串归一为 off（同上不循环）。

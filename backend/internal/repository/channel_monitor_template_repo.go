@@ -34,7 +34,7 @@ func (r *channelMonitorRequestTemplateRepository) Create(ctx context.Context, t 
 		SetProvider(channelmonitorrequesttemplate.Provider(t.Provider)).
 		SetAPIMode(defaultAPIModeRepo(t.APIMode)).
 		SetDescription(t.Description).
-		SetExtraHeaders(emptyHeadersIfNilRepo(t.ExtraHeaders)).
+		SetExtraHeaders(channelMonitorRequestHeaders(t.ExtraHeaders)).
 		SetBodyOverrideMode(defaultBodyModeRepo(t.BodyOverrideMode))
 	if t.BodyOverride != nil {
 		builder = builder.SetBodyOverride(t.BodyOverride)
@@ -66,7 +66,7 @@ func (r *channelMonitorRequestTemplateRepository) Update(ctx context.Context, t 
 		SetName(t.Name).
 		SetAPIMode(defaultAPIModeRepo(t.APIMode)).
 		SetDescription(t.Description).
-		SetExtraHeaders(emptyHeadersIfNilRepo(t.ExtraHeaders)).
+		SetExtraHeaders(channelMonitorRequestHeaders(t.ExtraHeaders)).
 		SetBodyOverrideMode(defaultBodyModeRepo(t.BodyOverrideMode))
 	if t.BodyOverride != nil {
 		updater = updater.SetBodyOverride(t.BodyOverride)
@@ -113,7 +113,7 @@ func (r *channelMonitorRequestTemplateRepository) List(ctx context.Context, para
 // ApplyToMonitors 把模板当前配置覆盖到 monitorIDs 列表里的关联监控。
 // WHERE 双重过滤：template_id = id AND id IN (monitorIDs)，防止用户传了未关联本模板的 id
 // 就被覆盖。模板字段通过 ent UpdateMany 更新以保留 hooks；extra_headers 在同一事务中
-// 单独合并，以保留仅用于幂等恢复、绝不会发往上游的内部 operation ID。
+// 单独合并，保留每条监控自己的幂等操作 ID 和探针排除规则。
 func (r *channelMonitorRequestTemplateRepository) ApplyToMonitors(ctx context.Context, id int64, monitorIDs []int64) (int64, error) {
 	if len(monitorIDs) == 0 {
 		return 0, nil
@@ -174,25 +174,23 @@ func (r *channelMonitorRequestTemplateRepository) applyToMonitorsWithClient(
 		return 0, nil
 	}
 
-	templateHeaders := channelMonitorHeadersForPersistence(&service.ChannelMonitor{
-		ExtraHeaders: tpl.ExtraHeaders,
-	})
-	templateHeadersJSON, err := json.Marshal(templateHeaders)
+	templateHeadersJSON, err := json.Marshal(channelMonitorRequestHeaders(tpl.ExtraHeaders))
 	if err != nil {
 		return 0, fmt.Errorf("marshal template headers: %w", err)
 	}
 	result, err := client.ExecContext(ctx, `
 		UPDATE channel_monitors
-		SET extra_headers = $1::jsonb || CASE
-			WHEN COALESCE(extra_headers, '{}'::jsonb) ? ($2::text)
-			THEN jsonb_build_object($2::text, COALESCE(extra_headers, '{}'::jsonb) -> ($2::text))
-			ELSE '{}'::jsonb
-		END
-		WHERE template_id = $3
-		  AND id = ANY($4)
-		  AND provider = $5
-		  AND api_mode = $6
+		SET extra_headers = $1::jsonb || COALESCE((
+			SELECT jsonb_object_agg(key, value)
+			FROM jsonb_each(extra_headers)
+			WHERE lower(btrim(key)) IN ($2::text, $3::text)
+		), '{}'::jsonb)
+		WHERE template_id = $4
+		  AND id = ANY($5)
+		  AND provider = $6
+		  AND api_mode = $7
 	`, string(templateHeadersJSON), service.ChannelMonitorDuplicateOperationIDMetadataKey,
+		service.ChannelMonitorProbeExclusionsMetadataKey,
 		id, pq.Array(monitorIDs), string(tpl.Provider), defaultAPIModeRepo(tpl.APIMode))
 	if err != nil {
 		return 0, fmt.Errorf("apply template headers to monitors: %w", err)
@@ -247,17 +245,13 @@ func entToServiceTemplate(row *dbent.ChannelMonitorRequestTemplate) *service.Cha
 	if row == nil {
 		return nil
 	}
-	headers := row.ExtraHeaders
-	if headers == nil {
-		headers = map[string]string{}
-	}
 	return &service.ChannelMonitorRequestTemplate{
 		ID:               row.ID,
 		Name:             row.Name,
 		Provider:         string(row.Provider),
 		APIMode:          defaultAPIModeRepo(row.APIMode),
 		Description:      row.Description,
-		ExtraHeaders:     headers,
+		ExtraHeaders:     channelMonitorRequestHeaders(row.ExtraHeaders),
 		BodyOverrideMode: row.BodyOverrideMode,
 		BodyOverride:     row.BodyOverride,
 		CreatedAt:        row.CreatedAt,

@@ -4,6 +4,7 @@ package repository
 
 import (
 	"context"
+	"regexp"
 	"testing"
 	"time"
 
@@ -40,16 +41,7 @@ func TestApplyChannelMonitorTemplatePreservesDuplicateOperationMetadataAtomicall
 			service.MonitorAPIModeResponses,
 		).
 		WillReturnResult(sqlmock.NewResult(0, 2))
-	mock.ExpectExec(`(?s)UPDATE channel_monitors\s+SET extra_headers = \$1::jsonb \|\| CASE\s+WHEN COALESCE\(extra_headers, '\{\}'::jsonb\) \? \(\$2::text\)\s+THEN jsonb_build_object\(\$2::text, COALESCE\(extra_headers, '\{\}'::jsonb\) -> \(\$2::text\)\)\s+ELSE '\{\}'::jsonb\s+END\s+WHERE template_id = \$3\s+AND id = ANY\(\$4\)\s+AND provider = \$5\s+AND api_mode = \$6`).
-		WithArgs(
-			`{"User-Agent":"template-client"}`,
-			service.ChannelMonitorDuplicateOperationIDMetadataKey,
-			templateID,
-			`{41,42}`,
-			service.MonitorProviderOpenAI,
-			service.MonitorAPIModeResponses,
-		).
-		WillReturnResult(sqlmock.NewResult(0, 2))
+	expectMonitorTemplateHeaderUpdate(mock, templateID, 2)
 	mock.ExpectCommit()
 
 	repo := NewChannelMonitorRequestTemplateRepository(client, db)
@@ -73,16 +65,7 @@ func TestApplyChannelMonitorTemplateRollsBackWhenHeaderRowCountDiffers(t *testin
 	expectChannelMonitorTemplateForApply(mock, templateID)
 	mock.ExpectExec(`(?s)UPDATE "channel_monitors" SET .*WHERE `).
 		WillReturnResult(sqlmock.NewResult(0, 2))
-	mock.ExpectExec(`(?s)UPDATE channel_monitors\s+SET extra_headers = \$1::jsonb \|\| CASE.*jsonb_build_object\(\$2::text,.*WHERE template_id = \$3.*AND id = ANY\(\$4\)`).
-		WithArgs(
-			`{"User-Agent":"template-client"}`,
-			service.ChannelMonitorDuplicateOperationIDMetadataKey,
-			templateID,
-			`{41,42}`,
-			service.MonitorProviderOpenAI,
-			service.MonitorAPIModeResponses,
-		).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+	expectMonitorTemplateHeaderUpdate(mock, templateID, 1)
 	mock.ExpectRollback()
 
 	repo := NewChannelMonitorRequestTemplateRepository(client, db)
@@ -91,6 +74,28 @@ func TestApplyChannelMonitorTemplateRollsBackWhenHeaderRowCountDiffers(t *testin
 	require.Zero(t, affected)
 	require.EqualError(t, err, "apply template headers: affected 1 rows, expected 2")
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func expectMonitorTemplateHeaderUpdate(mock sqlmock.Sqlmock, templateID, affected int64) {
+	mock.ExpectExec(regexp.QuoteMeta(`
+		UPDATE channel_monitors
+		SET extra_headers = $1::jsonb || COALESCE((
+			SELECT jsonb_object_agg(key, value)
+			FROM jsonb_each(extra_headers)
+			WHERE lower(btrim(key)) IN ($2::text, $3::text)
+		), '{}'::jsonb)
+		WHERE template_id = $4 AND id = ANY($5) AND provider = $6 AND api_mode = $7
+	`)).
+		WithArgs(
+			`{"User-Agent":"template-client"}`,
+			service.ChannelMonitorDuplicateOperationIDMetadataKey,
+			service.ChannelMonitorProbeExclusionsMetadataKey,
+			templateID,
+			`{41,42}`,
+			service.MonitorProviderOpenAI,
+			service.MonitorAPIModeResponses,
+		).
+		WillReturnResult(sqlmock.NewResult(0, affected))
 }
 
 func expectChannelMonitorTemplateForApply(mock sqlmock.Sqlmock, templateID int64) {

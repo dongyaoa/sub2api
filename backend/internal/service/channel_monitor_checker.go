@@ -54,6 +54,7 @@ func newSSRFSafeHTTPClientWithHeaderTimeout(timeout, headerTimeout time.Duration
 // CheckOptions 承载一次检测的自定义入参。
 // 所有字段都是可选（零值即等价于"用默认行为"）。
 type CheckOptions struct {
+	probe *monitorProbePermit
 	// HTTPClient is an internal transport override, never user-configurable.
 	// Nil retains the original channel monitor's response-header deadline.
 	HTTPClient *http.Client
@@ -327,6 +328,11 @@ func callProvider(ctx context.Context, provider, endpoint, apiKey, model, prompt
 		return "", "", 0, err
 	}
 	headers := mergeHeaders(adapter.buildHeaders(apiKey), opts)
+	if opts != nil && opts.probe != nil {
+		if err := opts.probe.issue(ctx, headers); err != nil {
+			return "", "", 0, err
+		}
+	}
 	if streamResponses {
 		headers["Accept"] = "text/event-stream"
 	}

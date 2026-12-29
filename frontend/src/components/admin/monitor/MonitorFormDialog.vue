@@ -122,7 +122,10 @@
             {{ t('admin.channelMonitor.form.useMyKey') }}
           </button>
         </div>
-        <p v-if="editing && editing.api_key_masked" class="mt-1 text-xs text-gray-400">{{ editing.api_key_masked }}</p>
+        <p v-if="editing?.api_key_decrypt_failed && !form.api_key.trim()" class="mt-1 text-xs text-amber-600 dark:text-amber-400">
+          {{ t('admin.channelMonitor.exclusions.keyUnavailable') }}
+        </p>
+        <p v-else-if="editing?.api_key_masked && !form.api_key.trim()" class="mt-1 text-xs text-gray-400">{{ editing.api_key_masked }}</p>
       </div>
 
       <div v-if="usesProbePart">
@@ -152,6 +155,17 @@
         <label class="input-label">{{ t('admin.channelMonitor.form.groupName') }}</label>
         <input v-model="form.group_name" type="text" class="input" :placeholder="t('admin.channelMonitor.form.groupNamePlaceholder')" />
       </div>
+
+      <MonitorProbeExclusions
+        v-if="usesProbePart"
+        :key="editing?.id"
+        ref="probeExclusions"
+        v-model="form.probe_exclusions"
+        :monitor-id="editing?.api_key_decrypt_failed ? undefined : editing?.id"
+        :api-key="form.api_key.trim()"
+        :picked-key="myActiveKeys.some(k => k.key === form.api_key)"
+        :models="[form.primary_model, ...form.extra_models]"
+      />
 
       <div>
         <label class="input-label">{{ t('admin.channelMonitor.form.intervalSeconds') }} <span class="text-red-500">*</span></label>
@@ -244,6 +258,7 @@ import type {
   BodyOverrideMode,
   ChannelMonitor,
   CreateParams,
+  ProbeExclusion,
   APIMode,
   CheckMode,
   Provider,
@@ -257,6 +272,7 @@ import Select from '@/components/common/Select.vue'
 import ModelTagInput from '@/components/admin/channel/ModelTagInput.vue'
 import { getPlatformTextClass } from '@/components/admin/channel/types'
 import MonitorKeyPickerDialog from '@/components/admin/monitor/MonitorKeyPickerDialog.vue'
+import MonitorProbeExclusions from '@/components/admin/monitor/MonitorProbeExclusions.vue'
 import MonitorAdvancedRequestConfig from '@/components/admin/monitor/MonitorAdvancedRequestConfig.vue'
 import ProviderIcon from '@/components/user/monitor/ProviderIcon.vue'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
@@ -313,6 +329,7 @@ const systemDefaultInterval = computed<number>(() => {
 const editing = computed<ChannelMonitor | null>(() => props.monitor)
 
 const submitting = ref(false)
+const probeExclusions = ref<InstanceType<typeof MonitorProbeExclusions>>()
 
 // API key picker
 const showKeyPicker = ref(false)
@@ -330,6 +347,7 @@ interface MonitorForm {
   api_key: string
   primary_model: string
   extra_models: string[]
+  probe_exclusions: ProbeExclusion[]
   group_name: string
   interval_seconds: number
   jitter_seconds: number
@@ -351,6 +369,7 @@ const form = reactive<MonitorForm>({
   api_key: '',
   primary_model: '',
   extra_models: [],
+  probe_exclusions: [],
   group_name: '',
   interval_seconds: systemDefaultInterval.value,
   jitter_seconds: 0,
@@ -740,6 +759,7 @@ function resetForm() {
   form.api_key = ''
   form.primary_model = ''
   form.extra_models = []
+  form.probe_exclusions = []
   form.group_name = ''
   form.interval_seconds = systemDefaultInterval.value
   form.jitter_seconds = 0
@@ -762,6 +782,7 @@ function loadFromMonitor(m: ChannelMonitor) {
   form.api_key = ''
   form.primary_model = m.primary_model
   form.extra_models = [...(m.extra_models || [])]
+  form.probe_exclusions = (m.probe_exclusions || []).map(r => ({ account_id: r.account_id, models: [...r.models] }))
   form.group_name = m.group_name || ''
   form.interval_seconds = m.interval_seconds || systemDefaultInterval.value
   form.jitter_seconds = m.jitter_seconds || 0
@@ -831,6 +852,9 @@ function buildPayload(): CreateParams {
     api_key: usesProbePart.value ? form.api_key.trim() : '',
     primary_model: usesProbePart.value ? form.primary_model.trim() : 'quota',
     extra_models: usesProbePart.value ? form.extra_models : [],
+    ...(form.probe_exclusions.length || editing.value?.probe_exclusions?.length
+      ? { probe_exclusions: usesProbePart.value ? form.probe_exclusions : [] }
+      : {}),
     group_name: form.group_name.trim(),
     enabled: form.enabled,
     interval_seconds: form.interval_seconds,
@@ -854,6 +878,11 @@ async function handleSubmit() {
   }
   if (usesProbePart.value && !form.primary_model.trim()) {
     appStore.showError(t('admin.channelMonitor.primaryModelRequired'))
+    return
+  }
+  const exclusionError = probeExclusions.value?.validate()
+  if (exclusionError) {
+    appStore.showError(exclusionError)
     return
   }
 

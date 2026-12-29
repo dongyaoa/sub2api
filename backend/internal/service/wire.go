@@ -1093,8 +1093,10 @@ func ProvideChannelMonitorService(
 	encryptor SecretEncryptor,
 	settingService *SettingService,
 	apiKeyGroupResolver ChannelMonitorAPIKeyGroupResolver,
+	apiKeyCache APIKeyCache,
 ) *ChannelMonitorService {
 	svc := NewChannelMonitorService(repo, encryptor)
+	svc.probeCache, _ = apiKeyCache.(ChannelMonitorProbeCache)
 	svc.SetRuntimeReader(settingService)
 	if settingService != nil {
 		svc.SetDisplayOrderStore(settingService.settingRepo)
